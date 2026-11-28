@@ -212,7 +212,7 @@ export function filterFollowedMenuItems(
       const shop = shopMap.get(item.shopId);
       if (shop && !isShopOpenForPublic(shop)) return false;
       if (filters?.menuType === 'ALL') {
-        if (item.menuType !== 'WEEKLY' && item.menuType !== 'PERMANENT') {
+        if (item.menuType !== 'WEEKLY' && item.menuType !== 'PERMANENT' && item.menuType !== 'GROCERY') {
           return false;
         }
       } else if (filters?.menuType && item.menuType !== filters.menuType) {
@@ -224,7 +224,7 @@ export function filterFollowedMenuItems(
       if (filters?.isVegetarian && !item.isVegetarian) return false;
       if (filters?.isHalal && !item.isHalal) return false;
       if (q) {
-        const hay = `${item.title} ${item.description || ''} ${item.shopName || ''} ${item.category || ''}`.toLowerCase();
+        const hay = `${item.title} ${item.description || ''} ${item.shopName || ''} ${item.category || ''} ${item.unitLabel || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

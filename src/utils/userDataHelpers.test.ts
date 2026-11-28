@@ -167,15 +167,46 @@ test('buildDisplayedShops and buildDisplayedMenuItems include Firestore-only sho
   assert.equal(displayedUsItems[0].isSaved, true);
 });
 
-test('filterFollowedMenuItems strictly includes followed shops and respects dietary/search filters', () => {
+test('filterFollowedMenuItems strictly includes followed shops and respects dietary/search/GROCERY filters', () => {
   const followedSet = new Set(['shop_jp_1']);
   const savedSet = new Set(['item_2']);
-  const feed = filterFollowedMenuItems(items, followedSet, savedSet, { isVegetarian: true });
-  assert.equal(feed.length, 1);
-  assert.equal(feed[0].id, 'item_2');
-  assert.equal(feed[0].isSaved, true);
+  const groceryFollowedItem: MenuItem = {
+    id: 'item_grocery_1',
+    shopId: 'shop_jp_1',
+    shopName: 'Tokyo Yangon Diner',
+    title: 'Fried Garlic Oil Bottle',
+    description: 'Fragrant Burmese Pantry staple',
+    image: '/g1.jpg',
+    price: 850,
+    category: 'Sauces, Pastes & Oils',
+    menuType: 'GROCERY',
+    unitLabel: '250ml bottle',
+    stockStatus: 'IN_STOCK',
+    isVegetarian: true,
+    isHalal: true,
+    createdAt: '2026-01-02T00:00:00.000Z',
+  };
+  const allItemsWithGrocery = [...items, groceryFollowedItem];
 
-  const emptyFeed = filterFollowedMenuItems(items, followedSet, savedSet, { isVegetarian: true, query: 'mohinga' });
+  const feedAll = filterFollowedMenuItems(allItemsWithGrocery, followedSet, savedSet, { menuType: 'ALL' });
+  assert.deepEqual(
+    feedAll.map((i) => i.id),
+    ['item_2', 'item_grocery_1']
+  );
+
+  const feedGrocery = filterFollowedMenuItems(allItemsWithGrocery, followedSet, savedSet, { menuType: 'GROCERY' });
+  assert.deepEqual(
+    feedGrocery.map((i) => i.id),
+    ['item_grocery_1']
+  );
+
+  const feedByUnit = filterFollowedMenuItems(allItemsWithGrocery, followedSet, savedSet, { query: '250ml bottle' });
+  assert.deepEqual(
+    feedByUnit.map((i) => i.id),
+    ['item_grocery_1']
+  );
+
+  const emptyFeed = filterFollowedMenuItems(allItemsWithGrocery, followedSet, savedSet, { isVegetarian: true, query: 'mohinga' });
   assert.equal(emptyFeed.length, 0);
 });
 

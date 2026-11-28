@@ -1546,7 +1546,17 @@ export default function App() {
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 flex items-center gap-1.5">
                 <span>
-                  {displayedMenuItems.length} {t.dishes} in {selectedRegionName} {selectedFlag}
+                  {displayedMenuItems.length}{' '}
+                  {selectedMenuType === 'GROCERY'
+                    ? displayedMenuItems.length === 1
+                      ? 'grocery item'
+                      : 'grocery items'
+                    : selectedMenuType === 'ALL'
+                    ? displayedMenuItems.length === 1
+                      ? 'item'
+                      : 'items'
+                    : t.dishes}{' '}
+                  in {selectedRegionName} {selectedFlag}
                 </span>
                 {searchQuery && <span>for "{searchQuery}"</span>}
               </span>

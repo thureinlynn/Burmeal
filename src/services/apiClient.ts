@@ -457,7 +457,11 @@ export const apiClient = {
       items = items.filter((i) => allowedShopIds.has(i.shopId));
     }
 
-    if (params.menuType && params.menuType !== 'ALL') {
+    if (params.menuType === 'ALL') {
+      items = items.filter(
+        (i) => i.menuType === 'WEEKLY' || i.menuType === 'PERMANENT' || i.menuType === 'GROCERY'
+      );
+    } else if (params.menuType) {
       items = items.filter((i) => i.menuType === params.menuType);
     }
     if (params.category && params.category !== 'ALL') {
@@ -475,7 +479,8 @@ export const apiClient = {
         (i) =>
           i.title.toLowerCase().includes(q) ||
           i.description.toLowerCase().includes(q) ||
-          (i.shopName && i.shopName.toLowerCase().includes(q))
+          (i.shopName && i.shopName.toLowerCase().includes(q)) ||
+          (i.unitLabel && i.unitLabel.toLowerCase().includes(q))
       );
     }
 
@@ -605,12 +610,14 @@ export const apiClient = {
       description: data.description || '',
       image: data.image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg',
       price: typeof data.price === 'number' ? data.price : parseFloat(data.price as any) || 5.0,
-      category: data.category || 'Noodles & Broth',
+      category: data.category || (resolvedMenuType === 'GROCERY' ? 'Dry Pantry & Spices' : 'Noodles & Broth'),
       menuType: resolvedMenuType,
       isVegetarian: Boolean(data.isVegetarian),
       isHalal: Boolean(data.isHalal),
       specialDate: data.specialDate || (resolvedMenuType === 'SPECIAL' ? new Date().toISOString().slice(0, 10) : undefined),
       availableDays: data.availableDays || (resolvedMenuType === 'WEEKLY' ? ['Mon', 'Wed', 'Fri'] : undefined),
+      unitLabel: data.unitLabel,
+      stockStatus: data.stockStatus,
       createdAt: new Date().toISOString(),
       isSaved: false,
     };
@@ -705,12 +712,14 @@ export const apiClient = {
         description: data.description || '',
         image: data.image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg',
         price: typeof data.price === 'number' ? data.price : parseFloat(data.price as any) || 0,
-        category: data.category || 'Noodles & Broth',
+        category: data.category || (data.menuType === 'GROCERY' ? 'Dry Pantry & Spices' : 'Noodles & Broth'),
         menuType: data.menuType || 'WEEKLY',
         isVegetarian: Boolean(data.isVegetarian),
         isHalal: Boolean(data.isHalal),
         specialDate: data.specialDate,
         availableDays: data.availableDays,
+        unitLabel: data.unitLabel,
+        stockStatus: data.stockStatus,
         createdAt: data.createdAt || new Date().toISOString(),
         isSaved: false,
       };

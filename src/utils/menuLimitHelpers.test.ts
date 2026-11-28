@@ -10,46 +10,52 @@ import {
 } from './menuLimitHelpers';
 import { MenuItem } from '../types';
 
-function makeDish(id: string, menuType: 'WEEKLY' | 'PERMANENT'): Pick<MenuItem, 'id' | 'menuType'> {
+function makeDish(id: string, menuType: 'WEEKLY' | 'PERMANENT' | 'GROCERY'): Pick<MenuItem, 'id' | 'menuType'> {
   return { id, menuType };
 }
 
-test('MENU_ITEM_MAX_PER_TYPE is set to 6', () => {
-  assert.equal(MENU_ITEM_MAX_PER_TYPE, 6);
-});
-
-test('allows creating up to 6 Weekly and 6 Regular Menu items independently (12 total)', () => {
+test('allows creating up to 20 Grocery items independently, and 21st is blocked while Weekly/Regular are 6', () => {
   const items: Array<Pick<MenuItem, 'id' | 'menuType'>> = [];
 
-  for (let i = 1; i <= 6; i++) {
-    const weeklyCheck = validateMenuItemLimit(items, 'WEEKLY');
-    assert.equal(weeklyCheck.allowed, true);
-    assert.equal(weeklyCheck.currentCount, i - 1);
-    items.push(makeDish(`w_${i}`, 'WEEKLY'));
-
-    const regularCheck = validateMenuItemLimit(items, 'PERMANENT');
-    assert.equal(regularCheck.allowed, true);
-    assert.equal(regularCheck.currentCount, i - 1);
-    items.push(makeDish(`r_${i}`, 'PERMANENT'));
+  for (let i = 1; i <= 20; i++) {
+    const check = validateMenuItemLimit(items, 'GROCERY');
+    assert.equal(check.allowed, true);
+    assert.equal(check.maxLimit, 20);
+    items.push(makeDish(`g_${i}`, 'GROCERY'));
   }
 
-  assert.equal(countMenuItemsByType(items, 'WEEKLY'), 6);
-  assert.equal(countMenuItemsByType(items, 'PERMANENT'), 6);
-  assert.equal(getRemainingSlotsForMenuType(items, 'WEEKLY'), 0);
-  assert.equal(getRemainingSlotsForMenuType(items, 'PERMANENT'), 0);
+  assert.equal(countMenuItemsByType(items, 'GROCERY'), 20);
+  assert.equal(getRemainingSlotsForMenuType(items, 'GROCERY'), 0);
 
-  const summary = getMenuSlotSummary(items);
-  assert.deepEqual(summary, {
-    weeklyCount: 6,
-    regularCount: 6,
-    maxPerType: 6,
-    isWeeklyFull: true,
-    isRegularFull: true,
-    areBothFull: true,
-  });
+  const check21st = validateMenuItemLimit(items, 'GROCERY');
+  assert.equal(check21st.allowed, false);
+  assert.match(check21st.error || '', /Grocery is limited to 20 items per shop/i);
 });
 
-test('blocks 7th Weekly and 7th Regular Menu item with descriptive error', () => {
+test('allows unlimited items for Premium subscription members across Weekly, Regular, and Grocery', () => {
+  const items: Array<Pick<MenuItem, 'id' | 'menuType'>> = [];
+  for (let i = 1; i <= 10; i++) {
+    items.push(makeDish(`w_${i}`, 'WEEKLY'));
+  }
+  for (let i = 1; i <= 25; i++) {
+    items.push(makeDish(`g_${i}`, 'GROCERY'));
+  }
+
+  const premiumWeeklyCheck = validateMenuItemLimit(items, 'WEEKLY', null, true);
+  assert.equal(premiumWeeklyCheck.allowed, true);
+  assert.equal(premiumWeeklyCheck.maxLimit, Infinity);
+
+  const premiumGroceryCheck = validateMenuItemLimit(items, 'GROCERY', null, true);
+  assert.equal(premiumGroceryCheck.allowed, true);
+  assert.equal(premiumGroceryCheck.maxLimit, Infinity);
+
+  const premiumSummary = getMenuSlotSummary(items, true);
+  assert.equal(premiumSummary.isWeeklyFull, false);
+  assert.equal(premiumSummary.isGroceryFull, false);
+  assert.equal(premiumSummary.areAllFull, false);
+});
+
+test('allows creating Grocery items even when Weekly and Regular Menu are both 6/6', () => {
   const items = [
     makeDish('w1', 'WEEKLY'),
     makeDish('w2', 'WEEKLY'),
@@ -63,7 +69,42 @@ test('blocks 7th Weekly and 7th Regular Menu item with descriptive error', () =>
     makeDish('r4', 'PERMANENT'),
     makeDish('r5', 'PERMANENT'),
     makeDish('r6', 'PERMANENT'),
+    makeDish('g1', 'GROCERY'),
+    makeDish('g2', 'GROCERY'),
+    makeDish('g3', 'GROCERY'),
+    makeDish('g4', 'GROCERY'),
+    makeDish('g5', 'GROCERY'),
+    makeDish('g6', 'GROCERY'),
   ];
+
+  const summary = getMenuSlotSummary(items);
+  assert.equal(summary.areBothFull, true);
+  assert.equal(summary.isGroceryFull, false);
+  assert.equal(summary.areAllFull, false);
+
+  const groceryAllowed = validateMenuItemLimit(items, 'GROCERY');
+  assert.equal(groceryAllowed.allowed, true);
+  assert.equal(groceryAllowed.remaining, 14);
+});
+
+test('blocks 7th Weekly, 7th Regular, and 21st Grocery item with descriptive error', () => {
+  const items: Array<Pick<MenuItem, 'id' | 'menuType'>> = [
+    makeDish('w1', 'WEEKLY'),
+    makeDish('w2', 'WEEKLY'),
+    makeDish('w3', 'WEEKLY'),
+    makeDish('w4', 'WEEKLY'),
+    makeDish('w5', 'WEEKLY'),
+    makeDish('w6', 'WEEKLY'),
+    makeDish('r1', 'PERMANENT'),
+    makeDish('r2', 'PERMANENT'),
+    makeDish('r3', 'PERMANENT'),
+    makeDish('r4', 'PERMANENT'),
+    makeDish('r5', 'PERMANENT'),
+    makeDish('r6', 'PERMANENT'),
+  ];
+  for (let i = 1; i <= 20; i++) {
+    items.push(makeDish(`g${i}`, 'GROCERY'));
+  }
 
   const seventhWeekly = validateMenuItemLimit(items, 'WEEKLY');
   assert.equal(seventhWeekly.allowed, false);
@@ -76,10 +117,16 @@ test('blocks 7th Weekly and 7th Regular Menu item with descriptive error', () =>
   assert.equal(seventhRegular.currentCount, 6);
   assert.equal(seventhRegular.remaining, 0);
   assert.match(seventhRegular.error || '', /Regular Menu is limited to 6 items per shop/i);
+
+  const grocery21st = validateMenuItemLimit(items, 'GROCERY');
+  assert.equal(grocery21st.allowed, false);
+  assert.equal(grocery21st.currentCount, 20);
+  assert.equal(grocery21st.remaining, 0);
+  assert.match(grocery21st.error || '', /Grocery is limited to 20 items per shop/i);
 });
 
-test('allows editing an existing item in place even when its menuType is at 6/6', () => {
-  const items = [
+test('allows editing an existing item in place even when its menuType is at limit', () => {
+  const items: Array<Pick<MenuItem, 'id' | 'menuType'>> = [
     makeDish('w1', 'WEEKLY'),
     makeDish('w2', 'WEEKLY'),
     makeDish('w3', 'WEEKLY'),
@@ -87,9 +134,14 @@ test('allows editing an existing item in place even when its menuType is at 6/6'
     makeDish('w5', 'WEEKLY'),
     makeDish('w6', 'WEEKLY'),
   ];
+  for (let i = 1; i <= 20; i++) {
+    items.push(makeDish(`g${i}`, 'GROCERY'));
+  }
 
   assert.equal(canSaveMenuItemForType(items, 'WEEKLY', 'w3'), true);
   assert.equal(canSaveMenuItemForType(items, 'WEEKLY'), false);
+  assert.equal(canSaveMenuItemForType(items, 'GROCERY', 'g2'), true);
+  assert.equal(canSaveMenuItemForType(items, 'GROCERY'), false);
 });
 
 test('blocks switching an existing Regular item to Weekly when Weekly already has 6 items, and unlocks after removal', () => {

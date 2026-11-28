@@ -100,8 +100,15 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
     () => menuItems.filter((i) => i.menuType === 'PERMANENT'),
     [menuItems]
   );
+  const groceryItems = React.useMemo(
+    () => menuItems.filter((i) => i.menuType === 'GROCERY'),
+    [menuItems]
+  );
   const allMenuItems = React.useMemo(
-    () => menuItems.filter((i) => i.menuType === 'WEEKLY' || i.menuType === 'PERMANENT'),
+    () =>
+      menuItems.filter(
+        (i) => i.menuType === 'WEEKLY' || i.menuType === 'PERMANENT' || i.menuType === 'GROCERY'
+      ),
     [menuItems]
   );
   const filteredItems =
@@ -109,6 +116,8 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
       ? weeklyItems
       : selectedMenuType === 'PERMANENT'
       ? regularItems
+      : selectedMenuType === 'GROCERY'
+      ? groceryItems
       : allMenuItems;
 
   const paginatedDishes = useInfiniteScrollLimit(
@@ -424,6 +433,18 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             }`}
           >
             {t.regularMaster} ({regularItems.length})
+          </button>
+          <button
+            type="button"
+            data-testid="shop-tab-grocery"
+            onClick={() => setSelectedMenuType('GROCERY')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              selectedMenuType === 'GROCERY'
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-stone-600 dark:text-stone-400 hover:text-emerald-700 dark:hover:text-emerald-400'
+            }`}
+          >
+            {t.groceryMenu} ({groceryItems.length})
           </button>
         </div>
 

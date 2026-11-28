@@ -48,19 +48,42 @@ const mockItems: MenuItem[] = [
     availableDays: ['Tue', 'Thu', 'Sat'],
     createdAt: '2026-11-03T08:00:00Z',
   },
+  {
+    id: 'm4',
+    shopId: 's2',
+    shopName: 'Golden Rangoon Kitchen',
+    title: 'Pickled Tea Leaf Jar',
+    description: 'Authentic fermented laphet leaves from Shan State',
+    image: '/test4.jpg',
+    price: 7.5,
+    category: 'Dry Pantry & Spices',
+    menuType: 'GROCERY',
+    unitLabel: '500g jar',
+    stockStatus: 'IN_STOCK',
+    isVegetarian: true,
+    isHalal: true,
+    createdAt: '2026-11-04T08:00:00Z',
+  },
 ];
 
-test('filterMenuItems filters by search query matching title and shop', () => {
+test('filterMenuItems filters by search query matching title, shop, and unitLabel', () => {
   const result1 = filterMenuItems(mockItems, { query: 'mohinga' });
   assert.equal(result1.length, 1);
   assert.equal(result1[0].id, 'm1');
 
   const result2 = filterMenuItems(mockItems, { query: 'Rangoon' });
-  assert.equal(result2.length, 1);
-  assert.equal(result2[0].id, 'm3');
+  assert.equal(result2.length, 2);
+  assert.deepEqual(
+    result2.map((r) => r.id),
+    ['m3', 'm4']
+  );
+
+  const resultByUnit = filterMenuItems(mockItems, { query: '500g jar' });
+  assert.equal(resultByUnit.length, 1);
+  assert.equal(resultByUnit[0].id, 'm4');
 });
 
-test('filterMenuItems filters by menu type', () => {
+test('filterMenuItems filters by menu type and includes GROCERY in ALL', () => {
   const specials = filterMenuItems(mockItems, { menuType: 'SPECIAL' });
   assert.equal(specials.length, 1);
   assert.equal(specials[0].title, 'Traditional Mohinga');
@@ -69,20 +92,24 @@ test('filterMenuItems filters by menu type', () => {
   assert.equal(permanent.length, 1);
   assert.equal(permanent[0].title, 'Crispy Samosa Thoke');
 
+  const grocery = filterMenuItems(mockItems, { menuType: 'GROCERY' });
+  assert.equal(grocery.length, 1);
+  assert.equal(grocery[0].title, 'Pickled Tea Leaf Jar');
+
   const allMenu = filterMenuItems(mockItems, { menuType: 'ALL' });
   assert.deepEqual(
     allMenu.map((i) => i.menuType),
-    ['PERMANENT', 'WEEKLY']
+    ['PERMANENT', 'WEEKLY', 'GROCERY']
   );
 });
 
 test('filterMenuItems filters by dietary requirements', () => {
   const vegItems = filterMenuItems(mockItems, { isVegetarian: true });
-  assert.equal(vegItems.length, 1);
-  assert.equal(vegItems[0].isVegetarian, true);
+  assert.equal(vegItems.length, 2);
+  assert.equal(vegItems.every((i) => i.isVegetarian), true);
 
   const halalItems = filterMenuItems(mockItems, { isHalal: true });
-  assert.equal(halalItems.length, 2);
+  assert.equal(halalItems.length, 3);
 });
 
 test('buildContactLinks formats whatsapp and tel links properly', () => {

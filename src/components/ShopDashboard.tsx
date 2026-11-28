@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { DailySpecialPost, MenuItem, MenuType, Shop } from '../types';
+import { DailySpecialPost, GroceryStockStatus, MenuItem, MenuType, Shop } from '../types';
 import { formatPrice } from '../utils/filter';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
@@ -25,7 +25,12 @@ import {
   getShopProfileImage,
   normalizeExternalImageUrl,
 } from '../utils/shopLocationHelpers';
-import { DEFAULT_FOOD_CATEGORY, getMenuItemCategoryOptions } from '../utils/foodCategories';
+import {
+  DEFAULT_FOOD_CATEGORY,
+  DEFAULT_GROCERY_CATEGORY,
+  getMenuItemCategoryOptions,
+  isGroceryCategory,
+} from '../utils/foodCategories';
 import {
   canCreateDailySpecialPost,
   formatDailySpecialTimestamp,
@@ -236,13 +241,17 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [isHalal, setIsHalal] = useState(false);
   const [specialDate, setSpecialDate] = useState(new Date().toISOString().slice(0, 10));
   const [availableDays, setAvailableDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
+  const [unitLabel, setUnitLabel] = useState('');
+  const [stockStatus, setStockStatus] = useState<GroceryStockStatus>('IN_STOCK');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [itemFormError, setItemFormError] = useState('');
   const [tempUploadedItemImageUrl, setTempUploadedItemImageUrl] = useState('');
   const [isUploadingItemImage, setIsUploadingItemImage] = useState(false);
   const [itemImageUploadError, setItemImageUploadError] = useState('');
-  const [premiumAlertContext, setPremiumAlertContext] = useState<'WEEKLY' | 'PERMANENT' | 'ALL' | null>(null);
-  const [isPremiumSubscribed, setIsPremiumSubscribed] = useState(false);
+  const [premiumAlertContext, setPremiumAlertContext] = useState<'WEEKLY' | 'PERMANENT' | 'GROCERY' | 'ALL' | null>(null);
+  const [isPremiumSubscribed, setIsPremiumSubscribed] = useState(
+    Boolean((shop as any).isPremium || (shop as any).is_premium)
+  );
 
   // Daily Special Facebook-style Post Modal
   const [isDailySpecialModalOpen, setIsDailySpecialModalOpen] = useState(false);
@@ -330,7 +339,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const shopCountry = country || shop.country || 'Myanmar';
   const shopCurrency = getCurrencyForCountry(shopCountry);
 
-  const openPremiumAlert = (context: 'WEEKLY' | 'PERMANENT' | 'ALL') => {
+  const openPremiumAlert = (context: 'WEEKLY' | 'PERMANENT' | 'GROCERY' | 'ALL') => {
     setIsPremiumSubscribed(false);
     setPremiumAlertContext(context);
   };
@@ -347,24 +356,36 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
   const openCreateModal = (presetType: MenuType = 'WEEKLY', exactTarget = false) => {
     const summary = getMenuSlotSummary(menuItems);
-    if (summary.areBothFull) {
+    if (summary.areAllFull) {
       openPremiumAlert('ALL');
       return;
     }
 
-    let nextType: MenuType = presetType === 'PERMANENT' ? 'PERMANENT' : 'WEEKLY';
+    let nextType: MenuType =
+      presetType === 'PERMANENT'
+        ? 'PERMANENT'
+        : presetType === 'GROCERY'
+        ? 'GROCERY'
+        : 'WEEKLY';
+
     if (nextType === 'WEEKLY' && summary.isWeeklyFull) {
       if (exactTarget) {
         openPremiumAlert('WEEKLY');
         return;
       }
-      nextType = 'PERMANENT';
+      nextType = !summary.isRegularFull ? 'PERMANENT' : 'GROCERY';
     } else if (nextType === 'PERMANENT' && summary.isRegularFull) {
       if (exactTarget) {
         openPremiumAlert('PERMANENT');
         return;
       }
-      nextType = 'WEEKLY';
+      nextType = !summary.isWeeklyFull ? 'WEEKLY' : 'GROCERY';
+    } else if (nextType === 'GROCERY' && summary.isGroceryFull) {
+      if (exactTarget) {
+        openPremiumAlert('GROCERY');
+        return;
+      }
+      nextType = !summary.isWeeklyFull ? 'WEEKLY' : 'PERMANENT';
     }
 
     setEditingItem(null);
@@ -374,12 +395,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setTempUploadedItemImageUrl('');
     setItemImageUploadError('');
     setPrice(shopCurrency.placeholder);
-    setCategory(DEFAULT_FOOD_CATEGORY);
+    setCategory(nextType === 'GROCERY' ? DEFAULT_GROCERY_CATEGORY : DEFAULT_FOOD_CATEGORY);
     setMenuType(nextType);
     setIsVegetarian(false);
     setIsHalal(false);
     setSpecialDate(new Date().toISOString().slice(0, 10));
     setAvailableDays(['Mon', 'Wed', 'Fri']);
+    setUnitLabel('');
+    setStockStatus('IN_STOCK');
     setItemFormError('');
     setIsItemModalOpen(true);
   };
@@ -562,12 +585,16 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         ? Math.round(item.price * 1300).toString()
         : item.price.toString();
     setPrice(initialPrice);
-    setCategory(item.category || DEFAULT_FOOD_CATEGORY);
+    setCategory(
+      item.category || (item.menuType === 'GROCERY' ? DEFAULT_GROCERY_CATEGORY : DEFAULT_FOOD_CATEGORY)
+    );
     setMenuType(item.menuType);
     setIsVegetarian(item.isVegetarian);
     setIsHalal(item.isHalal);
     setSpecialDate(item.specialDate || new Date().toISOString().slice(0, 10));
     setAvailableDays(item.availableDays || []);
+    setUnitLabel(item.unitLabel || '');
+    setStockStatus(item.stockStatus || 'IN_STOCK');
     setItemFormError('');
     setIsItemModalOpen(true);
   };
@@ -608,12 +635,18 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     e.preventDefault();
     setItemFormError('');
 
-    const limitCheck = validateMenuItemLimit(menuItems, menuType, editingItem?.id);
+    const limitCheck = validateMenuItemLimit(menuItems, menuType, editingItem?.id, isPremiumSubscribed);
     if (!limitCheck.allowed) {
       const message = limitCheck.error || 'Menu item limit reached.';
       setItemFormError(message);
       openPremiumAlert(
-        slotSummary.areBothFull ? 'ALL' : menuType === 'PERMANENT' ? 'PERMANENT' : 'WEEKLY'
+        slotSummary.areAllFull
+          ? 'ALL'
+          : menuType === 'GROCERY'
+          ? 'GROCERY'
+          : menuType === 'PERMANENT'
+          ? 'PERMANENT'
+          : 'WEEKLY'
       );
       return;
     }
@@ -632,6 +665,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         isHalal,
         specialDate: menuType === 'SPECIAL' ? specialDate : undefined,
         availableDays: menuType === 'WEEKLY' ? availableDays : undefined,
+        unitLabel: menuType === 'GROCERY' && unitLabel.trim() ? unitLabel.trim() : undefined,
+        stockStatus: menuType === 'GROCERY' ? stockStatus : undefined,
       };
 
       if (editingItem) {
@@ -652,11 +687,17 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
       setIsItemModalOpen(false);
       onRefresh();
     } catch (err: any) {
-      const msg = err?.message || 'Could not save dish. Please check menu item limits.';
+      const msg = err?.message || 'Could not save item. Please check menu item limits.';
       setItemFormError(msg);
       if (/limit|6 items|409/i.test(msg)) {
         openPremiumAlert(
-          slotSummary.areBothFull ? 'ALL' : menuType === 'PERMANENT' ? 'PERMANENT' : 'WEEKLY'
+          slotSummary.areAllFull
+            ? 'ALL'
+            : menuType === 'GROCERY'
+            ? 'GROCERY'
+            : menuType === 'PERMANENT'
+            ? 'PERMANENT'
+            : 'WEEKLY'
         );
       }
     } finally {
@@ -805,7 +846,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const canPostDailySpecial = canCreateDailySpecialPost(activeDailySpecials, shop.id);
   const singleActiveSpecial = activeDailySpecials[0] || null;
 
-  const slotSummary = React.useMemo(() => getMenuSlotSummary(menuItems), [menuItems]);
+  const slotSummary = React.useMemo(() => getMenuSlotSummary(menuItems, isPremiumSubscribed), [menuItems, isPremiumSubscribed]);
 
   const weeklyItemsList = React.useMemo(
     () => menuItems.filter((i) => i.menuType === 'WEEKLY'),
@@ -815,8 +856,15 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     () => menuItems.filter((i) => i.menuType === 'PERMANENT'),
     [menuItems]
   );
+  const groceryItemsList = React.useMemo(
+    () => menuItems.filter((i) => i.menuType === 'GROCERY'),
+    [menuItems]
+  );
   const allMenuItemsList = React.useMemo(
-    () => menuItems.filter((i) => i.menuType === 'WEEKLY' || i.menuType === 'PERMANENT'),
+    () =>
+      menuItems.filter(
+        (i) => i.menuType === 'WEEKLY' || i.menuType === 'PERMANENT' || i.menuType === 'GROCERY'
+      ),
     [menuItems]
   );
 
@@ -825,6 +873,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
       ? weeklyItemsList
       : menuFilter === 'PERMANENT'
       ? regularItemsList
+      : menuFilter === 'GROCERY'
+      ? groceryItemsList
       : allMenuItemsList;
 
   const paginatedDashboardDishes = useInfiniteScrollLimit(
@@ -940,6 +990,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
         const weeklyItems = weeklyItemsList;
         const regularItems = regularItemsList;
+        const groceryItems = groceryItemsList;
 
         const hasWa = Boolean(whatsappPhone || shop.whatsappPhone);
         const hasViber = Boolean(viberPhone || shop.viberPhone);
@@ -963,7 +1014,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </h1>
 
                 <p className="text-white/95 text-xs sm:text-sm mt-2 leading-relaxed max-w-2xl font-medium">
-                  Post 1 active 48-hour Daily Special update for your storefront, manage Weekly Highlights and Regular Menu items, and connect with hungry customers across your region.
+                  Post 1 active 48-hour Daily Special update, manage Weekly Highlights, Regular Menu dishes, and Grocery marketplace items, and connect directly with customers in your region.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 mt-6">
@@ -988,24 +1039,33 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     type="button"
                     onClick={() => openCreateModal('WEEKLY')}
                     title={
-                      slotSummary.areBothFull
+                      slotSummary.areAllFull
                         ? `${t.menuLimitReached} — Upgrade to Premium Shop`
                         : t.addNewDish
                     }
                     className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors backdrop-blur-xs border whitespace-nowrap shrink-0 cursor-pointer active:scale-98 ${
-                      slotSummary.areBothFull
+                      slotSummary.areAllFull
                         ? 'bg-stone-950/60 hover:bg-stone-950/80 text-amber-200 border-amber-300/40'
                         : 'bg-white/20 dark:bg-stone-950/35 hover:bg-white/30 dark:hover:bg-stone-950/55 text-white border-white/20 dark:border-stone-300/20'
                     }`}
                   >
-                    {slotSummary.areBothFull ? (
+                    {slotSummary.areAllFull ? (
                       <Crown className="w-4 h-4 text-amber-300" />
                     ) : (
                       <Plus className="w-4 h-4 text-current" />
                     )}
                     <span>
-                      {slotSummary.areBothFull ? `${t.addNewDish} (6/6 Full)` : `+${t.addNewDish}`}
+                      {slotSummary.areAllFull ? `${t.addNewDish} (6/6 Full)` : `+${t.addNewDish}`}
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openCreateModal('GROCERY', true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm transition-colors border border-emerald-400/40 active:scale-98 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                  >
+                    <ShoppingBag className="w-4 h-4 text-white" />
+                    <span>+Grocery Item ({groceryItems.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})</span>
                   </button>
 
                   <button
@@ -1039,7 +1099,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </div>
                 <div className="mt-3">
                   <div className="text-3xl font-extrabold text-stone-900 dark:text-stone-100 font-display tabular-nums">
-                    {activeDailySpecials.length + weeklyItems.length + regularItems.length}
+                    {activeDailySpecials.length + weeklyItems.length + regularItems.length + groceryItems.length}
                   </div>
                   <div className="text-xs text-stone-500 dark:text-stone-400 mt-2 flex items-center gap-1.5 flex-wrap tabular-nums">
                     <span className="text-rose-600 font-semibold">{activeDailySpecials.length}/1 daily</span>
@@ -1050,6 +1110,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     <span>·</span>
                     <span className="text-stone-600 dark:text-stone-300 font-semibold">
                       {regularItems.length}/{MENU_ITEM_MAX_PER_TYPE} regular
+                    </span>
+                    <span>·</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                      {groceryItems.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax} grocery
                     </span>
                   </div>
                 </div>
@@ -1450,8 +1514,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               </div>
             </div>
 
-            {/* 4. Bottom Row: 3 Operational Info Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {/* 4. Bottom Row: 4 Operational Info Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {/* Card 1: Store Location */}
               <div className="bg-white dark:bg-stone-900 rounded-2xl p-5 border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col justify-between">
                 <div>
@@ -1552,6 +1616,46 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   {!slotSummary.isRegularFull && <span>→</span>}
                 </button>
               </div>
+
+              {/* Card 4: Grocery Marketplace Items */}
+              <div className="bg-white dark:bg-stone-900 rounded-2xl p-5 border border-stone-200 dark:border-stone-800 shadow-xs flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <ShoppingBag className="w-4 h-4 text-emerald-600" />
+                      <h4 className="font-bold text-sm text-stone-900 dark:text-stone-100">Grocery Marketplace</h4>
+                    </div>
+                    <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {groceryItems.length} / {slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax} items
+                    </span>
+                  </div>
+
+                  <p className="mt-3 text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+                    Pantry staples, spices, sauces, produce, and packaged goods shown on the Home feed.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openCreateModal('GROCERY', true)}
+                  title={
+                    slotSummary.isGroceryFull
+                      ? `${t.menuLimitReached} — Upgrade to Premium Shop`
+                      : 'Add Grocery Item'
+                  }
+                  className={`mt-4 pt-3 border-t border-stone-100 dark:border-stone-800 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                    slotSummary.isGroceryFull
+                      ? 'text-amber-700 dark:text-amber-400 hover:underline'
+                      : 'text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300'
+                  }`}
+                >
+                  {slotSummary.isGroceryFull && <Crown className="w-3.5 h-3.5 shrink-0" />}
+                  <span>
+                    {slotSummary.isGroceryFull ? 'Grocery Full (6/6)' : '+ Add Grocery Item'}
+                  </span>
+                  {!slotSummary.isGroceryFull && <span>→</span>}
+                </button>
+              </div>
             </div>
           </div>
         );
@@ -1597,40 +1701,49 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   type="button"
                   onClick={() =>
                     openCreateModal(
-                      menuFilter === 'PERMANENT' ? 'PERMANENT' : 'WEEKLY',
-                      menuFilter === 'WEEKLY' || menuFilter === 'PERMANENT'
+                      menuFilter === 'PERMANENT'
+                        ? 'PERMANENT'
+                        : menuFilter === 'GROCERY'
+                        ? 'GROCERY'
+                        : 'WEEKLY',
+                      menuFilter === 'WEEKLY' || menuFilter === 'PERMANENT' || menuFilter === 'GROCERY'
                     )
                   }
                   title={
-                    slotSummary.areBothFull ||
+                    slotSummary.areAllFull ||
                     (menuFilter === 'WEEKLY' && slotSummary.isWeeklyFull) ||
-                    (menuFilter === 'PERMANENT' && slotSummary.isRegularFull)
+                    (menuFilter === 'PERMANENT' && slotSummary.isRegularFull) ||
+                    (menuFilter === 'GROCERY' && slotSummary.isGroceryFull)
                       ? `${t.menuLimitReached} — Upgrade to Premium Shop`
                       : t.addNewDish
                   }
                   data-testid="add-new-dish-button"
                   className={`flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    slotSummary.areBothFull ||
+                    slotSummary.areAllFull ||
                     (menuFilter === 'WEEKLY' && slotSummary.isWeeklyFull) ||
-                    (menuFilter === 'PERMANENT' && slotSummary.isRegularFull)
+                    (menuFilter === 'PERMANENT' && slotSummary.isRegularFull) ||
+                    (menuFilter === 'GROCERY' && slotSummary.isGroceryFull)
                       ? 'bg-amber-950/10 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50'
                       : 'bg-amber-600 hover:bg-amber-700 text-white'
                   }`}
                 >
-                  {slotSummary.areBothFull ||
+                  {slotSummary.areAllFull ||
                   (menuFilter === 'WEEKLY' && slotSummary.isWeeklyFull) ||
-                  (menuFilter === 'PERMANENT' && slotSummary.isRegularFull) ? (
+                  (menuFilter === 'PERMANENT' && slotSummary.isRegularFull) ||
+                  (menuFilter === 'GROCERY' && slotSummary.isGroceryFull) ? (
                     <Crown className="w-4 h-4" />
                   ) : (
                     <Plus className="w-4 h-4" />
                   )}
                   <span>
-                    {slotSummary.areBothFull
+                    {slotSummary.areAllFull
                       ? `${t.addNewDish} (6/6 Full)`
                       : menuFilter === 'WEEKLY' && slotSummary.isWeeklyFull
                       ? `${t.addNewDish} (Weekly 6/6)`
                       : menuFilter === 'PERMANENT' && slotSummary.isRegularFull
                       ? `${t.addNewDish} (Regular 6/6)`
+                      : menuFilter === 'GROCERY' && slotSummary.isGroceryFull
+                      ? `${t.addNewDish} (Grocery 6/6)`
                       : `+${t.addNewDish}`}
                   </span>
                 </button>
@@ -1650,7 +1763,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             )}
           </div>
 
-          {/* Menu Tabs (Moved Daily Special out: All Menu, Weekly, Regular Menu) */}
+          {/* Menu Tabs (All Menu, Weekly, Regular Menu, Grocery) */}
           <div className="space-y-1.5">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5 bg-stone-100 dark:bg-stone-800 p-1 rounded-xl border border-stone-200 dark:border-stone-700">
@@ -1661,7 +1774,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     menuFilter === 'ALL' ? 'bg-amber-700 font-semibold text-white shadow-xs' : 'text-stone-600 dark:text-stone-300'
                   }`}
                 >
-                  {t.allMenus} ({allMenuItemsList.length}/{MENU_ITEM_MAX_PER_TYPE * 2})
+                  {t.allMenus} ({allMenuItemsList.length}/{MENU_ITEM_MAX_PER_TYPE * 3})
                 </button>
                 <button
                   type="button"
@@ -1683,12 +1796,24 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 >
                   {t.regularMaster} ({regularItemsList.length}/{MENU_ITEM_MAX_PER_TYPE})
                 </button>
+                <button
+                  type="button"
+                  data-testid="dashboard-filter-grocery"
+                  onClick={() => setMenuFilter('GROCERY')}
+                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-medium rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                    menuFilter === 'GROCERY'
+                      ? 'bg-emerald-700 font-semibold text-white shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  {t.groceryMenu} ({groceryItemsList.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})
+                </button>
               </div>
 
               <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums self-end sm:self-auto">
                 {menuFilter === 'ALL'
-                  ? `${filteredItems.length} ${t.dishes}`
-                  : `${filteredItems.length} / ${MENU_ITEM_MAX_PER_TYPE} ${t.dishes}`}
+                  ? `${filteredItems.length} items`
+                  : `${filteredItems.length} / ${menuFilter === 'GROCERY' ? (slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax) : MENU_ITEM_MAX_PER_TYPE} ${menuFilter === 'GROCERY' ? 'items' : t.dishes}`}
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1700,15 +1825,19 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 data-testid="menus-premium-info-btn"
                 onClick={() =>
                   openPremiumAlert(
-                    slotSummary.areBothFull
+                    slotSummary.areAllFull
                       ? 'ALL'
+                      : menuFilter === 'GROCERY'
+                      ? 'GROCERY'
                       : menuFilter === 'PERMANENT'
                       ? 'PERMANENT'
                       : menuFilter === 'WEEKLY'
                       ? 'WEEKLY'
                       : slotSummary.isWeeklyFull
                       ? 'WEEKLY'
-                      : 'PERMANENT'
+                      : slotSummary.isRegularFull
+                      ? 'PERMANENT'
+                      : 'GROCERY'
                   )
                 }
                 className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
@@ -1726,11 +1855,11 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-stone-50 dark:bg-stone-800 border-b border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 uppercase tracking-wider font-semibold">
                   <tr>
-                    <th className="py-3 px-4">Dish</th>
+                    <th className="py-3 px-4">{menuFilter === 'GROCERY' ? 'Grocery Item' : 'Item'}</th>
                     <th className="py-3 px-4">Menu Type</th>
                     <th className="py-3 px-4">Category</th>
                     <th className="py-3 px-4">Dietary</th>
-                    <th className="py-3 px-4">Schedule</th>
+                    <th className="py-3 px-4">{menuFilter === 'GROCERY' ? 'Pack & Stock' : 'Schedule / Pack'}</th>
                     <th className="py-3 px-4">Price</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
@@ -1761,6 +1890,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                                         ? t.todaySpecial
                                         : item.menuType === 'WEEKLY'
                                         ? t.weeklyHighlight
+                                        : item.menuType === 'GROCERY'
+                                        ? t.groceryItem
                                         : t.masterMenu,
                                   });
                                   if (payload) onViewImage(payload);
@@ -1799,6 +1930,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                                 ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                                 : item.menuType === 'WEEKLY'
                                 ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                : item.menuType === 'GROCERY'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
                                 : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
                             }`}
                           >
@@ -1806,6 +1939,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                               ? "Today's Special"
                               : item.menuType === 'WEEKLY'
                               ? "Weekly Special"
+                              : item.menuType === 'GROCERY'
+                              ? 'Grocery'
                               : "Regular Menu"}
                           </span>
                         </td>
@@ -1840,6 +1975,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                           )}
                           {item.menuType === 'PERMANENT' && (
                             <span className="text-[11px] text-stone-500 dark:text-stone-400">{t.everyday}</span>
+                          )}
+                          {item.menuType === 'GROCERY' && (
+                            <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                              {[
+                                item.unitLabel,
+                                item.stockStatus === 'OUT_OF_STOCK'
+                                  ? t.stockOutOfStock
+                                  : item.stockStatus === 'LOW_STOCK'
+                                  ? t.stockLowStock
+                                  : t.stockInStock,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
                           )}
                         </td>
                         <td className="py-3 px-4 font-bold text-stone-900 dark:text-stone-100 tabular-nums">
@@ -1895,6 +2044,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                                   ? t.todaySpecial
                                   : item.menuType === 'WEEKLY'
                                   ? t.weeklyHighlight
+                                  : item.menuType === 'GROCERY'
+                                  ? t.groceryItem
                                   : t.masterMenu,
                             });
                             if (payload) onViewImage(payload);
@@ -1936,6 +2087,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                                 ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                                 : item.menuType === 'WEEKLY'
                                 ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                : item.menuType === 'GROCERY'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
                                 : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
                             }`}
                           >
@@ -1943,6 +2096,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                               ? "Today's Special"
                               : item.menuType === 'WEEKLY'
                               ? "Weekly Special"
+                              : item.menuType === 'GROCERY'
+                              ? 'Grocery'
                               : "Regular Menu"}
                           </span>
                           <span className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
@@ -1981,6 +2136,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                         {item.menuType === 'WEEKLY' && item.availableDays && item.availableDays.length > 0 && (
                           <span className="text-[11px] text-amber-800 dark:text-amber-400">
                             {item.availableDays.join(', ')}
+                          </span>
+                        )}
+                        {item.menuType === 'GROCERY' && (
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                            {[
+                              item.unitLabel,
+                              item.stockStatus === 'OUT_OF_STOCK'
+                                ? t.stockOutOfStock
+                                : item.stockStatus === 'LOW_STOCK'
+                                ? t.stockLowStock
+                                : t.stockInStock,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </span>
                         )}
                       </div>
@@ -2823,7 +2992,15 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               <button
                 type="button"
                 data-testid="modal-premium-info-btn"
-                onClick={() => openPremiumAlert(menuType === 'PERMANENT' ? 'PERMANENT' : 'WEEKLY')}
+                onClick={() =>
+                  openPremiumAlert(
+                    menuType === 'GROCERY'
+                      ? 'GROCERY'
+                      : menuType === 'PERMANENT'
+                      ? 'PERMANENT'
+                      : 'WEEKLY'
+                  )
+                }
                 className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
               >
                 <Crown className="w-3.5 h-3.5 shrink-0" />
@@ -2837,10 +3014,11 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1.5">
                   Menu Type Classification *
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(() => {
                     const weeklyLocked = slotSummary.isWeeklyFull && editingItem?.menuType !== 'WEEKLY';
                     const regularLocked = slotSummary.isRegularFull && editingItem?.menuType !== 'PERMANENT';
+                    const groceryLocked = slotSummary.isGroceryFull && editingItem?.menuType !== 'GROCERY';
                     return (
                       <>
                         <button
@@ -2852,6 +3030,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                             }
                             setItemFormError('');
                             setMenuType('WEEKLY');
+                            if (!editingItem && isGroceryCategory(category)) {
+                              setCategory(DEFAULT_FOOD_CATEGORY);
+                            }
                           }}
                           title={weeklyLocked ? `${t.menuLimitReached} — Click to upgrade` : 'Weekly Special'}
                           data-testid="modal-menu-type-weekly"
@@ -2875,6 +3056,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                             }
                             setItemFormError('');
                             setMenuType('PERMANENT');
+                            if (!editingItem && isGroceryCategory(category)) {
+                              setCategory(DEFAULT_FOOD_CATEGORY);
+                            }
                           }}
                           title={regularLocked ? `${t.menuLimitReached} — Click to upgrade` : 'Regular Menu'}
                           data-testid="modal-menu-type-regular"
@@ -2887,7 +3071,33 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                           }`}
                         >
                           {regularLocked && <Lock className="w-3 h-3 shrink-0" />}
-                          <span>Regular Menu ({slotSummary.regularCount}/{MENU_ITEM_MAX_PER_TYPE})</span>
+                          <span>Regular ({slotSummary.regularCount}/{MENU_ITEM_MAX_PER_TYPE})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (groceryLocked) {
+                              openPremiumAlert('GROCERY');
+                              return;
+                            }
+                            setItemFormError('');
+                            setMenuType('GROCERY');
+                            if (!editingItem && !isGroceryCategory(category) && category === DEFAULT_FOOD_CATEGORY) {
+                              setCategory(DEFAULT_GROCERY_CATEGORY);
+                            }
+                          }}
+                          title={groceryLocked ? `${t.menuLimitReached} — Click to upgrade` : 'Grocery'}
+                          data-testid="modal-menu-type-grocery"
+                          className={`py-2 px-2 text-xs font-semibold rounded-lg border text-center transition-all tabular-nums inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            groceryLocked
+                              ? 'border-amber-300 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                              : menuType === 'GROCERY'
+                              ? 'bg-emerald-700 border-emerald-700 text-white font-bold'
+                              : 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'
+                          }`}
+                        >
+                          {groceryLocked && <Lock className="w-3 h-3 shrink-0" />}
+                          <span>Grocery ({slotSummary.groceryCount}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})</span>
                         </button>
                       </>
                     );
@@ -2919,16 +3129,62 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </div>
               )}
 
+              {menuType === 'GROCERY' && (
+                <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-lg grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="grocery-unit-label-input"
+                      className="block text-xs font-semibold text-emerald-900 dark:text-emerald-300 mb-1"
+                    >
+                      {t.unitPackLabel}
+                    </label>
+                    <input
+                      id="grocery-unit-label-input"
+                      data-testid="grocery-unit-label-input"
+                      type="text"
+                      value={unitLabel}
+                      onChange={(e) => setUnitLabel(e.target.value)}
+                      placeholder={t.unitPackPlaceholder}
+                      className="w-full text-xs px-3 py-2 bg-white dark:bg-stone-800 border border-emerald-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600 text-stone-900 dark:text-stone-100"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="grocery-stock-status-select"
+                      className="block text-xs font-semibold text-emerald-900 dark:text-emerald-300 mb-1"
+                    >
+                      {t.stockStatusLabel}
+                    </label>
+                    <select
+                      id="grocery-stock-status-select"
+                      data-testid="grocery-stock-status-select"
+                      value={stockStatus}
+                      onChange={(e) => setStockStatus(e.target.value as GroceryStockStatus)}
+                      className="w-full text-xs px-3 py-2 bg-white dark:bg-stone-800 border border-emerald-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600 text-stone-900 dark:text-stone-100"
+                    >
+                      <option value="IN_STOCK">{t.stockInStock}</option>
+                      <option value="LOW_STOCK">{t.stockLowStock}</option>
+                      <option value="OUT_OF_STOCK">{t.stockOutOfStock}</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1">
-                  Dish Title *
+                  {menuType === 'GROCERY' ? 'Grocery Item Name *' : 'Dish Title *'}
                 </label>
                 <input
                   type="text"
+                  data-testid="menu-item-title-input"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Royal Fish Mohinga"
+                  placeholder={
+                    menuType === 'GROCERY'
+                      ? 'e.g. Shan Golden Tea Leaf (Laphet) 500g'
+                      : 'e.g. Royal Fish Mohinga'
+                  }
                   className="w-full text-xs px-3 py-2 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-amber-600 text-stone-900 dark:text-stone-100"
                 />
               </div>
@@ -2945,6 +3201,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     </div>
                     <input
                       type="number"
+                      data-testid="menu-item-price-input"
                       step={shopCurrency.step}
                       required
                       value={price}
@@ -2965,7 +3222,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     onChange={(e) => setCategory(e.target.value)}
                     className="w-full text-xs px-3 py-2 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-amber-600 text-stone-900 dark:text-stone-100"
                   >
-                    {getMenuItemCategoryOptions(category).map((cat) => (
+                    {getMenuItemCategoryOptions(category, menuType).map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
@@ -3155,6 +3412,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </button>
                 <button
                   type="submit"
+                  data-testid="save-menu-item-submit-btn"
                   disabled={
                     isSubmitting ||
                     isUploadingItemImage ||
@@ -3162,7 +3420,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   }
                   className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-lg transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {isSubmitting ? '...' : editingItem ? t.saveChanges : t.createDish}
+                  {isSubmitting
+                    ? '...'
+                    : editingItem
+                    ? t.saveChanges
+                    : menuType === 'GROCERY'
+                    ? 'Create Grocery Item'
+                    : t.createDish}
                 </button>
               </div>
             </form>
@@ -3205,9 +3469,11 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </h3>
                 <p className="text-xs text-stone-600 dark:text-stone-400 mt-1 tabular-nums">
                   {premiumAlertContext === 'ALL'
-                    ? `Weekly (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}) & Regular Menu (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}) are full.`
+                    ? `Weekly (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}), Regular (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}) & Grocery (${slotSummary.groceryCount}/${MENU_ITEM_MAX_PER_TYPE}) are full.`
                     : premiumAlertContext === 'WEEKLY'
                     ? `Weekly Highlights limit reached (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}).`
+                    : premiumAlertContext === 'GROCERY'
+                    ? `Grocery Marketplace limit reached (${slotSummary.groceryCount}/${MENU_ITEM_MAX_PER_TYPE}).`
                     : `Regular Menu limit reached (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}).`}
                 </p>
               </div>
@@ -3260,7 +3526,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 <button
                   type="button"
                   data-testid="premium-subscribe-btn"
-                  onClick={() => setIsPremiumSubscribed(true)}
+                  onClick={async () => {
+                    setIsPremiumSubscribed(true);
+                    await apiClient.updateShop(shop.id, { isPremium: true }).catch(() => {});
+                  }}
                   className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm transition-colors shadow-xs inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Crown className="w-4 h-4" />
@@ -3268,7 +3537,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </button>
               )}
 
-              {premiumAlertContext === 'WEEKLY' && !slotSummary.isRegularFull && (
+              {premiumAlertContext !== 'PERMANENT' && !slotSummary.isRegularFull && (
                 <button
                   type="button"
                   data-testid="premium-switch-menu-btn"
@@ -3287,10 +3556,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </button>
               )}
 
-              {premiumAlertContext === 'PERMANENT' && !slotSummary.isWeeklyFull && (
+              {premiumAlertContext !== 'WEEKLY' && !slotSummary.isWeeklyFull && (
                 <button
                   type="button"
-                  data-testid="premium-switch-menu-btn"
+                  data-testid="premium-switch-weekly-btn"
                   onClick={() => {
                     setPremiumAlertContext(null);
                     if (isItemModalOpen) {
@@ -3303,6 +3572,25 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   className="w-full py-2 px-4 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-semibold text-xs transition-colors border border-stone-200 dark:border-stone-700 cursor-pointer tabular-nums"
                 >
                   Or add to Weekly Highlights ({slotSummary.weeklyCount}/{MENU_ITEM_MAX_PER_TYPE})
+                </button>
+              )}
+
+              {premiumAlertContext !== 'GROCERY' && !slotSummary.isGroceryFull && (
+                <button
+                  type="button"
+                  data-testid="premium-switch-grocery-btn"
+                  onClick={() => {
+                    setPremiumAlertContext(null);
+                    if (isItemModalOpen) {
+                      setItemFormError('');
+                      setMenuType('GROCERY');
+                    } else {
+                      openCreateModal('GROCERY', true);
+                    }
+                  }}
+                  className="w-full py-2 px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-semibold text-xs transition-colors border border-emerald-200 dark:border-emerald-800 cursor-pointer tabular-nums"
+                >
+                  Or add to Grocery ({slotSummary.groceryCount}/{MENU_ITEM_MAX_PER_TYPE})
                 </button>
               )}
 

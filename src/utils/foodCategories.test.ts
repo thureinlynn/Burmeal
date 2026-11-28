@@ -2,14 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_FOOD_CATEGORY,
+  DEFAULT_GROCERY_CATEGORY,
   FILTER_CATEGORIES,
   FOOD_CATEGORIES,
+  GROCERY_CATEGORIES,
   getMenuItemCategoryOptions,
+  isGroceryCategory,
 } from './foodCategories';
 
-test('FOOD_CATEGORIES preserves core categories and adds specific Burmese/Asian culinary options', () => {
-  assert.ok(FOOD_CATEGORIES.length >= 12);
+test('FOOD_CATEGORIES preserves core categories and adds specific Burmese/Asian culinary + grocery options', () => {
+  assert.ok(FOOD_CATEGORIES.length >= 20);
   assert.equal(DEFAULT_FOOD_CATEGORY, 'Noodles & Broth');
+  assert.equal(DEFAULT_GROCERY_CATEGORY, 'Dry Pantry & Spices');
 
   // Backward compatibility with existing fixtures/categories
   assert.ok(FOOD_CATEGORIES.includes('Noodles & Broth'));
@@ -17,7 +21,7 @@ test('FOOD_CATEGORIES preserves core categories and adds specific Burmese/Asian 
   assert.ok(FOOD_CATEGORIES.includes('Breakfast Specials'));
   assert.ok(FOOD_CATEGORIES.includes('Rice & Main Dishes'));
 
-  // Specific new culinary options
+  // Specific culinary options
   assert.ok(FOOD_CATEGORIES.includes('Shan & Regional Noodles'));
   assert.ok(FOOD_CATEGORIES.includes('Burmese Curries & Stews'));
   assert.ok(FOOD_CATEGORIES.includes('Rice & Biryani'));
@@ -27,13 +31,24 @@ test('FOOD_CATEGORIES preserves core categories and adds specific Burmese/Asian 
   assert.ok(FOOD_CATEGORIES.includes('Desserts & Traditional Sweets'));
   assert.ok(FOOD_CATEGORIES.includes('Tea, Coffee & Beverages'));
 
+  // Grocery marketplace categories
+  for (const cat of GROCERY_CATEGORIES) {
+    assert.ok(FOOD_CATEGORIES.includes(cat));
+    assert.equal(isGroceryCategory(cat), true);
+  }
+  assert.equal(isGroceryCategory('Noodles & Broth'), false);
+
   assert.equal(FILTER_CATEGORIES[0], 'ALL');
   assert.equal(FILTER_CATEGORIES.length, FOOD_CATEGORIES.length + 1);
 });
 
-test('getMenuItemCategoryOptions preserves any legacy custom category during editing', () => {
+test('getMenuItemCategoryOptions preserves legacy custom categories and puts grocery categories first for GROCERY items', () => {
   assert.deepEqual(getMenuItemCategoryOptions('Noodles & Broth'), [...FOOD_CATEGORIES]);
   const withLegacy = getMenuItemCategoryOptions('Desserts & Drinks');
   assert.equal(withLegacy[0], 'Desserts & Drinks');
   assert.equal(withLegacy.length, FOOD_CATEGORIES.length + 1);
+
+  const groceryOptions = getMenuItemCategoryOptions(undefined, 'GROCERY');
+  assert.equal(groceryOptions[0], GROCERY_CATEGORIES[0]);
+  assert.deepEqual(groceryOptions.slice(0, GROCERY_CATEGORIES.length), [...GROCERY_CATEGORIES]);
 });

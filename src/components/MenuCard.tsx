@@ -3,7 +3,7 @@ import { MenuItem } from '../types';
 import { formatPrice } from '../utils/filter';
 import { useLanguage } from '../context/LanguageContext';
 import { useLocation } from '../context/LocationContext';
-import { Bookmark, Leaf, ShieldCheck, ArrowRight, Calendar, Clock } from 'lucide-react';
+import { Bookmark, Leaf, ShieldCheck, ArrowRight, Calendar, Clock, Package } from 'lucide-react';
 
 import { getCountryFlag } from '../utils/countries';
 import { buildItemSharePayload } from '../utils/shareHelpers';
@@ -42,6 +42,8 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
       ? t.todaySpecial
       : item.menuType === 'WEEKLY'
       ? t.weeklyHighlight
+      : item.menuType === 'GROCERY'
+      ? t.groceryItem
       : t.masterMenu;
 
   const lightboxPayload = !imgError
@@ -156,14 +158,12 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
                 ? 'bg-rose-600/95 text-white'
                 : item.menuType === 'WEEKLY'
                 ? 'bg-amber-600/95 text-white'
+                : item.menuType === 'GROCERY'
+                ? 'bg-emerald-700/95 text-white'
                 : 'bg-stone-800/90 text-stone-100'
             }`}
           >
-            {item.menuType === 'SPECIAL'
-              ? t.todaySpecial
-              : item.menuType === 'WEEKLY'
-              ? t.weeklyHighlight
-              : t.masterMenu}
+            {menuBadgeLabel}
           </span>
 
           <span className="bg-stone-900/85 text-white font-bold text-[11px] sm:text-xs px-1.5 py-0.5 rounded tabular-nums">
@@ -217,6 +217,32 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
             <div className="flex items-center gap-1 text-[10px] sm:text-xs text-amber-800 dark:text-amber-300 font-medium mb-2 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded">
               <Clock className="w-3 h-3 shrink-0" />
               <span className="truncate">{item.availableDays.join(', ')}</span>
+            </div>
+          )}
+
+          {item.menuType === 'GROCERY' && (item.unitLabel || item.stockStatus) && (
+            <div className="flex items-center justify-between gap-1.5 text-[10px] sm:text-xs font-medium mb-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 rounded">
+              <span className="inline-flex items-center gap-1 truncate">
+                <Package className="w-3 h-3 shrink-0" />
+                <span className="truncate">{item.unitLabel || t.groceryItem}</span>
+              </span>
+              {item.stockStatus && (
+                <span
+                  className={`shrink-0 font-bold text-[9px] sm:text-[10px] ${
+                    item.stockStatus === 'OUT_OF_STOCK'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : item.stockStatus === 'LOW_STOCK'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {item.stockStatus === 'OUT_OF_STOCK'
+                    ? t.stockOutOfStock
+                    : item.stockStatus === 'LOW_STOCK'
+                    ? t.stockLowStock
+                    : t.stockInStock}
+                </span>
+              )}
             </div>
           )}
         </div>

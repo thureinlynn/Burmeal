@@ -2,7 +2,27 @@ import React, { useState } from 'react';
 import { MenuType } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { FILTER_CATEGORIES } from '../utils/foodCategories';
-import { Search, Leaf, ShieldCheck, X, Utensils, Soup, Flame, ChefHat, Salad, Cake, Coffee, Fish, Beef, ChevronDown } from 'lucide-react';
+import {
+  Search,
+  Leaf,
+  ShieldCheck,
+  X,
+  Utensils,
+  Soup,
+  Flame,
+  ChefHat,
+  Salad,
+  Cake,
+  Coffee,
+  Fish,
+  Beef,
+  ChevronDown,
+  ShoppingBag,
+  Package,
+  Sprout,
+  Snowflake,
+  Cookie,
+} from 'lucide-react';
 
 interface FilterBarProps {
   searchQuery: string;
@@ -38,12 +58,25 @@ const getCategoryIcon = (cat: string) => {
     case 'Desserts & Traditional Sweets':
       return <Cake className="w-4 h-4 text-pink-600 shrink-0" />;
     case 'Tea, Coffee & Beverages':
-      return <Coffee className="w-4 h-4 text-amber-800 shrink-0" />;
+    case 'Tea, Coffee & Mixes':
+      return <Coffee className="w-4 h-4 text-amber-800 dark:text-amber-400 shrink-0" />;
     case 'Seafood':
       return <Fish className="w-4 h-4 text-blue-600 shrink-0" />;
     case 'Grilled, BBQ & Roasted':
     case 'Stir-Fry & Wok Dishes':
       return <Beef className="w-4 h-4 text-rose-600 shrink-0" />;
+    case 'Dry Pantry & Spices':
+    case 'Rice, Grains & Pulses':
+    case 'Sauces, Pastes & Oils':
+      return <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+    case 'Fresh Produce & Herbs':
+      return <Sprout className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+    case 'Snacks & Dried Goods':
+      return <Cookie className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />;
+    case 'Frozen & Meal Kits':
+      return <Snowflake className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />;
+    case 'Asian Mart & Essentials':
+      return <ShoppingBag className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />;
     default:
       return <Utensils className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />;
   }
@@ -126,6 +159,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               }`}
             >
               {t.regularMaster}
+            </button>
+            <button
+              type="button"
+              data-testid="filter-menu-type-grocery"
+              onClick={() => onMenuTypeChange('GROCERY')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedMenuType === 'GROCERY'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : 'text-stone-600 dark:text-stone-300 hover:text-emerald-700 dark:hover:text-emerald-400'
+              }`}
+            >
+              <ShoppingBag className="w-3 h-3 shrink-0" />
+              <span>{t.groceryMenu}</span>
             </button>
           </div>
 

@@ -69,11 +69,13 @@ export function initDb() {
       image TEXT NOT NULL,
       price REAL NOT NULL,
       category TEXT NOT NULL,
-      menu_type TEXT NOT NULL CHECK(menu_type IN ('SPECIAL', 'WEEKLY', 'PERMANENT')),
+      menu_type TEXT NOT NULL CHECK(menu_type IN ('SPECIAL', 'WEEKLY', 'PERMANENT', 'GROCERY')),
       is_vegetarian INTEGER NOT NULL DEFAULT 0,
       is_halal INTEGER NOT NULL DEFAULT 0,
       special_date TEXT,
       available_days TEXT, -- JSON array of strings
+      unit_label TEXT,
+      stock_status TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
     );
@@ -145,8 +147,77 @@ export function initDb() {
     if (!columnNames.includes('operating_hours')) {
       db.prepare('ALTER TABLE shops ADD COLUMN operating_hours TEXT').run();
     }
+    if (!columnNames.includes('is_premium')) {
+      db.prepare('ALTER TABLE shops ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0').run();
+    }
   } catch (migErr) {
     console.error('Migration error:', migErr);
+  }
+
+  // Safe migration for menu_items: expand CHECK(menu_type IN (... 'GROCERY')) & add unit_label / stock_status
+  try {
+    const schemaRow = db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'menu_items'`)
+      .get() as { sql?: string } | undefined;
+    const menuItemCols = (db.prepare('PRAGMA table_info(menu_items)').all() as any[]).map((c) => c.name);
+    const needsCheckUpgrade = Boolean(schemaRow?.sql && !schemaRow.sql.includes("'GROCERY'"));
+
+    if (needsCheckUpgrade) {
+      const hasUnitLabel = menuItemCols.includes('unit_label');
+      const hasStockStatus = menuItemCols.includes('stock_status');
+      db.pragma('foreign_keys = OFF');
+      try {
+        const migrateMenuItemsTx = db.transaction(() => {
+          db.exec(`
+            CREATE TABLE menu_items_new (
+              id TEXT PRIMARY KEY,
+              shop_id TEXT NOT NULL,
+              title TEXT NOT NULL,
+              description TEXT NOT NULL,
+              image TEXT NOT NULL,
+              price REAL NOT NULL,
+              category TEXT NOT NULL,
+              menu_type TEXT NOT NULL CHECK(menu_type IN ('SPECIAL', 'WEEKLY', 'PERMANENT', 'GROCERY')),
+              is_vegetarian INTEGER NOT NULL DEFAULT 0,
+              is_halal INTEGER NOT NULL DEFAULT 0,
+              special_date TEXT,
+              available_days TEXT,
+              unit_label TEXT,
+              stock_status TEXT,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
+            );
+          `);
+          db.exec(`
+            INSERT INTO menu_items_new (
+              id, shop_id, title, description, image, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at
+            )
+            SELECT
+              id, shop_id, title, description, image, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days,
+              ${hasUnitLabel ? 'unit_label' : 'NULL'},
+              ${hasStockStatus ? 'stock_status' : 'NULL'},
+              created_at
+            FROM menu_items;
+          `);
+          db.exec(`DROP TABLE menu_items;`);
+          db.exec(`ALTER TABLE menu_items_new RENAME TO menu_items;`);
+        });
+        migrateMenuItemsTx();
+      } finally {
+        db.pragma('foreign_keys = ON');
+      }
+    } else {
+      if (!menuItemCols.includes('unit_label')) {
+        db.prepare('ALTER TABLE menu_items ADD COLUMN unit_label TEXT').run();
+      }
+      if (!menuItemCols.includes('stock_status')) {
+        db.prepare('ALTER TABLE menu_items ADD COLUMN stock_status TEXT').run();
+      }
+    }
+  } catch (menuMigErr) {
+    console.error('menu_items migration error:', menuMigErr);
   }
 
   purgeMockSeedData();

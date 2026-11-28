@@ -37,6 +37,7 @@ export function hashToUnitFloat(input: string): number {
 function getMenuTypeBonus(menuType: MenuItem['menuType']): number {
   if (menuType === 'SPECIAL') return 0.12;
   if (menuType === 'WEEKLY') return 0.08;
+  if (menuType === 'GROCERY') return 0.05;
   return 0;
 }
 

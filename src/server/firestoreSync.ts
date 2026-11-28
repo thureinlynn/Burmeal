@@ -33,6 +33,7 @@ export async function syncShopToFirestore(shop: any) {
       phoneNumber: shop.phoneNumber || shop.phone_number || '',
       isOpen: shop.isOpen !== undefined ? Boolean(shop.isOpen) : shop.is_open === undefined ? true : Boolean(shop.is_open),
       operatingHours: shop.operatingHours || shop.operating_hours || '8:00 AM - 8:00 PM',
+      isPremium: Boolean(shop.isPremium ?? shop.is_premium),
       createdAt: shop.createdAt || shop.created_at || new Date().toISOString(),
     };
     if (typeof lat === 'number' && Number.isFinite(lat)) {
@@ -67,6 +68,8 @@ export async function syncMenuItemToFirestore(item: any, shop?: any) {
       isHalal: Boolean(item.isHalal ?? item.is_halal),
       specialDate: item.specialDate || item.special_date || null,
       availableDays: item.availableDays || (item.available_days ? JSON.parse(item.available_days) : null),
+      unitLabel: item.unitLabel || item.unit_label || null,
+      stockStatus: item.stockStatus || item.stock_status || null,
       createdAt: item.createdAt || item.created_at || new Date().toISOString(),
     };
     await Promise.all([

@@ -933,6 +933,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       phoneNumber,
       isOpen,
       operatingHours,
+      isPremium,
     } = req.body;
 
     const nextLat =
@@ -954,7 +955,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
           cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
           latitude = ?, longitude = ?,
           facebook_url = ?, whatsapp_phone = ?, viber_phone = ?, line_id = ?, phone_number = ?,
-          is_open = ?, operating_hours = ?
+          is_open = ?, operating_hours = ?, is_premium = ?
       WHERE id = ?
     `).run(
       name || shop.name,
@@ -977,6 +978,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       phoneNumber !== undefined ? phoneNumber : shop.phone_number,
       isOpen !== undefined ? (isOpen ? 1 : 0) : shop.is_open,
       operatingHours !== undefined ? operatingHours : shop.operating_hours,
+      isPremium !== undefined ? (isPremium ? 1 : 0) : (shop.is_premium ?? 0),
       req.params.id
     );
 
@@ -1071,7 +1073,7 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
     if (menuType && menuType !== 'ALL') {
       sql += ` AND m.menu_type = '${menuType}'`;
     } else if (menuType === 'ALL') {
-      sql += ` AND m.menu_type IN ('WEEKLY', 'PERMANENT')`;
+      sql += ` AND m.menu_type IN ('WEEKLY', 'PERMANENT', 'GROCERY')`;
     }
 
     if (category && category !== 'ALL') {
@@ -1088,7 +1090,7 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
 
     if (query) {
       const cleanQ = (query as string).replace(/'/g, "''");
-      sql += ` AND (m.title LIKE '%${cleanQ}%' OR m.description LIKE '%${cleanQ}%' OR s.name LIKE '%${cleanQ}%' OR m.category LIKE '%${cleanQ}%')`;
+      sql += ` AND (m.title LIKE '%${cleanQ}%' OR m.description LIKE '%${cleanQ}%' OR s.name LIKE '%${cleanQ}%' OR m.category LIKE '%${cleanQ}%' OR m.unit_label LIKE '%${cleanQ}%')`;
     }
 
     // REQUIREMENT 2: Strict "Follow" Tab Feed Logic
@@ -1165,6 +1167,8 @@ function formatMenuItems(items: any[], userId?: string) {
     isHalal: Boolean(m.is_halal),
     specialDate: m.special_date,
     availableDays: m.available_days ? JSON.parse(m.available_days) : null,
+    unitLabel: m.unit_label || undefined,
+    stockStatus: m.stock_status || undefined,
     createdAt: m.created_at,
     contactLinks: {
       whatsappPhone: m.whatsapp_phone,
@@ -1196,6 +1200,8 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
       isHalal,
       specialDate,
       availableDays,
+      unitLabel,
+      stockStatus,
     } = req.body;
 
     if (!shopId || !title || price === undefined || !category || !menuType) {
@@ -1226,8 +1232,8 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
     if (isLimitedMenuType(menuType)) {
       const existingShopItems = db
         .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
-        .all(shopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' }>;
-      const limitCheck = validateMenuItemLimit(existingShopItems, menuType, itemId);
+        .all(shopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
+      const limitCheck = validateMenuItemLimit(existingShopItems, menuType, itemId, Boolean(shop.is_premium));
       if (!limitCheck.allowed) {
         return res.status(409).json({
           error: limitCheck.error,
@@ -1242,8 +1248,8 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
     const now = new Date().toISOString();
 
     db.prepare(`
-      INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       itemId,
       shopId,
@@ -1257,6 +1263,8 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
       isHalal ? 1 : 0,
       specialDate || null,
       availableDays ? JSON.stringify(availableDays) : null,
+      typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : null,
+      typeof stockStatus === 'string' && stockStatus.trim() ? stockStatus.trim() : null,
       now
     );
 
@@ -1304,6 +1312,8 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
       isHalal,
       specialDate,
       availableDays,
+      unitLabel,
+      stockStatus,
     } = req.body;
 
     if (!existing) {
@@ -1333,7 +1343,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
       if (isLimitedMenuType(resolvedMenuType)) {
         const existingShopItems = db
           .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
-          .all(targetShopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' }>;
+          .all(targetShopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
         const limitCheck = validateMenuItemLimit(existingShopItems, resolvedMenuType, req.params.id);
         if (!limitCheck.allowed) {
           return res.status(409).json({
@@ -1348,8 +1358,8 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
 
       const now = new Date().toISOString();
       db.prepare(`
-        INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         req.params.id,
         targetShopId,
@@ -1363,6 +1373,8 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
         isHalal ? 1 : 0,
         specialDate || null,
         availableDays ? JSON.stringify(availableDays) : null,
+        typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : null,
+        typeof stockStatus === 'string' && stockStatus.trim() ? stockStatus.trim() : null,
         now
       );
 
@@ -1383,7 +1395,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
     if (isLimitedMenuType(targetMenuType)) {
       const existingShopItems = db
         .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
-        .all(existing.shop_id) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' }>;
+        .all(existing.shop_id) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
       const limitCheck = validateMenuItemLimit(existingShopItems, targetMenuType, existing.id);
       if (!limitCheck.allowed) {
         return res.status(409).json({
@@ -1400,7 +1412,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
       UPDATE menu_items
       SET title = ?, description = ?, image = ?, price = ?,
           category = ?, menu_type = ?, is_vegetarian = ?, is_halal = ?,
-          special_date = ?, available_days = ?
+          special_date = ?, available_days = ?, unit_label = ?, stock_status = ?
       WHERE id = ?
     `).run(
       title !== undefined ? title : existing.title,
@@ -1413,6 +1425,8 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
       isHalal !== undefined ? (isHalal ? 1 : 0) : existing.is_halal,
       specialDate !== undefined ? specialDate : existing.special_date,
       availableDays !== undefined ? JSON.stringify(availableDays) : existing.available_days,
+      unitLabel !== undefined ? (typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : null) : existing.unit_label,
+      stockStatus !== undefined ? (typeof stockStatus === 'string' && stockStatus.trim() ? stockStatus.trim() : null) : existing.stock_status,
       req.params.id
     );
 

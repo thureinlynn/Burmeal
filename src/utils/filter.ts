@@ -121,14 +121,15 @@ export function filterMenuItems(items: MenuItem[], params: FeedFilterParams): Me
       const matchDesc = item.description.toLowerCase().includes(q);
       const matchShop = (item.shopName || '').toLowerCase().includes(q);
       const matchCat = item.category.toLowerCase().includes(q);
-      if (!matchTitle && !matchDesc && !matchShop && !matchCat) {
+      const matchUnit = (item.unitLabel || '').toLowerCase().includes(q);
+      if (!matchTitle && !matchDesc && !matchShop && !matchCat && !matchUnit) {
         return false;
       }
     }
 
-    // Menu type filter: 'ALL' represents combined Weekly Highlights + Regular Menu (excludes Daily Specials)
+    // Menu type filter: 'ALL' combines Weekly Highlights + Regular Menu + Grocery (excludes Daily Specials)
     if (params.menuType === 'ALL') {
-      if (item.menuType !== 'WEEKLY' && item.menuType !== 'PERMANENT') {
+      if (item.menuType !== 'WEEKLY' && item.menuType !== 'PERMANENT' && item.menuType !== 'GROCERY') {
         return false;
       }
     } else if (params.menuType) {

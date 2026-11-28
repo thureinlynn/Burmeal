@@ -195,6 +195,8 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
       ? t.todaySpecial
       : item.menuType === 'WEEKLY'
       ? t.weeklyHighlight
+      : item.menuType === 'GROCERY'
+      ? t.groceryItem
       : t.masterMenu;
   const lightboxPayload = normalizeLightboxImage({
     src: item.image,
@@ -323,14 +325,12 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
                   ? 'bg-rose-600'
                   : item.menuType === 'WEEKLY'
                   ? 'bg-amber-600'
+                  : item.menuType === 'GROCERY'
+                  ? 'bg-emerald-700'
                   : 'bg-stone-800'
               }`}
             >
-              {item.menuType === 'SPECIAL'
-                ? t.todaySpecial
-                : item.menuType === 'WEEKLY'
-                ? t.weeklyHighlight
-                : t.masterMenu}
+              {badgeLabel}
             </span>
 
             <span className="text-xl font-bold tabular-nums bg-stone-900/80 px-2.5 py-0.5 rounded backdrop-blur">
@@ -386,11 +386,41 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
             </div>
           )}
 
+          {item.menuType === 'GROCERY' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 p-2.5 rounded-lg">
+              <span>
+                <strong>{t.groceryItem}:</strong>{' '}
+                {item.unitLabel ? item.unitLabel : t.everyday}
+              </span>
+              {item.stockStatus && (
+                <span
+                  className={`font-bold text-[11px] px-2 py-0.5 rounded ${
+                    item.stockStatus === 'OUT_OF_STOCK'
+                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                      : item.stockStatus === 'LOW_STOCK'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                  }`}
+                >
+                  {item.stockStatus === 'OUT_OF_STOCK'
+                    ? t.stockOutOfStock
+                    : item.stockStatus === 'LOW_STOCK'
+                    ? t.stockLowStock
+                    : t.stockInStock}
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Direct Ordering Notice */}
           <div className="p-3 bg-stone-50 dark:bg-stone-800/70 rounded-xl border border-stone-200 dark:border-stone-700 text-xs text-stone-600 dark:text-stone-300">
-            <p className="font-semibold text-stone-800 dark:text-stone-100 mb-0.5">Direct Kitchen Ordering</p>
+            <p className="font-semibold text-stone-800 dark:text-stone-100 mb-0.5">
+              {item.menuType === 'GROCERY' ? 'Direct Marketplace Ordering' : 'Direct Kitchen Ordering'}
+            </p>
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
-              Orders for this dish are placed directly with the culinary team. Visit the shop profile below to connect via WhatsApp, Viber, LINE, or phone call.
+              {item.menuType === 'GROCERY'
+                ? 'Orders and pickup or delivery arrangements for this grocery item are placed directly with the shop. Visit the shop profile below to connect via WhatsApp, Viber, LINE, or phone call.'
+                : 'Orders for this dish are placed directly with the culinary team. Visit the shop profile below to connect via WhatsApp, Viber, LINE, or phone call.'}
             </p>
           </div>
         </div>

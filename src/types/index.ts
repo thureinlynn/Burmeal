@@ -2,7 +2,9 @@ export type UserRole = 'CUSTOMER' | 'SHOP_OWNER' | 'ADMIN';
 
 export type ShopApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
-export type MenuType = 'ALL' | 'SPECIAL' | 'WEEKLY' | 'PERMANENT';
+export type MenuType = 'ALL' | 'SPECIAL' | 'WEEKLY' | 'PERMANENT' | 'GROCERY';
+
+export type GroceryStockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
 
 export interface User {
   id: string;
@@ -59,12 +61,15 @@ export interface MenuItem {
   image: string;
   price: number;
   category: string;
-  menuType: MenuType; // 'SPECIAL' | 'WEEKLY' | 'PERMANENT'
+  menuType: MenuType; // 'SPECIAL' | 'WEEKLY' | 'PERMANENT' | 'GROCERY'
   isVegetarian: boolean;
   isHalal: boolean;
   // Specific availability fields
   specialDate?: string; // YYYY-MM-DD for SPECIAL (One-day menu)
   availableDays?: string[]; // e.g. ['Mon', 'Wed', 'Fri'] for WEEKLY
+  // Grocery marketplace fields
+  unitLabel?: string; // e.g. "500g pack", "1 bottle", "1 kg"
+  stockStatus?: GroceryStockStatus;
   createdAt: string;
   isSaved?: boolean;
   contactLinks?: {
