@@ -53,13 +53,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     return (
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40 bg-white/75 dark:bg-stone-900/75 backdrop-blur-2xl backdrop-saturate-200 border border-white/60 dark:border-stone-700/60 px-2.5 py-1.5 shadow-[0_16px_40px_0_rgba(0,0,0,0.15)] dark:shadow-[0_16px_40px_0_rgba(0,0,0,0.7)] rounded-full transition-all"
+        className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40 bg-white/88 dark:bg-stone-900/88 backdrop-blur-md border border-stone-200/70 dark:border-stone-700/60 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.1)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] rounded-full transition-colors"
       >
         <div className="relative grid grid-cols-5 items-center">
           {activeIndex >= 0 && (
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0 w-1/5 rounded-full bg-amber-500/15 dark:bg-amber-400/20 border border-amber-500/25 dark:border-amber-400/25 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0 w-1/5 rounded-full bg-amber-500/15 dark:bg-amber-400/20 border border-amber-500/25 dark:border-amber-400/25 transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 SLIDE_CLASSES_5[activeIndex] || 'translate-x-0'
               }`}
             />
@@ -73,14 +73,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 type="button"
                 data-testid={`bottom-nav-${tab.id}`}
                 onClick={() => onSelectTab(tab.id)}
-                className={`relative z-10 flex flex-col items-center justify-center py-1.5 rounded-full transition-all duration-200 active:scale-90 cursor-pointer ${
+                className={`relative z-10 flex flex-col items-center justify-center py-1.5 rounded-full transition-colors duration-150 active:scale-90 cursor-pointer ${
                   isActive
                     ? 'text-amber-700 dark:text-amber-300 font-bold'
                     : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
                 }`}
               >
                 <div
-                  className={`relative transition-transform duration-200 ${
+                  className={`relative transition-transform duration-150 ${
                     isActive ? 'scale-110 -translate-y-0.5' : ''
                   }`}
                 >
@@ -112,13 +112,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <nav
       aria-label="Shop Owner Navigation"
-      className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40 bg-white/75 dark:bg-stone-900/75 backdrop-blur-2xl backdrop-saturate-200 border border-white/60 dark:border-stone-700/60 px-2.5 py-1.5 shadow-[0_16px_40px_0_rgba(0,0,0,0.15)] dark:shadow-[0_16px_40px_0_rgba(0,0,0,0.7)] rounded-full transition-all"
+      className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40 bg-white/88 dark:bg-stone-900/88 backdrop-blur-md border border-stone-200/70 dark:border-stone-700/60 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.1)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)] rounded-full transition-colors"
     >
       <div className="relative grid grid-cols-4 items-center">
         {activeOwnerIndex >= 0 && (
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0 w-1/4 rounded-full bg-amber-500/15 dark:bg-amber-400/20 border border-amber-500/25 dark:border-amber-400/25 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0 w-1/4 rounded-full bg-amber-500/15 dark:bg-amber-400/20 border border-amber-500/25 dark:border-amber-400/25 transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               SLIDE_CLASSES_4[activeOwnerIndex] || 'translate-x-0'
             }`}
           />
@@ -132,14 +132,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               type="button"
               data-testid={`bottom-nav-${tab.id}`}
               onClick={() => onSelectTab(tab.id)}
-              className={`relative z-10 flex flex-col items-center justify-center py-1.5 rounded-full transition-all duration-200 active:scale-90 cursor-pointer ${
+              className={`relative z-10 flex flex-col items-center justify-center py-1.5 rounded-full transition-colors duration-150 active:scale-90 cursor-pointer ${
                 isActive
                   ? 'text-amber-700 dark:text-amber-300 font-bold'
                   : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
               }`}
             >
               <div
-                className={`relative transition-transform duration-200 ${
+                className={`relative transition-transform duration-150 ${
                   isActive ? 'scale-110 -translate-y-0.5' : ''
                 }`}
               >

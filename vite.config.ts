@@ -61,8 +61,8 @@ export default defineConfig(({ mode }) => {
           short_name: 'BurMeal',
           description:
             'Discover authentic Burmese home cooking, daily specials, and regional kitchens with direct contact.',
-          theme_color: '#FAFAF9',
-          background_color: '#FAFAF9',
+          theme_color: '#FCFCFB',
+          background_color: '#FCFCFB',
           display: 'standalone',
           display_override: ['standalone', 'minimal-ui'],
           orientation: 'portrait-primary',

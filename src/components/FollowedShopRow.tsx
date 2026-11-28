@@ -17,7 +17,7 @@ interface FollowedShopRowProps {
   onViewImage?: (image: LightboxImageData) => void;
 }
 
-export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
+export const FollowedShopRow: React.FC<FollowedShopRowProps> = React.memo(({
   shop,
   dishes = [],
   onSelectShop,
@@ -53,7 +53,7 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
   const shopDishes = dishes.filter((d) => d.shopId === shop.id).slice(0, 3);
 
   return (
-    <div className="bg-white/85 dark:bg-stone-900/85 backdrop-blur-xl rounded-2xl sm:rounded-3xl border border-stone-200/90 dark:border-stone-800/90 p-4 sm:p-5 shadow-xs hover:border-amber-400/80 dark:hover:border-amber-500/70 hover:shadow-md transition-all duration-300 flex flex-col gap-4 group">
+    <div className="card-render-opt bg-white dark:bg-stone-900 rounded-2xl sm:rounded-3xl border border-stone-200/75 dark:border-stone-800/90 p-4 sm:p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-amber-300 dark:hover:border-amber-500/70 hover:shadow-sm transition-all duration-150 flex flex-col gap-4 group">
       {/* Top Section: Shop Info & Actions */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         {/* Left: Media + Brand */}
@@ -61,22 +61,24 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
           {/* Shop Visual */}
           <div
             onClick={() => onSelectShop(shop.id)}
-            className="relative w-20 h-20 sm:w-28 sm:h-24 rounded-2xl overflow-hidden shrink-0 cursor-pointer bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700/80 group-hover:shadow-sm transition-all"
+            className="relative w-20 h-20 sm:w-28 sm:h-24 rounded-2xl overflow-hidden shrink-0 cursor-pointer bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700/80 group-hover:shadow-xs transition-all duration-150"
           >
             <img
               src={coverSrc}
               alt={shop.name}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={() => {
                 const fallback = getLocalCountryCoverDesign(shop.country, shop.region);
                 if (coverSrc !== fallback) setCoverSrc(fallback);
               }}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-150"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
             
             {/* Country Flag Tag */}
-            <span className="absolute top-1.5 left-1.5 text-xs bg-black/40 backdrop-blur-xs px-1.5 py-0.5 rounded-md" title={shop.country}>
+            <span className="absolute top-1.5 left-1.5 text-xs bg-black/50 px-1.5 py-0.5 rounded-md" title={shop.country}>
               {flag}
             </span>
 
@@ -85,6 +87,8 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
               <img
                 src={profileImageSrc}
                 alt={shop.name}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setProfileImgFailed(true)}
                 className="absolute bottom-1.5 right-1.5 w-6 h-6 sm:w-7 sm:h-7 rounded-full border border-white/90 dark:border-stone-700 shadow-xs object-cover bg-stone-200 dark:bg-stone-800"
@@ -256,6 +260,8 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
                     <img
                       src={dish.image}
                       alt={dish.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -264,6 +270,8 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
                   <img
                     src={dish.image}
                     alt={dish.title}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-12 h-12 rounded-lg object-cover shrink-0 bg-stone-200 dark:bg-stone-700"
                   />
@@ -288,4 +296,4 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = ({
       )}
     </div>
   );
-};
+});

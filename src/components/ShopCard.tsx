@@ -15,7 +15,7 @@ interface ShopCardProps {
   onSelectShop: (shopId: string) => void;
 }
 
-export const ShopCard: React.FC<ShopCardProps> = ({ shop, onFollowToggle, onSelectShop }) => {
+export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, onFollowToggle, onSelectShop }) => {
   const { t } = useLanguage();
   const contact = buildContactLinks({
     whatsappPhone: shop.whatsappPhone,
@@ -42,24 +42,26 @@ export const ShopCard: React.FC<ShopCardProps> = ({ shop, onFollowToggle, onSele
   }, [profileImageSrc]);
 
   return (
-    <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 overflow-hidden hover:border-amber-400 dark:hover:border-amber-500 hover:shadow-md transition-all flex flex-col group">
+    <div className="card-render-opt bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden hover:border-amber-300 dark:hover:border-amber-500 hover:shadow-sm transition-all duration-150 flex flex-col group">
       {/* Cover Header */}
       <div className="relative h-36 w-full bg-stone-100 dark:bg-stone-800 overflow-hidden cursor-pointer" onClick={() => onSelectShop(shop.id)}>
         <img
           src={coverSrc}
           alt={shop.name}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => {
             const fallback = getLocalCountryCoverDesign(shop.country, shop.region);
             if (coverSrc !== fallback) setCoverSrc(fallback);
           }}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+          className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-150"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
 
         {/* Order & Pick-Up Insight badge replacing generic status */}
         <div className="absolute top-2.5 right-2.5">
-          <span className="text-[10px] font-bold tracking-wide px-2.5 py-0.5 rounded-full backdrop-blur-md bg-stone-900/80 text-amber-300 border border-amber-400/40 shadow-xs flex items-center gap-1">
+          <span className="text-[10px] font-bold tracking-wide px-2.5 py-0.5 rounded-full bg-stone-900/85 text-amber-300 border border-amber-400/40 shadow-xs flex items-center gap-1">
             <Store className="w-3 h-3 text-amber-400" />
             <span>Direct Pick-Up</span>
           </span>
@@ -85,6 +87,8 @@ export const ShopCard: React.FC<ShopCardProps> = ({ shop, onFollowToggle, onSele
                 <img
                   src={profileImageSrc}
                   alt={shop.name}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setProfileImgFailed(true)}
                   className="w-9 h-9 rounded-lg object-cover border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 shrink-0"
@@ -202,4 +206,4 @@ export const ShopCard: React.FC<ShopCardProps> = ({ shop, onFollowToggle, onSele
       </div>
     </div>
   );
-};
+});

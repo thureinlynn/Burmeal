@@ -23,7 +23,7 @@ interface DailySpecialFeedCardProps {
   hideVisitShopAction?: boolean;
 }
 
-export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = ({
+export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = React.memo(({
   post,
   onSelectShop,
   onEdit,
@@ -74,7 +74,7 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = ({
   return (
     <article
       data-testid={`daily-special-post-${post.id}`}
-      className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-xs overflow-hidden transition-colors"
+      className="card-render-opt bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden transition-colors"
     >
       {/* Post Header: Shop Avatar + Name + Exact Upload Date & Time + Actions */}
       <div className="p-4 sm:p-5 pb-3 flex items-start justify-between gap-3">
@@ -83,6 +83,8 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = ({
             <img
               src={post.shopAvatarImage}
               alt={post.shopName}
+              loading="lazy"
+              decoding="async"
               onError={() => setAvatarFailed(true)}
               referrerPolicy="no-referrer"
               className="w-11 h-11 rounded-full object-cover border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 shrink-0"
@@ -227,6 +229,8 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = ({
               <img
                 src={post.image}
                 alt={post.title}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setImageFailed(true)}
                 className="w-full max-h-[480px] object-cover mx-auto block"
@@ -236,6 +240,8 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = ({
             <img
               src={post.image}
               alt={post.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={() => setImageFailed(true)}
               className="w-full max-h-[480px] object-cover mx-auto block"
@@ -262,4 +268,4 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = ({
       </div>
     </article>
   );
-};
+});

@@ -53,10 +53,10 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
         onClick={handleClick}
         aria-label={ariaLabel}
         title={isDone ? 'Link copied!' : ariaLabel}
-        className={`p-1.5 sm:p-2 rounded-full backdrop-blur transition-all cursor-pointer ${
+        className={`p-1.5 sm:p-2 rounded-full transition-all duration-150 active:scale-90 cursor-pointer ${
           isDone
-            ? 'bg-emerald-600 text-white shadow-sm'
-            : 'bg-black/35 text-white hover:bg-black/60'
+            ? 'bg-emerald-600 text-white shadow-xs'
+            : 'bg-black/45 text-white hover:bg-black/65'
         } ${className}`}
       >
         {isDone ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}

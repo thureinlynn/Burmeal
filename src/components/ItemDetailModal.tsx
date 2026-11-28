@@ -20,7 +20,7 @@ interface ItemDetailModalProps {
 }
 
 const SWIPE_CLOSE_THRESHOLD = 90;
-const CLOSE_ANIMATION_MS = 220;
+const CLOSE_ANIMATION_MS = 140;
 
 export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
   item,
@@ -235,7 +235,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
         }
       }}
       style={backdropOpacityStyle}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs ${
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${
         isClosing ? 'animate-modal-backdrop-out' : 'animate-modal-backdrop-in'
       }`}
     >
@@ -246,7 +246,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
         style={cardDragStyle}
-        className={`bg-white dark:bg-stone-900 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl relative border border-stone-200 dark:border-stone-800 flex flex-col max-h-[90vh] transition-transform duration-200 ${
+        className={`bg-white dark:bg-stone-900 rounded-2xl max-w-lg w-full overflow-hidden shadow-xl relative border border-stone-200/80 dark:border-stone-800 flex flex-col max-h-[90vh] transition-transform duration-150 ${
           !isDraggingDown && !cardDragStyle
             ? isClosing
               ? 'animate-modal-card-out'

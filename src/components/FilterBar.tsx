@@ -65,7 +65,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 
   return (
-    <div className="bg-white/90 dark:bg-stone-900/90 backdrop-blur-md rounded-2xl border border-stone-200/90 dark:border-stone-800/90 p-3 sm:p-4 shadow-xs transition-colors relative z-40">
+    <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/80 dark:border-stone-800/90 p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-colors relative z-40">
       <div className="space-y-3">
         {/* Search Input */}
         <div className="relative">
@@ -75,9 +75,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={t.searchPlaceholder}
-            className={`w-full pl-10 pr-9 bg-white/95 dark:bg-stone-900/95 backdrop-blur-xs border rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-4 focus:ring-amber-500/25 focus:border-amber-600 transition-all duration-300 ${
+            className={`w-full pl-10 pr-9 bg-stone-50/70 dark:bg-stone-800/80 border rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-3 focus:ring-amber-500/20 focus:border-amber-500 focus:bg-white dark:focus:bg-stone-900 transition-all duration-150 ${
               searchQuery.length > 0
-                ? 'py-3 sm:py-3.5 text-sm sm:text-base shadow-lg border-amber-500 scale-[1.01]'
+                ? 'py-3 sm:py-3.5 text-sm sm:text-base shadow-md border-amber-500 scale-[1.01] bg-white'
                 : 'py-2 text-xs sm:text-sm shadow-2xs border-stone-200/80 dark:border-stone-700/80'
             }`}
           />
@@ -93,7 +93,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
         {/* Menu Sections & Badges: Categories placed BEFORE Vegetarian and Halal */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-stone-200/60 dark:border-stone-700/60">
-          <div className="flex flex-wrap items-center gap-1 bg-stone-100/80 dark:bg-stone-800/80 backdrop-blur-xs p-1 rounded-xl border border-stone-200/80 dark:border-stone-700/80">
+          <div className="flex flex-wrap items-center gap-1 bg-stone-100/80 dark:bg-stone-800/80 p-1 rounded-xl border border-stone-200/70 dark:border-stone-700/80">
             <button
               type="button"
               onClick={() => onMenuTypeChange('ALL')}

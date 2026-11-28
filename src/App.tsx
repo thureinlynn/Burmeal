@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from './context/AuthContext';
 import { useLanguage } from './context/LanguageContext';
 import { useLocation } from './context/LocationContext';
@@ -33,23 +33,42 @@ import { Navbar } from './components/Navbar';
 import { BottomNav } from './components/BottomNav';
 import { FilterBar } from './components/FilterBar';
 import { MenuCard } from './components/MenuCard';
-import { ItemDetailModal } from './components/ItemDetailModal';
-import { ShopProfileView } from './components/ShopProfileView';
-import { ShopDashboard } from './components/ShopDashboard';
 import { ScrollLoadMoreSentinel } from './components/ScrollLoadMoreSentinel';
 import { PAGE_LIMITS } from './utils/paginationHelpers';
 import { useInfiniteScrollLimit } from './hooks/useInfiniteScrollLimit';
-import { CustomerProfile } from './components/CustomerProfile';
-import { AdminPanel } from './components/AdminPanel';
-import { AuthModal } from './components/AuthModal';
 import { ShopCard } from './components/ShopCard';
 import { FollowedShopRow } from './components/FollowedShopRow';
-import { SettingsView } from './components/SettingsView';
-import { LocationModal } from './components/LocationModal';
 import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanner';
 import { CookieConsentPopup } from './components/CookieConsentPopup';
-import { ImageLightboxModal } from './components/ImageLightboxModal';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
+
+const ItemDetailModal = lazy(() =>
+  import('./components/ItemDetailModal').then((m) => ({ default: m.ItemDetailModal }))
+);
+const ShopProfileView = lazy(() =>
+  import('./components/ShopProfileView').then((m) => ({ default: m.ShopProfileView }))
+);
+const ShopDashboard = lazy(() =>
+  import('./components/ShopDashboard').then((m) => ({ default: m.ShopDashboard }))
+);
+const CustomerProfile = lazy(() =>
+  import('./components/CustomerProfile').then((m) => ({ default: m.CustomerProfile }))
+);
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const LocationModal = lazy(() =>
+  import('./components/LocationModal').then((m) => ({ default: m.LocationModal }))
+);
+const ImageLightboxModal = lazy(() =>
+  import('./components/ImageLightboxModal').then((m) => ({ default: m.ImageLightboxModal }))
+);
 import {
   CookieConsentChoice,
   CookieConsentPreferences,
@@ -106,11 +125,11 @@ export default function App() {
   const [backendSavedIds, setBackendSavedIds] = useState<string[]>([]);
   const [followingViewMode, setFollowingViewMode] = useState<'SHOPS' | 'DISHES'>('SHOPS');
   const [savedItems, setSavedItems] = useState<MenuItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Search & Filters ('ALL' = Weekly Highlights + Regular Menu is the default view)
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [selectedMenuType, setSelectedMenuType] = useState<MenuType>('ALL');
   const [isVegetarian, setIsVegetarian] = useState(false);
   const [isHalal, setIsHalal] = useState(false);
@@ -140,6 +159,18 @@ export default function App() {
   };
 
   const isSignedIn = Boolean(user || token);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearchQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(trimmed);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     const onQuotaExceeded = () => setGmpQuotaExceeded(true);
@@ -250,6 +281,13 @@ export default function App() {
     [firestoreSavedIds, backendSavedIds]
   );
 
+  const effectiveFollowedIdsRef = useRef(effectiveFollowedIds);
+  effectiveFollowedIdsRef.current = effectiveFollowedIds;
+  const effectiveSavedIdsRef = useRef(effectiveSavedIds);
+  effectiveSavedIdsRef.current = effectiveSavedIds;
+  const currentTabRef = useRef(currentTab);
+  currentTabRef.current = currentTab;
+
   // Subscribe to global Firestore shops, menu_items, & daily_special_posts caches
   useEffect(() => {
     const unsubShops = firestoreService.subscribeShops((fsShops) => {
@@ -309,7 +347,6 @@ export default function App() {
 
   // Load Menu Items scoped to user's selected Country & Region (or selected shop)
   const loadMenuItems = async () => {
-    setIsLoading(true);
     try {
       const isFollowFeed = currentTab === 'following';
       const data = await apiClient.getMenuItems(
@@ -319,7 +356,7 @@ export default function App() {
           category: selectedCategory,
           isVegetarian,
           isHalal,
-          query: searchQuery.trim(),
+          query: debouncedSearchQuery,
           country: isFollowFeed || selectedShopId ? undefined : selectedCountry,
           regionId: isFollowFeed || selectedShopId ? undefined : selectedRegionId,
         },
@@ -328,8 +365,6 @@ export default function App() {
       setMenuItems(data.items || []);
     } catch (err) {
       console.error('Failed to load menu items', err);
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -340,7 +375,7 @@ export default function App() {
       const posts = await apiClient.getDailySpecialPosts(
         {
           shopId: selectedShopId,
-          query: searchQuery.trim(),
+          query: debouncedSearchQuery,
           country: isFollowFeed || selectedShopId ? undefined : selectedCountry,
           regionId: isFollowFeed || selectedShopId ? undefined : selectedRegionId,
         },
@@ -409,7 +444,7 @@ export default function App() {
     selectedCategory,
     isVegetarian,
     isHalal,
-    searchQuery,
+    debouncedSearchQuery,
     selectedCountry,
     selectedRegionId,
   ]);
@@ -428,75 +463,116 @@ export default function App() {
     }
   }, [token, user?.id, currentTab]);
 
-  // Handle follow toggle (persists to both Firestore and backend SQLite cleanly)
-  const handleToggleFollow = async (targetShopId: string) => {
-    if (!isSignedIn) {
-      setAuthDefaultRole('CUSTOMER');
-      setIsAuthModalOpen(true);
-      return;
-    }
-    const nextFollowed = !effectiveFollowedIds.has(targetShopId);
-    const updateIds = (prev: string[]) =>
-      nextFollowed ? mergeUniqueIds(prev, [targetShopId]) : prev.filter((id) => id !== targetShopId);
-
-    setFirestoreFollowedIds(updateIds);
-    setBackendFollowedIds(updateIds);
-
-    try {
-      await Promise.all([
-        user?.id
-          ? firestoreService.toggleFollow(user.id, targetShopId, user.email, nextFollowed).catch((fbErr) => {
-              console.warn('Firestore follow sync notice:', fbErr);
-              return nextFollowed;
-            })
-          : Promise.resolve(nextFollowed),
-        token ? apiClient.toggleFollow(targetShopId, token, nextFollowed).catch(() => nextFollowed) : Promise.resolve(nextFollowed),
-      ]);
-      await loadShops();
-      await loadFollowedShops();
-    } catch (err) {
-      console.error('Follow error:', err);
-    }
-  };
-
-  // Handle save bookmark toggle (persists to both Firestore and backend SQLite cleanly)
-  const handleToggleSave = async (item: MenuItem) => {
-    if (!isSignedIn) {
-      setAuthDefaultRole('CUSTOMER');
-      setIsAuthModalOpen(true);
-      return;
-    }
-    const nextSaved = !effectiveSavedIds.has(item.id);
-    const updateIds = (prev: string[]) =>
-      nextSaved ? mergeUniqueIds(prev, [item.id]) : prev.filter((id) => id !== item.id);
-
-    setFirestoreSavedIds(updateIds);
-    setBackendSavedIds(updateIds);
-    setMenuItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, isSaved: nextSaved } : i)));
-    if (selectedItemForDetail && selectedItemForDetail.id === item.id) {
-      setSelectedItemForDetail({
-        ...selectedItemForDetail,
-        isSaved: nextSaved,
-      });
-    }
-
-    try {
-      await Promise.all([
-        user?.id
-          ? firestoreService.toggleSaveItem(user.id, item.id, user.email, nextSaved).catch((fbErr) => {
-              console.warn('Firestore save sync notice:', fbErr);
-              return nextSaved;
-            })
-          : Promise.resolve(nextSaved),
-        token ? apiClient.toggleSave(item.id, token, nextSaved).catch(() => nextSaved) : Promise.resolve(nextSaved),
-      ]);
-      if (currentTab === 'saved') {
-        await loadSavedItems();
+  // Handle follow toggle (optimistic UI + non-blocking sync to Firestore & backend SQLite)
+  const handleToggleFollow = useCallback(
+    async (targetShopId: string) => {
+      if (!isSignedIn) {
+        setAuthDefaultRole('CUSTOMER');
+        setIsAuthModalOpen(true);
+        return;
       }
-    } catch (err) {
-      console.error('Save error:', err);
+      const nextFollowed = !effectiveFollowedIdsRef.current.has(targetShopId);
+      const updateIds = (prev: string[]) =>
+        nextFollowed ? mergeUniqueIds(prev, [targetShopId]) : prev.filter((id) => id !== targetShopId);
+
+      setFirestoreFollowedIds(updateIds);
+      setBackendFollowedIds(updateIds);
+
+      try {
+        await Promise.all([
+          user?.id
+            ? firestoreService.toggleFollow(user.id, targetShopId, user.email, nextFollowed).catch((fbErr) => {
+                console.warn('Firestore follow sync notice:', fbErr);
+                return nextFollowed;
+              })
+            : Promise.resolve(nextFollowed),
+          token
+            ? apiClient.toggleFollow(targetShopId, token, nextFollowed).catch(() => nextFollowed)
+            : Promise.resolve(nextFollowed),
+        ]);
+        Promise.all([loadShops(), loadFollowedShops()]).catch((syncErr) => {
+          console.warn('Background shop follow refresh notice:', syncErr);
+        });
+      } catch (err) {
+        console.error('Follow error:', err);
+      }
+    },
+    [isSignedIn, user?.id, user?.email, token]
+  );
+
+  // Handle save bookmark toggle (optimistic UI + sync to Firestore & backend SQLite)
+  const handleToggleSave = useCallback(
+    async (item: MenuItem) => {
+      if (!isSignedIn) {
+        setAuthDefaultRole('CUSTOMER');
+        setIsAuthModalOpen(true);
+        return;
+      }
+      const nextSaved = !effectiveSavedIdsRef.current.has(item.id);
+      const updateIds = (prev: string[]) =>
+        nextSaved ? mergeUniqueIds(prev, [item.id]) : prev.filter((id) => id !== item.id);
+
+      setFirestoreSavedIds(updateIds);
+      setBackendSavedIds(updateIds);
+      setMenuItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, isSaved: nextSaved } : i)));
+      setSelectedItemForDetail((prev) =>
+        prev && prev.id === item.id
+          ? {
+              ...prev,
+              isSaved: nextSaved,
+            }
+          : prev
+      );
+
+      try {
+        await Promise.all([
+          user?.id
+            ? firestoreService.toggleSaveItem(user.id, item.id, user.email, nextSaved).catch((fbErr) => {
+                console.warn('Firestore save sync notice:', fbErr);
+                return nextSaved;
+              })
+            : Promise.resolve(nextSaved),
+          token ? apiClient.toggleSave(item.id, token, nextSaved).catch(() => nextSaved) : Promise.resolve(nextSaved),
+        ]);
+        if (currentTabRef.current === 'saved') {
+          loadSavedItems().catch(() => {});
+        }
+      } catch (err) {
+        console.error('Save error:', err);
+      }
+    },
+    [isSignedIn, user?.id, user?.email, token]
+  );
+
+  const handleSelectItem = useCallback((it: MenuItem) => {
+    setSelectedItemForDetail(it);
+  }, []);
+
+  const handleSelectShop = useCallback((sId: string) => {
+    setSelectedShopId(sId);
+    setCurrentTab('shop_detail');
+  }, []);
+
+  const handleSelectTab = useCallback((tab: string) => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    if (tab === 'feed') {
+      setFeedSortSeed(createFeedSortSeed());
     }
-  };
+    setSelectedShopId(null);
+    setCurrentTab(tab);
+  }, []);
+
+  const handleCloseItemModal = useCallback(() => {
+    setSelectedItemForDetail(null);
+  }, []);
+
+  const handleCloseLightbox = useCallback(() => {
+    setLightboxImage(null);
+  }, []);
+
+  const handleCloseAuthModal = useCallback(() => {
+    setIsAuthModalOpen(false);
+  }, []);
 
   // Dedicated Owner Shop & Menu state (never filtered out by consumer region)
   const [ownerShop, setOwnerShop] = useState<Shop | null>(null);
@@ -1204,7 +1280,7 @@ export default function App() {
   }, [selectedShopId, currentTab]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAF9] dark:bg-stone-950 text-stone-900 dark:text-stone-100 transition-colors pb-20 md:pb-8">
+    <div className="min-h-screen flex flex-col bg-[#FCFCFB] dark:bg-stone-950 text-stone-900 dark:text-stone-100 transition-colors pb-20 md:pb-8">
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 dark:bg-amber-950/90 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -1224,14 +1300,7 @@ export default function App() {
       {/* Top Navbar */}
       <Navbar
         currentTab={currentTab}
-        onSelectTab={(tab) => {
-          window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-          if (tab === 'feed') {
-            setFeedSortSeed(createFeedSortSeed());
-          }
-          setSelectedShopId(null);
-          setCurrentTab(tab);
-        }}
+        onSelectTab={handleSelectTab}
         onOpenAuth={(role) => {
           setAuthDefaultRole(role || 'CUSTOMER');
           setIsAuthModalOpen(true);
@@ -1366,69 +1435,90 @@ export default function App() {
               </form>
             </div>
           ) : currentTab === 'shop_detail' ? (
-            <ShopProfileView
-              shop={ownerShop}
-              menuItems={ownerMenuItems}
-              dailySpecialPosts={ownerDailySpecialPosts}
-              onBack={() => {
-                setSelectedShopId(null);
-                setCurrentTab('shop_overview');
-              }}
-              onFollowToggle={handleToggleFollow}
-              onToggleSave={handleToggleSave}
-              onSelectItem={(it) => setSelectedItemForDetail(it)}
-              onViewImage={setLightboxImage}
-            />
-          ) : (
-            <ShopDashboard
-              shop={ownerShop}
-              menuItems={ownerMenuItems}
-              dailySpecialPosts={ownerDailySpecialPosts}
-              activeSubTab={
-                (['shop_overview', 'shop_menus', 'shop_profile', 'shop_settings'].includes(currentTab)
-                  ? currentTab
-                  : 'shop_overview') as 'shop_overview' | 'shop_menus' | 'shop_profile' | 'shop_settings'
+            <Suspense
+              fallback={
+                <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400">
+                  Loading shop storefront...
+                </div>
               }
-              onSubTabChange={(tab) => setCurrentTab(tab)}
-              onVisitShop={(sId) => {
-                setSelectedShopId(sId);
-                setCurrentTab('shop_detail');
-              }}
-              onRefresh={loadOwnerData}
-              onUpdateShopProfile={handleUpdateShopProfile}
-              onCreateMenuItem={handleCreateMenuItem}
-              onUpdateMenuItem={handleUpdateMenuItem}
-              onDeleteMenuItem={handleDeleteMenuItem}
-              onCreateDailySpecialPost={handleCreateDailySpecialPost}
-              onUpdateDailySpecialPost={handleUpdateDailySpecialPost}
-              onDeleteDailySpecialPost={handleDeleteDailySpecialPost}
-              onViewImage={setLightboxImage}
-            />
+            >
+              <ShopProfileView
+                shop={ownerShop}
+                menuItems={ownerMenuItems}
+                dailySpecialPosts={ownerDailySpecialPosts}
+                onBack={() => {
+                  setSelectedShopId(null);
+                  setCurrentTab('shop_overview');
+                }}
+                onFollowToggle={handleToggleFollow}
+                onToggleSave={handleToggleSave}
+                onSelectItem={handleSelectItem}
+                onViewImage={setLightboxImage}
+              />
+            </Suspense>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400">
+                  Loading shop dashboard...
+                </div>
+              }
+            >
+              <ShopDashboard
+                shop={ownerShop}
+                menuItems={ownerMenuItems}
+                dailySpecialPosts={ownerDailySpecialPosts}
+                activeSubTab={
+                  (['shop_overview', 'shop_menus', 'shop_profile', 'shop_settings'].includes(currentTab)
+                    ? currentTab
+                    : 'shop_overview') as 'shop_overview' | 'shop_menus' | 'shop_profile' | 'shop_settings'
+                }
+                onSubTabChange={(tab) => setCurrentTab(tab)}
+                onVisitShop={handleSelectShop}
+                onRefresh={loadOwnerData}
+                onUpdateShopProfile={handleUpdateShopProfile}
+                onCreateMenuItem={handleCreateMenuItem}
+                onUpdateMenuItem={handleUpdateMenuItem}
+                onDeleteMenuItem={handleDeleteMenuItem}
+                onCreateDailySpecialPost={handleCreateDailySpecialPost}
+                onUpdateDailySpecialPost={handleUpdateDailySpecialPost}
+                onDeleteDailySpecialPost={handleDeleteDailySpecialPost}
+                onViewImage={setLightboxImage}
+              />
+            </Suspense>
           )
         ) : (
           <>
             {(currentTab === 'shop_detail' || (selectedShopId && currentTab !== 'admin')) && activeDetailShop ? (
               /* ================= VIEW 6: SHOP PROFILE VIEW (WITH DEDICATED CONTACT SECTION) ================= */
-              <ShopProfileView
-                shop={activeDetailShop}
-                menuItems={buildDisplayedMenuItems(
-                  menuItems,
-                  mergeUniqueMenuItems(firestoreItemsCache, allBackendItemsCache),
-                  allKnownShops,
-                  effectiveSavedIds,
-                  { shopId: activeDetailShop.id }
-                )}
-                dailySpecialPosts={allKnownDailySpecialPosts.filter((p) => p.shopId === activeDetailShop.id)}
-                onBack={() => {
-                  window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-                  setSelectedShopId(null);
-                  setCurrentTab('feed');
-                }}
-                onFollowToggle={handleToggleFollow}
-                onToggleSave={handleToggleSave}
-                onSelectItem={(it) => setSelectedItemForDetail(it)}
-                onViewImage={setLightboxImage}
-              />
+              <Suspense
+                fallback={
+                  <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400">
+                    Loading shop storefront...
+                  </div>
+                }
+              >
+                <ShopProfileView
+                  shop={activeDetailShop}
+                  menuItems={buildDisplayedMenuItems(
+                    menuItems,
+                    mergeUniqueMenuItems(firestoreItemsCache, allBackendItemsCache),
+                    allKnownShops,
+                    effectiveSavedIds,
+                    { shopId: activeDetailShop.id }
+                  )}
+                  dailySpecialPosts={allKnownDailySpecialPosts.filter((p) => p.shopId === activeDetailShop.id)}
+                  onBack={() => {
+                    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+                    setSelectedShopId(null);
+                    setCurrentTab('feed');
+                  }}
+                  onFollowToggle={handleToggleFollow}
+                  onToggleSave={handleToggleSave}
+                  onSelectItem={handleSelectItem}
+                  onViewImage={setLightboxImage}
+                />
+              </Suspense>
             ) : (
               <div
                 key={currentTab}
@@ -1515,11 +1605,8 @@ export default function App() {
                       key={item.id}
                       item={item}
                       onToggleSave={handleToggleSave}
-                      onSelectItem={(it) => setSelectedItemForDetail(it)}
-                      onSelectShop={(sId) => {
-                        setSelectedShopId(sId);
-                        setCurrentTab('shop_detail');
-                      }}
+                      onSelectItem={handleSelectItem}
+                      onSelectShop={handleSelectShop}
                       onViewImage={setLightboxImage}
                     />
                   ))}
@@ -1585,7 +1672,7 @@ export default function App() {
 
             {/* REQUIREMENT 2: Strict Inclusion of ONLY Followed Shops, Strict Exclusion of non-followed shops */}
             {!isSignedIn ? (
-              <div className="bg-white/80 dark:bg-stone-900/80 backdrop-blur-md rounded-3xl border border-stone-200 dark:border-stone-800 p-10 sm:p-14 text-center max-w-lg mx-auto shadow-xs">
+              <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 sm:p-14 text-center max-w-lg mx-auto shadow-xs">
                 <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto mb-4">
                   <Heart className="w-8 h-8" />
                 </div>
@@ -1607,7 +1694,7 @@ export default function App() {
               </div>
             ) : followedShopsList.length === 0 ? (
               /* Requirement 2 Clean Empty State: If zero shops are followed, display a clean empty-state placeholder with "Discover Local Shops" CTA */
-              <div className="bg-white/80 dark:bg-stone-900/80 backdrop-blur-md rounded-3xl border border-stone-200 dark:border-stone-800 p-10 sm:p-14 text-center max-w-lg mx-auto shadow-xs">
+              <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 sm:p-14 text-center max-w-lg mx-auto shadow-xs">
                 <div className="w-16 h-16 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-500 flex items-center justify-center mx-auto mb-4">
                   <Heart className="w-8 h-8" />
                 </div>
@@ -1647,12 +1734,9 @@ export default function App() {
                       key={fShop.id}
                       shop={fShop}
                       dishes={followedRowDishes}
-                      onSelectShop={(sId) => {
-                        setSelectedShopId(sId);
-                        setCurrentTab('shop_detail');
-                      }}
+                      onSelectShop={handleSelectShop}
                       onToggleFollow={handleToggleFollow}
-                      onSelectDish={(it) => setSelectedItemForDetail(it)}
+                      onSelectDish={handleSelectItem}
                       onViewImage={setLightboxImage}
                     />
                   ))}
@@ -1686,7 +1770,7 @@ export default function App() {
 
                 {/* Grid of Dishes STRICTLY from followed shops */}
                 {displayedMenuItems.length === 0 ? (
-                  <div className="bg-white/80 dark:bg-stone-900/80 backdrop-blur-md rounded-3xl border border-stone-200 dark:border-stone-800 p-10 text-center text-xs text-stone-400 space-y-3">
+                  <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400 space-y-3">
                     <p className="font-semibold text-stone-700 dark:text-stone-300">
                       No active dishes currently matching filters from your followed shops.
                     </p>
@@ -1718,11 +1802,8 @@ export default function App() {
                           key={item.id}
                           item={item}
                           onToggleSave={handleToggleSave}
-                          onSelectItem={(it) => setSelectedItemForDetail(it)}
-                          onSelectShop={(sId) => {
-                            setSelectedShopId(sId);
-                            setCurrentTab('shop_detail');
-                          }}
+                          onSelectItem={handleSelectItem}
+                          onSelectShop={handleSelectShop}
                           onViewImage={setLightboxImage}
                         />
                       ))}
@@ -1778,11 +1859,8 @@ export default function App() {
                       key={item.id}
                       item={item}
                       onToggleSave={handleToggleSave}
-                      onSelectItem={(it) => setSelectedItemForDetail(it)}
-                      onSelectShop={(sId) => {
-                        setSelectedShopId(sId);
-                        setCurrentTab('shop_detail');
-                      }}
+                      onSelectItem={handleSelectItem}
+                      onSelectShop={handleSelectShop}
                       onViewImage={setLightboxImage}
                     />
                   ))}
@@ -1803,15 +1881,20 @@ export default function App() {
 
         {/* ================= VIEW 4: TAB 4 (CUSTOMER PROFILE) ================= */}
         {currentTab === 'profile' && !selectedShopId && (
-          <CustomerProfile
-            user={user}
-            followedShops={followedShopsList}
-            onSelectShop={(sId) => {
-              setSelectedShopId(sId);
-              setCurrentTab('shop_detail');
-            }}
-            onOpenAuth={() => setIsAuthModalOpen(true)}
-          />
+          <Suspense
+            fallback={
+              <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400">
+                Loading profile...
+              </div>
+            }
+          >
+            <CustomerProfile
+              user={user}
+              followedShops={followedShopsList}
+              onSelectShop={handleSelectShop}
+              onOpenAuth={() => setIsAuthModalOpen(true)}
+            />
+          </Suspense>
         )}
 
         {/* ================= VIEW 5: ALL SHOPS DISCOVERY ================= */}
@@ -1873,10 +1956,7 @@ export default function App() {
                       key={shop.id}
                       shop={shop}
                       onFollowToggle={handleToggleFollow}
-                      onSelectShop={(sId) => {
-                        setSelectedShopId(sId);
-                        setCurrentTab('shop_detail');
-                      }}
+                      onSelectShop={handleSelectShop}
                     />
                   ))}
                 </div>
@@ -1896,19 +1976,35 @@ export default function App() {
 
         {/* ================= VIEW 8: ADMIN APPROVAL PANEL ================= */}
         {currentTab === 'admin' && user?.role === 'ADMIN' && (
-          <AdminPanel
-            shops={filterOutSeededMockShops(allKnownShops)}
-            onUpdateStatus={handleAdminStatusUpdate}
-            onRefresh={() => {
-              loadShops();
-              loadMenuItems();
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400">
+                Loading admin panel...
+              </div>
+            }
+          >
+            <AdminPanel
+              shops={filterOutSeededMockShops(allKnownShops)}
+              onUpdateStatus={handleAdminStatusUpdate}
+              onRefresh={() => {
+                loadShops();
+                loadMenuItems();
+              }}
+            />
+          </Suspense>
         )}
 
         {/* ================= VIEW 9: PLATFORM SETTINGS ================= */}
         {currentTab === 'settings' && !selectedShopId && (
-          <SettingsView />
+          <Suspense
+            fallback={
+              <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200/80 dark:border-stone-800 p-10 text-center text-xs text-stone-400">
+                Loading settings...
+              </div>
+            }
+          >
+            <SettingsView />
+          </Suspense>
         )}
               </div>
             )}
@@ -1917,48 +2013,60 @@ export default function App() {
       </main>
 
       {/* Item Detail Modal (prominent Visit Shop Profile action, NO item contact buttons) */}
-      <ItemDetailModal
-        item={
-          selectedItemForDetail
-            ? {
-                ...selectedItemForDetail,
-                isSaved: effectiveSavedIds.has(selectedItemForDetail.id),
-                shopCountry:
-                  selectedItemForDetail.shopCountry ||
-                  selectedItemForDetail.country ||
-                  allKnownShops.find((s) => s.id === selectedItemForDetail.shopId)?.country,
-              }
-            : null
-        }
-        onClose={() => setSelectedItemForDetail(null)}
-        onToggleSave={handleToggleSave}
-        onVisitShop={(shopId) => {
-          window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-          setSelectedShopId(shopId);
-          setCurrentTab('shop_detail');
-        }}
-        onViewImage={setLightboxImage}
-      />
+      {selectedItemForDetail && (
+        <Suspense fallback={null}>
+          <ItemDetailModal
+            item={{
+              ...selectedItemForDetail,
+              isSaved: effectiveSavedIds.has(selectedItemForDetail.id),
+              shopCountry:
+                selectedItemForDetail.shopCountry ||
+                selectedItemForDetail.country ||
+                allKnownShops.find((s) => s.id === selectedItemForDetail.shopId)?.country,
+            }}
+            onClose={handleCloseItemModal}
+            onToggleSave={handleToggleSave}
+            onVisitShop={(targetShopId) => {
+              window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+              setSelectedShopId(targetShopId);
+              setCurrentTab('shop_detail');
+            }}
+            onViewImage={setLightboxImage}
+          />
+        </Suspense>
+      )}
 
-      <ImageLightboxModal
-        image={lightboxImage}
-        onClose={() => setLightboxImage(null)}
-      />
+      {lightboxImage && (
+        <Suspense fallback={null}>
+          <ImageLightboxModal
+            image={lightboxImage}
+            onClose={handleCloseLightbox}
+          />
+        </Suspense>
+      )}
 
       {/* Dual Login / Register Modal */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        defaultRole={authDefaultRole}
-      />
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            onClose={handleCloseAuthModal}
+            defaultRole={authDefaultRole}
+          />
+        </Suspense>
+      )}
 
       {/* Country / Region Onboarding & Selection Modal */}
-      <LocationModal
-        isOpen={isLocationModalOpen}
-        onClose={closeLocationModal}
-        canDismiss={hasChosenLocation}
-        isFirstTime={!hasChosenLocation}
-      />
+      {isLocationModalOpen && (
+        <Suspense fallback={null}>
+          <LocationModal
+            isOpen={isLocationModalOpen}
+            onClose={closeLocationModal}
+            canDismiss={hasChosenLocation}
+            isFirstTime={!hasChosenLocation}
+          />
+        </Suspense>
+      )}
 
       <CookieConsentPopup
         isOpen={showCookiePopup}
@@ -1970,14 +2078,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar (Strict 3-Tab layout for Shop Owners, 5-Tab for Customers) */}
       <BottomNav
         currentTab={currentTab}
-        onSelectTab={(tab) => {
-          window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-          if (tab === 'feed') {
-            setFeedSortSeed(createFeedSortSeed());
-          }
-          setSelectedShopId(null);
-          setCurrentTab(tab);
-        }}
+        onSelectTab={handleSelectTab}
         role={user?.role === 'SHOP_OWNER' ? 'SHOP_OWNER' : 'CUSTOMER'}
         hasFollowedShops={followedShopsList.length > 0}
       />

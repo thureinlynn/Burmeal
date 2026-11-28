@@ -33,7 +33,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { selectedCountry, selectedRegionName, selectedFlag, openLocationModal } = useLocation();
 
   return (
-    <header className="sticky top-0 z-40 bg-white/65 dark:bg-stone-950/85 backdrop-blur-2xl backdrop-saturate-200 border-b border-white/50 dark:border-stone-800 shadow-[0_8px_32px_0_rgba(0,0,0,0.04)] dark:shadow-[0_8px_32px_0_rgba(0,0,0,0.45)] transition-all">
+    <header className="sticky top-0 z-40 bg-white/85 dark:bg-stone-950/90 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800 shadow-[0_4px_16px_rgba(0,0,0,0.03)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.4)] transition-colors">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative">
         {/* Liquid Glass Prismatic Specular Top Sheen */}
         <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/90 dark:via-amber-500/20 to-transparent pointer-events-none" />
@@ -80,13 +80,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab('feed')}
-                  className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     currentTab === 'feed' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                   }`}
                 >
                   {t.navFeed}
                   <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                       currentTab === 'feed' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                     }`}
                   />
@@ -94,7 +94,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab('following')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     currentTab === 'following' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                   }`}
                 >
@@ -104,7 +104,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5"></span>
                   )}
                   <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                       currentTab === 'following' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                     }`}
                   />
@@ -112,13 +112,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab('shops')}
-                  className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     currentTab === 'shops' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                   }`}
                 >
                   {t.navShops}
                   <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                       currentTab === 'shops' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                     }`}
                   />
@@ -126,14 +126,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab('saved')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     currentTab === 'saved' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                   }`}
                 >
                   <Bookmark className="w-3.5 h-3.5" />
                   <span>{t.navSaved}</span>
                   <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                       currentTab === 'saved' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                     }`}
                   />
@@ -142,14 +142,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectTab('profile')}
-                    className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                       currentTab === 'profile' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                     }`}
                   >
                     <User className="w-3.5 h-3.5" />
                     <span>{t.navProfile}</span>
                     <span
-                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                         currentTab === 'profile' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                       }`}
                     />
@@ -158,14 +158,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab('settings')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     currentTab === 'settings' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                   }`}
                 >
                   <SettingsIcon className="w-3.5 h-3.5" />
                   <span>{t.navSettings}</span>
                   <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                       currentTab === 'settings' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                     }`}
                   />
@@ -185,13 +185,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => onSelectTab(tab.id)}
-                    className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-200 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                       currentTab === tab.id ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                     }`}
                   >
                     {tab.label}
                     <span
-                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-250 ${
+                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
                         currentTab === tab.id ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                       }`}
                     />

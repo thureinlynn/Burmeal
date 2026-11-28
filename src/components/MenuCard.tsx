@@ -18,7 +18,7 @@ interface MenuCardProps {
   onViewImage?: (image: LightboxImageData) => void;
 }
 
-export const MenuCard: React.FC<MenuCardProps> = ({
+export const MenuCard: React.FC<MenuCardProps> = React.memo(({
   item,
   onToggleSave,
   onSelectItem,
@@ -57,7 +57,7 @@ export const MenuCard: React.FC<MenuCardProps> = ({
   return (
     <div
       onClick={() => onSelectItem(item)}
-      className="bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-800 overflow-hidden flex flex-col hover:border-amber-400 dark:hover:border-amber-500 hover:shadow-md transition-all duration-200 cursor-pointer group"
+      className="card-render-opt bg-white dark:bg-stone-900 rounded-xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col hover:border-amber-300 dark:hover:border-amber-500 hover:shadow-sm transition-all duration-150 cursor-pointer group"
     >
       {/* Visual Image Header */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-stone-100 dark:bg-stone-800">
@@ -75,8 +75,10 @@ export const MenuCard: React.FC<MenuCardProps> = ({
             <img
               src={item.image}
               alt={item.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-150"
               onError={() => setImgError(true)}
             />
           </button>
@@ -85,8 +87,10 @@ export const MenuCard: React.FC<MenuCardProps> = ({
             <img
               src={item.image}
               alt={item.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-150"
               onError={() => setImgError(true)}
             />
           )
@@ -97,7 +101,7 @@ export const MenuCard: React.FC<MenuCardProps> = ({
           {item.isVegetarian && (
             <span
               title="Vegetarian"
-              className="bg-emerald-600/90 backdrop-blur text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-0.5"
+              className="bg-emerald-600/95 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-0.5"
             >
               <Leaf className="w-2.5 h-2.5" />
               <span className="hidden sm:inline">Veg</span>
@@ -106,7 +110,7 @@ export const MenuCard: React.FC<MenuCardProps> = ({
           {item.isHalal && (
             <span
               title="Halal"
-              className="bg-sky-700/90 backdrop-blur text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-0.5"
+              className="bg-sky-700/95 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded flex items-center gap-0.5"
             >
               <ShieldCheck className="w-2.5 h-2.5" />
               <span className="hidden sm:inline">Halal</span>
@@ -132,10 +136,10 @@ export const MenuCard: React.FC<MenuCardProps> = ({
               e.stopPropagation();
               onToggleSave(item);
             }}
-            className={`p-1.5 sm:p-2 rounded-full backdrop-blur transition-all ${
+            className={`p-1.5 sm:p-2 rounded-full transition-all duration-150 active:scale-90 ${
               item.isSaved
-                ? 'bg-amber-500 text-white shadow-sm'
-                : 'bg-black/35 text-white hover:bg-black/60'
+                ? 'bg-amber-500 text-white shadow-xs'
+                : 'bg-black/45 text-white hover:bg-black/65'
             }`}
             title={item.isSaved ? t.saved : t.saveItem}
             aria-label={`Save ${item.title}`}
@@ -147,7 +151,7 @@ export const MenuCard: React.FC<MenuCardProps> = ({
         {/* Menu Type & Price Pill */}
         <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between pointer-events-none">
           <span
-            className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded backdrop-blur ${
+            className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
               item.menuType === 'SPECIAL'
                 ? 'bg-rose-600/95 text-white'
                 : item.menuType === 'WEEKLY'
@@ -162,7 +166,7 @@ export const MenuCard: React.FC<MenuCardProps> = ({
               : t.masterMenu}
           </span>
 
-          <span className="bg-stone-900/85 backdrop-blur text-white font-bold text-[11px] sm:text-xs px-1.5 py-0.5 rounded tabular-nums">
+          <span className="bg-stone-900/85 text-white font-bold text-[11px] sm:text-xs px-1.5 py-0.5 rounded tabular-nums">
             {formatPrice(item.price, itemCurrencyCountry)}
           </span>
         </div>
@@ -230,4 +234,4 @@ export const MenuCard: React.FC<MenuCardProps> = ({
       </div>
     </div>
   );
-};
+});
