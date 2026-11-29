@@ -287,8 +287,12 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = React.memo(({
                     <span
                       className={`text-[9px] uppercase font-bold px-1.5 py-0.2 rounded ${
                         dish.menuType === 'GROCERY'
-                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-stone-200/60 dark:bg-stone-700 text-stone-600 dark:text-stone-300'
+                          ? 'bg-green-100 dark:bg-green-950/60 text-green-800 dark:text-green-300'
+                          : dish.menuType === 'WEEKLY'
+                          ? 'bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300'
+                          : dish.menuType === 'PERMANENT'
+                          ? 'bg-[#F5EADC] dark:bg-amber-950/60 text-amber-950 dark:text-amber-300'
+                          : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                       }`}
                     >
                       {dish.menuType === 'GROCERY'

@@ -597,7 +597,11 @@ export default function App() {
           apiClient.getShop(shopId, token).catch(() => null),
         ]);
         if (fsShop && apiShop) {
-          resolvedShop = { ...apiShop, ...fsShop };
+          resolvedShop = {
+            ...apiShop,
+            ...fsShop,
+            isPremium: Boolean(apiShop.isPremium || fsShop.isPremium),
+          };
         } else {
           resolvedShop = fsShop || apiShop;
         }
@@ -773,7 +777,12 @@ export default function App() {
     }
 
     const shopExistingItems = ownerMenuItems.filter((m) => m.shopId === targetShopId);
-    const limitCheck = validateMenuItemLimit(shopExistingItems, data.menuType);
+    const limitCheck = validateMenuItemLimit(
+      shopExistingItems,
+      data.menuType,
+      undefined,
+      Boolean(ownerShop?.isPremium)
+    );
     if (!limitCheck.allowed) {
       throw new Error(limitCheck.error);
     }
@@ -824,7 +833,12 @@ export default function App() {
 
     if (targetShopId && targetMenuType) {
       const shopExistingItems = ownerMenuItems.filter((m) => m.shopId === targetShopId);
-      const limitCheck = validateMenuItemLimit(shopExistingItems, targetMenuType, id);
+      const limitCheck = validateMenuItemLimit(
+        shopExistingItems,
+        targetMenuType,
+        id,
+        Boolean(ownerShop?.isPremium)
+      );
       if (!limitCheck.allowed) {
         throw new Error(limitCheck.error);
       }
@@ -1583,7 +1597,7 @@ export default function App() {
                   {selectedRegionName} — {t.noDishesFound}
                 </p>
                 <p className="text-[11px] text-stone-500 dark:text-stone-400 max-w-sm mx-auto leading-relaxed">
-                  Only real kitchens and dishes published by shop owners appear here. Switch regions to explore other areas or register your own kitchen.
+                  {t.noDishesFoundDesc}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                   <button
@@ -1591,7 +1605,7 @@ export default function App() {
                     className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-transform active:scale-95 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <MapPin className="w-3.5 h-3.5" />
-                    <span>Change Region</span>
+                    <span>{t.changeRegion}</span>
                   </button>
                   {!isSignedIn && (
                     <button
@@ -1602,7 +1616,7 @@ export default function App() {
                       className="px-4 py-2 bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-bold text-xs rounded-xl border border-stone-200 dark:border-stone-700 transition-transform active:scale-95 inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Store className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Register Your Kitchen</span>
+                      <span>{t.registerKitchen}</span>
                     </button>
                   )}
                 </div>

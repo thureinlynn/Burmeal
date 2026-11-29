@@ -597,7 +597,12 @@ export const apiClient = {
     const newId = data.id || 'item_' + Date.now();
 
     const shopExistingItems = db.menuItems.filter((m) => m.shopId === resolvedShopId);
-    const limitCheck = validateMenuItemLimit(shopExistingItems, resolvedMenuType, newId);
+    const limitCheck = validateMenuItemLimit(
+      shopExistingItems,
+      resolvedMenuType,
+      newId,
+      Boolean(targetShop?.isPremium)
+    );
     if (!limitCheck.allowed) {
       throw new Error(limitCheck.error);
     }
@@ -689,10 +694,12 @@ export const apiClient = {
     if (idx !== -1) {
       const existing = db.menuItems[idx];
       const nextMenuType = data.menuType || existing.menuType;
+      const targetShop = db.shops.find((s) => s.id === existing.shopId);
       const limitCheck = validateMenuItemLimit(
         db.menuItems.filter((m) => m.shopId === existing.shopId),
         nextMenuType,
-        id
+        id,
+        Boolean(targetShop?.isPremium)
       );
       if (!limitCheck.allowed) {
         throw new Error(limitCheck.error);

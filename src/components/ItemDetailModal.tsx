@@ -324,10 +324,10 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
                 item.menuType === 'SPECIAL'
                   ? 'bg-rose-600'
                   : item.menuType === 'WEEKLY'
-                  ? 'bg-amber-600'
+                  ? 'bg-orange-600'
                   : item.menuType === 'GROCERY'
-                  ? 'bg-emerald-700'
-                  : 'bg-stone-800'
+                  ? 'bg-green-700'
+                  : 'bg-amber-900'
               }`}
             >
               {badgeLabel}
@@ -372,8 +372,8 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
           )}
 
           {item.menuType === 'WEEKLY' && item.availableDays && (
-            <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 p-2.5 rounded-lg">
-              <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <div className="flex items-center gap-2 text-xs text-orange-900 dark:text-orange-200 bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-800/70 p-2.5 rounded-lg">
+              <Clock className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
               <span>
                 <strong>{t.weeklyHighlight}:</strong> {t.availableOn} {item.availableDays.join(', ')}
               </span>
@@ -381,13 +381,13 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
           )}
 
           {item.menuType === 'PERMANENT' && (
-            <div className="text-xs text-stone-600 dark:text-stone-300 bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 p-2.5 rounded-lg">
+            <div className="text-xs text-amber-950 dark:text-amber-200 bg-[#FBF6F0] dark:bg-amber-950/35 border border-[#D6BFA8] dark:border-amber-900/70 p-2.5 rounded-lg">
               <strong>{t.masterMenu}:</strong> {t.everyday}
             </div>
           )}
 
           {item.menuType === 'GROCERY' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 p-2.5 rounded-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-green-900 dark:text-green-200 bg-green-50 dark:bg-green-950/50 border border-green-200 dark:border-green-800/70 p-2.5 rounded-lg">
               <span>
                 <strong>{t.groceryItem}:</strong>{' '}
                 {item.unitLabel ? item.unitLabel : t.everyday}

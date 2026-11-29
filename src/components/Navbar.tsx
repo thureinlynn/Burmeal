@@ -11,8 +11,11 @@ import {
   Moon,
   ChevronDown,
   LogIn,
+  Download,
 } from 'lucide-react';
 import { useLocation } from '../context/LocationContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import { getInstallReadinessInfo } from '../utils/pwaHelpers';
 
 interface NavbarProps {
   currentTab: string;
@@ -31,6 +34,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const { selectedCountry, selectedRegionName, selectedFlag, openLocationModal } = useLocation();
+  const { isInstallable, isInstalled, platform, install } = usePWAInstall();
+  const readiness = getInstallReadinessInfo({ isInstallable, platform });
+
+  const handleDirectInstall = async () => {
+    const result = await install();
+    if (result === 'unavailable') {
+      window.dispatchEvent(new CustomEvent('burmeal:open-install-guide'));
+    }
+  };
 
   return (
     <header className="sticky top-0 z-40 bg-white/85 dark:bg-stone-950/90 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800 shadow-[0_4px_16px_rgba(0,0,0,0.03)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.4)] transition-colors">
@@ -39,21 +51,21 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/90 dark:via-amber-500/20 to-transparent pointer-events-none" />
         <div className="absolute inset-x-8 -bottom-px h-px bg-gradient-to-r from-transparent via-amber-500/20 dark:via-amber-400/10 to-transparent pointer-events-none" />
 
-        <div className="flex items-center justify-between gap-2 sm:gap-3 h-16">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-3 h-16 min-w-0">
           {/* Zone 1: Brand Wordmark + Location Selector */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink">
             <button
               onClick={() => onSelectTab(user?.role === 'SHOP_OWNER' ? 'shop_overview' : 'feed')}
-              className="flex items-center gap-2 text-stone-900 dark:text-stone-100 group focus:outline-none shrink-0"
+              className="flex items-center gap-1.5 sm:gap-2 text-stone-900 dark:text-stone-100 group focus:outline-none shrink-0"
             >
-              <div className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center group-hover:scale-105 transition-transform shrink-0">
+              <div className="w-7 h-7 sm:w-9 sm:h-9 flex items-center justify-center group-hover:scale-105 transition-transform shrink-0">
                 <img
                   src="/assets/aistudio/Gemini_Generated_Image_seoyymseoyymseoy_d7564f40.png"
                   alt="BurMeal Sacred Lacquer Hsun-ok Stupa Logo"
                   className="w-full h-full object-contain filter drop-shadow-xs"
                 />
               </div>
-              <span className="text-lg sm:text-xl font-bold tracking-tight font-display text-stone-900 dark:text-stone-100 whitespace-nowrap shrink-0">
+              <span className="text-base sm:text-xl font-bold tracking-tight font-display text-stone-900 dark:text-stone-100 whitespace-nowrap shrink-0">
                 {t.brandName}
               </span>
             </button>
@@ -62,13 +74,13 @@ export const Navbar: React.FC<NavbarProps> = ({
             {user?.role !== 'SHOP_OWNER' && (
               <button
                 onClick={openLocationModal}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/60 dark:bg-stone-800/60 backdrop-blur-md hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/60 dark:border-stone-700/60 text-stone-800 dark:text-stone-200 text-xs font-semibold transition-all shadow-2xs active:scale-95 hover:border-amber-400/50"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-white/60 dark:bg-stone-800/60 backdrop-blur-md hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/60 dark:border-stone-700/60 text-stone-800 dark:text-stone-200 text-xs font-semibold transition-all shadow-2xs active:scale-95 hover:border-amber-400/50 min-w-0 max-w-[116px] sm:max-w-none"
                 title="Change your dining country and region"
               >
                 <span className="text-sm shrink-0">{selectedFlag}</span>
                 <span className="hidden sm:inline max-w-[130px] truncate">{selectedRegionName}</span>
-                <span className="sm:hidden font-bold">{selectedCountry}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
+                <span className="sm:hidden font-bold truncate">{selectedCountry}</span>
+                <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               </button>
             )}
           </div>
@@ -201,8 +213,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </nav>
 
-          {/* Zone 3: Desktop Theme toggle, Mobile Saved button, Auth button */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Desktop Theme toggle, Direct Install, Mobile Saved button, Auth button */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Dark / Light Mode quick toggle button (Desktop only — replaced by Saved on mobile) */}
             <button
               type="button"
@@ -218,12 +230,27 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </button>
 
+            {/* Direct PWA Install button */}
+            {!isInstalled && (
+              <button
+                type="button"
+                data-testid="pwa-install-button"
+                onClick={handleDirectInstall}
+                title={readiness.headline}
+                aria-label={readiness.ctaLabel}
+                className="inline-flex items-center gap-1 px-2 py-1.5 sm:px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Install</span>
+              </button>
+            )}
+
             {/* Mobile Saved button (replaces Dark Theme toggle on mobile header) */}
             {user?.role !== 'SHOP_OWNER' && (
               <button
                 type="button"
                 onClick={() => onSelectTab('saved')}
-                className={`md:hidden p-2 rounded-xl border transition-colors cursor-pointer ${
+                className={`md:hidden p-1.5 sm:p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
                   currentTab === 'saved'
                     ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
                     : 'bg-stone-50/90 dark:bg-stone-800/80 border-stone-200/80 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
@@ -237,7 +264,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* User Account Badge or Sign In Button */}
             {user ? (
-              <div className="flex items-center gap-2 px-2.5 py-1.5 bg-white/50 dark:bg-stone-800/80 backdrop-blur-md border border-white/60 dark:border-stone-700 rounded-xl shadow-2xs">
+              <div className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1 sm:px-2.5 sm:py-1.5 bg-white/50 dark:bg-stone-800/80 backdrop-blur-md border border-white/60 dark:border-stone-700 rounded-xl shadow-2xs shrink-0">
                 <img
                   src={user.avatarUrl || 'https://api.dicebear.com/7.x/avataaars/svg?seed=user'}
                   alt={user.name}
@@ -254,7 +281,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => onOpenAuth('CUSTOMER')}
                 aria-label={t.signIn}
                 title={t.signIn}
-                className="flex items-center justify-center gap-1.5 p-2 md:px-3 md:py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer"
+                className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 md:px-3 md:py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
               >
                 <LogIn className="w-4 h-4 md:w-3.5 md:h-3.5" />
                 <span className="hidden md:inline">{t.signIn}</span>

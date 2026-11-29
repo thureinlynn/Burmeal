@@ -23,7 +23,16 @@ export function mergeUniqueShops(...shopLists: Array<Shop[] | undefined | null>)
     for (const shop of list) {
       if (!shop?.id) continue;
       const prev = map.get(shop.id);
-      map.set(shop.id, prev ? { ...prev, ...shop } : shop);
+      map.set(
+        shop.id,
+        prev
+          ? {
+              ...prev,
+              ...shop,
+              isPremium: Boolean(prev.isPremium || shop.isPremium),
+            }
+          : shop
+      );
     }
   }
   return Array.from(map.values());

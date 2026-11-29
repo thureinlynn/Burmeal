@@ -82,6 +82,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!isMounted) return;
 
+      // Eagerly restore backend/SQLite `tok_` sessions immediately so slow Firebase IndexedDB startup cannot stall auth UI
+      const initialStoredToken = localStorage.getItem('burmeal_token');
+      if (initialStoredToken && initialStoredToken.startsWith('tok_')) {
+        try {
+          const data = await apiClient.getMe(initialStoredToken);
+          if (isMounted && data && data.user) {
+            let resolvedShopId = data.shopId || localStorage.getItem('burmeal_shop_id') || null;
+            const resolvedUser = data.user;
+            if (resolvedUser.role === 'SHOP_OWNER' && !resolvedShopId) {
+              const ownedShop =
+                (await firestoreService.getShopByOwnerId(resolvedUser.id).catch(() => null)) ||
+                (resolvedUser.email
+                  ? await firestoreService.getShopByOwnerEmail(resolvedUser.email).catch(() => null)
+                  : null);
+              if (ownedShop) resolvedShopId = ownedShop.id;
+            }
+            persistLocalSession(resolvedUser, initialStoredToken, resolvedShopId);
+            setUser(resolvedUser);
+            setShopId(resolvedShopId);
+            setToken(initialStoredToken);
+            setIsLoading(false);
+          }
+        } catch (err) {
+          console.error('Eager session load error:', err);
+        }
+      }
+
+      if (!isMounted) return;
+
       unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
         if (!isMounted || isAuthActionInProgressRef.current) {
           return;

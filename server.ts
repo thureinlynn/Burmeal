@@ -410,15 +410,16 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
       const lat = typeof incomingShop.latitude === 'number' && Number.isFinite(incomingShop.latitude) ? incomingShop.latitude : null;
       const lng = typeof incomingShop.longitude === 'number' && Number.isFinite(incomingShop.longitude) ? incomingShop.longitude : null;
       const isOpenInt = incomingShop.isOpen === false ? 0 : 1;
+      const isPremiumInt = incomingShop.isPremium ? 1 : 0;
 
       if (!existingShop) {
         db.prepare(`
           INSERT INTO shops (
             id, owner_id, name, bio, cover_image, avatar_image, profile_image_url, status,
             cuisine_type, location_area, address, city, region, country, latitude, longitude,
-            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, operating_hours, created_at
+            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, created_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           incomingShop.id,
           effectiveUserId,
@@ -442,6 +443,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           incomingShop.lineId || '',
           incomingShop.phoneNumber || '',
           isOpenInt,
+          isPremiumInt,
           incomingShop.operatingHours || '8:00 AM - 8:00 PM',
           incomingShop.createdAt || now
         );
@@ -451,7 +453,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           SET owner_id = ?, name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
               status = ?, cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
               latitude = ?, longitude = ?, facebook_url = ?, whatsapp_phone = ?, viber_phone = ?,
-              line_id = ?, phone_number = ?, is_open = ?, operating_hours = ?
+              line_id = ?, phone_number = ?, is_open = ?, is_premium = ?, operating_hours = ?
           WHERE id = ?
         `).run(
           effectiveUserId,
@@ -475,6 +477,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           incomingShop.lineId !== undefined ? incomingShop.lineId : existingShop.line_id,
           incomingShop.phoneNumber !== undefined ? incomingShop.phoneNumber : existingShop.phone_number,
           incomingShop.isOpen !== undefined ? isOpenInt : existingShop.is_open,
+          incomingShop.isPremium !== undefined ? isPremiumInt : (existingShop.is_premium ?? 0),
           incomingShop.operatingHours !== undefined ? incomingShop.operatingHours : existingShop.operating_hours,
           incomingShop.id
         );
@@ -749,6 +752,7 @@ app.get('/api/shops', (req: Request, res: Response) => {
       lineId: s.line_id,
       phoneNumber: s.phone_number,
       isOpen: s.is_open === null || s.is_open === undefined ? true : Boolean(s.is_open),
+      isPremium: Boolean(s.is_premium),
       operatingHours: s.operating_hours || '8:00 AM - 8:00 PM',
       createdAt: s.created_at,
       followerCount: s.follower_count,
@@ -807,6 +811,7 @@ app.get('/api/owner/shop', (req: Request, res: Response) => {
       lineId: shop.line_id,
       phoneNumber: shop.phone_number,
       isOpen: shop.is_open === null || shop.is_open === undefined ? true : Boolean(shop.is_open),
+      isPremium: Boolean(shop.is_premium),
       operatingHours: shop.operating_hours || '8:00 AM - 8:00 PM',
       createdAt: shop.created_at,
       followerCount: shop.follower_count,
@@ -878,6 +883,7 @@ app.get('/api/shops/:id', (req: Request, res: Response) => {
       lineId: shop.line_id,
       phoneNumber: shop.phone_number,
       isOpen: shop.is_open === null || shop.is_open === undefined ? true : Boolean(shop.is_open),
+      isPremium: Boolean(shop.is_premium),
       operatingHours: shop.operating_hours || '8:00 AM - 8:00 PM',
       createdAt: shop.created_at,
       followerCount: shop.follower_count,
@@ -1293,7 +1299,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
     const existing = db.prepare(`
-      SELECT m.*, s.owner_id, u.email as owner_email
+      SELECT m.*, s.owner_id, s.is_premium, u.email as owner_email
       FROM menu_items m
       JOIN shops s ON m.shop_id = s.id
       LEFT JOIN users u ON s.owner_id = u.id
@@ -1344,7 +1350,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
         const existingShopItems = db
           .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
           .all(targetShopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
-        const limitCheck = validateMenuItemLimit(existingShopItems, resolvedMenuType, req.params.id);
+        const limitCheck = validateMenuItemLimit(existingShopItems, resolvedMenuType, req.params.id, Boolean(shop.is_premium));
         if (!limitCheck.allowed) {
           return res.status(409).json({
             error: limitCheck.error,
@@ -1396,7 +1402,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
       const existingShopItems = db
         .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
         .all(existing.shop_id) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
-      const limitCheck = validateMenuItemLimit(existingShopItems, targetMenuType, existing.id);
+      const limitCheck = validateMenuItemLimit(existingShopItems, targetMenuType, existing.id, Boolean(existing.is_premium));
       if (!limitCheck.allowed) {
         return res.status(409).json({
           error: limitCheck.error,

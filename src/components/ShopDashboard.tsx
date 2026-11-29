@@ -39,6 +39,7 @@ import {
   validateDailySpecialInput,
 } from '../utils/dailySpecialHelpers';
 import {
+  GROCERY_MAX_PER_TYPE,
   MENU_ITEM_MAX_PER_TYPE,
   getMenuSlotSummary,
   validateMenuItemLimit,
@@ -253,6 +254,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     Boolean((shop as any).isPremium || (shop as any).is_premium)
   );
 
+  React.useEffect(() => {
+    setIsPremiumSubscribed(Boolean((shop as any).isPremium || (shop as any).is_premium));
+  }, [shop]);
+
   // Daily Special Facebook-style Post Modal
   const [isDailySpecialModalOpen, setIsDailySpecialModalOpen] = useState(false);
   const [editingSpecialPost, setEditingSpecialPost] = useState<DailySpecialPost | null>(null);
@@ -340,7 +345,6 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const shopCurrency = getCurrencyForCountry(shopCountry);
 
   const openPremiumAlert = (context: 'WEEKLY' | 'PERMANENT' | 'GROCERY' | 'ALL') => {
-    setIsPremiumSubscribed(false);
     setPremiumAlertContext(context);
   };
 
@@ -355,7 +359,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   };
 
   const openCreateModal = (presetType: MenuType = 'WEEKLY', exactTarget = false) => {
-    const summary = getMenuSlotSummary(menuItems);
+    const summary = getMenuSlotSummary(menuItems, isPremiumSubscribed);
     if (summary.areAllFull) {
       openPremiumAlert('ALL');
       return;
@@ -1055,14 +1059,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                       <Plus className="w-4 h-4 text-current" />
                     )}
                     <span>
-                      {slotSummary.areAllFull ? `${t.addNewDish} (6/6 Full)` : `+${t.addNewDish}`}
+                      {slotSummary.areAllFull ? `${t.addNewDish} (Limit Full)` : `+${t.addNewDish}`}
                     </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => openCreateModal('GROCERY', true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm transition-colors border border-emerald-400/40 active:scale-98 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-green-700/95 hover:bg-green-800 text-white font-semibold text-xs sm:text-sm transition-colors border border-green-400/40 active:scale-98 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
                   >
                     <ShoppingBag className="w-4 h-4 text-white" />
                     <span>+Grocery Item ({groceryItems.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})</span>
@@ -1104,15 +1108,15 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   <div className="text-xs text-stone-500 dark:text-stone-400 mt-2 flex items-center gap-1.5 flex-wrap tabular-nums">
                     <span className="text-rose-600 font-semibold">{activeDailySpecials.length}/1 daily</span>
                     <span>·</span>
-                    <span className="text-amber-600 font-semibold">
-                      {weeklyItems.length}/{MENU_ITEM_MAX_PER_TYPE} weekly
+                    <span className="text-orange-600 font-semibold">
+                      {weeklyItems.length}/{slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax} weekly
                     </span>
                     <span>·</span>
-                    <span className="text-stone-600 dark:text-stone-300 font-semibold">
-                      {regularItems.length}/{MENU_ITEM_MAX_PER_TYPE} regular
+                    <span className="text-amber-900 dark:text-amber-400 font-semibold">
+                      {regularItems.length}/{slotSummary.regularMax === Infinity ? '∞' : slotSummary.regularMax} regular
                     </span>
                     <span>·</span>
-                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                    <span className="text-green-700 dark:text-green-400 font-semibold">
                       {groceryItems.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax} grocery
                     </span>
                   </div>
@@ -1497,7 +1501,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
                 <div className="mt-5 pt-3.5 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between text-xs">
                   <span className="text-stone-500 dark:text-stone-400 tabular-nums">
-                    Weekly dishes total: {weeklyItems.length} / {MENU_ITEM_MAX_PER_TYPE}
+                    Weekly dishes total: {weeklyItems.length} / {slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax}
                   </span>
                   <button
                     type="button"
@@ -1586,7 +1590,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                       <h4 className="font-bold text-sm text-stone-900 dark:text-stone-100">Regular Menu Dishes</h4>
                     </div>
                     <span className="text-xs font-bold text-stone-500 dark:text-stone-400 tabular-nums">
-                      {regularItems.length} / {MENU_ITEM_MAX_PER_TYPE} dishes
+                      {regularItems.length} / {slotSummary.regularMax === Infinity ? '∞' : slotSummary.regularMax} dishes
                     </span>
                   </div>
 
@@ -1651,7 +1655,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 >
                   {slotSummary.isGroceryFull && <Crown className="w-3.5 h-3.5 shrink-0" />}
                   <span>
-                    {slotSummary.isGroceryFull ? 'Grocery Full (6/6)' : '+ Add Grocery Item'}
+                    {slotSummary.isGroceryFull ? `Grocery Full (${GROCERY_MAX_PER_TYPE}/${GROCERY_MAX_PER_TYPE})` : '+ Add Grocery Item'}
                   </span>
                   {!slotSummary.isGroceryFull && <span>→</span>}
                 </button>
@@ -1737,13 +1741,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   )}
                   <span>
                     {slotSummary.areAllFull
-                      ? `${t.addNewDish} (6/6 Full)`
+                      ? `${t.addNewDish} (Limit Full)`
                       : menuFilter === 'WEEKLY' && slotSummary.isWeeklyFull
-                      ? `${t.addNewDish} (Weekly 6/6)`
+                      ? `${t.addNewDish} (Weekly ${MENU_ITEM_MAX_PER_TYPE}/${MENU_ITEM_MAX_PER_TYPE})`
                       : menuFilter === 'PERMANENT' && slotSummary.isRegularFull
-                      ? `${t.addNewDish} (Regular 6/6)`
+                      ? `${t.addNewDish} (Regular ${MENU_ITEM_MAX_PER_TYPE}/${MENU_ITEM_MAX_PER_TYPE})`
                       : menuFilter === 'GROCERY' && slotSummary.isGroceryFull
-                      ? `${t.addNewDish} (Grocery 6/6)`
+                      ? `${t.addNewDish} (Grocery ${GROCERY_MAX_PER_TYPE}/${GROCERY_MAX_PER_TYPE})`
                       : `+${t.addNewDish}`}
                   </span>
                 </button>
@@ -1770,40 +1774,44 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setMenuFilter('ALL')}
-                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-medium rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
-                    menuFilter === 'ALL' ? 'bg-amber-700 font-semibold text-white shadow-xs' : 'text-stone-600 dark:text-stone-300'
+                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
+                    menuFilter === 'ALL'
+                      ? 'bg-neutral-950 dark:bg-black text-white shadow-xs'
+                      : 'text-neutral-900 dark:text-stone-200 hover:bg-neutral-200/60 dark:hover:bg-stone-700'
                   }`}
                 >
-                  {t.allMenus} ({allMenuItemsList.length}/{MENU_ITEM_MAX_PER_TYPE * 3})
+                  {t.allMenus} ({allMenuItemsList.length}/{isPremiumSubscribed ? '∞' : MENU_ITEM_MAX_PER_TYPE * 2 + GROCERY_MAX_PER_TYPE})
                 </button>
                 <button
                   type="button"
                   onClick={() => setMenuFilter('WEEKLY')}
-                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-medium rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
-                    menuFilter === 'WEEKLY' ? 'bg-amber-600 font-semibold text-white shadow-xs' : 'text-stone-600 dark:text-stone-300'
+                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
+                    menuFilter === 'WEEKLY'
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'text-orange-800 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/40'
                   }`}
                 >
-                  Weekly ({weeklyItemsList.length}/{MENU_ITEM_MAX_PER_TYPE})
+                  {t.weeklyMenus} ({weeklyItemsList.length}/{slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax})
                 </button>
                 <button
                   type="button"
                   onClick={() => setMenuFilter('PERMANENT')}
-                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-medium rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
                     menuFilter === 'PERMANENT'
-                      ? 'bg-stone-800 dark:bg-stone-600 font-semibold text-white shadow-xs'
-                      : 'text-stone-600 dark:text-stone-300'
+                      ? 'bg-amber-900 text-white shadow-xs'
+                      : 'text-amber-950 dark:text-amber-300 hover:bg-[#F5EADC] dark:hover:bg-amber-950/40'
                   }`}
                 >
-                  {t.regularMaster} ({regularItemsList.length}/{MENU_ITEM_MAX_PER_TYPE})
+                  {t.regularMaster} ({regularItemsList.length}/{slotSummary.regularMax === Infinity ? '∞' : slotSummary.regularMax})
                 </button>
                 <button
                   type="button"
                   data-testid="dashboard-filter-grocery"
                   onClick={() => setMenuFilter('GROCERY')}
-                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-medium rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                  className={`flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-semibold rounded-lg text-center whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
                     menuFilter === 'GROCERY'
-                      ? 'bg-emerald-700 font-semibold text-white shadow-xs'
-                      : 'text-stone-600 dark:text-stone-300'
+                      ? 'bg-green-700 text-white shadow-xs'
+                      : 'text-green-800 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-950/40'
                   }`}
                 >
                   {t.groceryMenu} ({groceryItemsList.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})
@@ -1813,7 +1821,19 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums self-end sm:self-auto">
                 {menuFilter === 'ALL'
                   ? `${filteredItems.length} items`
-                  : `${filteredItems.length} / ${menuFilter === 'GROCERY' ? (slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax) : MENU_ITEM_MAX_PER_TYPE} ${menuFilter === 'GROCERY' ? 'items' : t.dishes}`}
+                  : `${filteredItems.length} / ${
+                      menuFilter === 'GROCERY'
+                        ? slotSummary.groceryMax === Infinity
+                          ? '∞'
+                          : slotSummary.groceryMax
+                        : menuFilter === 'WEEKLY'
+                        ? slotSummary.weeklyMax === Infinity
+                          ? '∞'
+                          : slotSummary.weeklyMax
+                        : slotSummary.regularMax === Infinity
+                        ? '∞'
+                        : slotSummary.regularMax
+                    } ${menuFilter === 'GROCERY' ? 'items' : t.dishes}`}
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1929,10 +1949,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                               item.menuType === 'SPECIAL'
                                 ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                                 : item.menuType === 'WEEKLY'
-                                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                ? 'bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300'
                                 : item.menuType === 'GROCERY'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                                : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
+                                ? 'bg-green-50 dark:bg-green-950/60 text-green-800 dark:text-green-300'
+                                : 'bg-[#F5EADC] dark:bg-amber-950/60 text-amber-950 dark:text-amber-300'
                             }`}
                           >
                             {item.menuType === 'SPECIAL'
@@ -2086,10 +2106,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                               item.menuType === 'SPECIAL'
                                 ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                                 : item.menuType === 'WEEKLY'
-                                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                ? 'bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300'
                                 : item.menuType === 'GROCERY'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                                : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
+                                ? 'bg-green-50 dark:bg-green-950/60 text-green-800 dark:text-green-300'
+                                : 'bg-[#F5EADC] dark:bg-amber-950/60 text-amber-950 dark:text-amber-300'
                             }`}
                           >
                             {item.menuType === 'SPECIAL'
@@ -3038,14 +3058,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                           data-testid="modal-menu-type-weekly"
                           className={`py-2 px-2 text-xs font-semibold rounded-lg border text-center transition-all tabular-nums inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                             weeklyLocked
-                              ? 'border-amber-300 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                              ? 'border-orange-300 dark:border-orange-800/70 bg-orange-50/70 dark:bg-orange-950/30 text-orange-800 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-950/60'
                               : menuType === 'WEEKLY'
-                              ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-500 text-amber-900 dark:text-amber-300 font-bold'
-                              : 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'
+                              ? 'bg-orange-600 border-orange-600 text-white font-bold shadow-xs'
+                              : 'border-orange-200 dark:border-stone-700 bg-orange-50/50 dark:bg-stone-800 text-orange-800 dark:text-orange-300 hover:bg-orange-100/70 dark:hover:bg-stone-700'
                           }`}
                         >
                           {weeklyLocked && <Lock className="w-3 h-3 shrink-0" />}
-                          <span>Weekly ({slotSummary.weeklyCount}/{MENU_ITEM_MAX_PER_TYPE})</span>
+                          <span>Weekly ({slotSummary.weeklyCount}/{slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax})</span>
                         </button>
                         <button
                           type="button"
@@ -3064,14 +3084,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                           data-testid="modal-menu-type-regular"
                           className={`py-2 px-2 text-xs font-semibold rounded-lg border text-center transition-all tabular-nums inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                             regularLocked
-                              ? 'border-amber-300 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                              ? 'border-[#D6BFA8] dark:border-amber-800/70 bg-[#FBF6F0] dark:bg-amber-950/30 text-amber-950 dark:text-amber-300 hover:bg-[#F5EADC] dark:hover:bg-amber-950/60'
                               : menuType === 'PERMANENT'
-                              ? 'bg-stone-800 dark:bg-stone-700 border-stone-800 dark:border-stone-600 text-white font-bold'
-                              : 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'
+                              ? 'bg-amber-900 dark:bg-amber-900 border-amber-900 dark:border-amber-700 text-white font-bold shadow-xs'
+                              : 'border-[#D6BFA8] dark:border-stone-700 bg-[#FBF6F0] dark:bg-stone-800 text-amber-950 dark:text-amber-300 hover:bg-[#F5EADC] dark:hover:bg-stone-700'
                           }`}
                         >
                           {regularLocked && <Lock className="w-3 h-3 shrink-0" />}
-                          <span>Regular ({slotSummary.regularCount}/{MENU_ITEM_MAX_PER_TYPE})</span>
+                          <span>Regular ({slotSummary.regularCount}/{slotSummary.regularMax === Infinity ? '∞' : slotSummary.regularMax})</span>
                         </button>
                         <button
                           type="button"
@@ -3090,10 +3110,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                           data-testid="modal-menu-type-grocery"
                           className={`py-2 px-2 text-xs font-semibold rounded-lg border text-center transition-all tabular-nums inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                             groceryLocked
-                              ? 'border-amber-300 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                              ? 'border-green-300 dark:border-green-800/70 bg-green-50/70 dark:bg-green-950/30 text-green-800 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-950/60'
                               : menuType === 'GROCERY'
-                              ? 'bg-emerald-700 border-emerald-700 text-white font-bold'
-                              : 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'
+                              ? 'bg-green-700 border-green-700 text-white font-bold shadow-xs'
+                              : 'border-green-200 dark:border-stone-700 bg-green-50/50 dark:bg-stone-800 text-green-800 dark:text-green-300 hover:bg-green-100/70 dark:hover:bg-stone-700'
                           }`}
                         >
                           {groceryLocked && <Lock className="w-3 h-3 shrink-0" />}
@@ -3416,7 +3436,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   disabled={
                     isSubmitting ||
                     isUploadingItemImage ||
-                    !validateMenuItemLimit(menuItems, menuType, editingItem?.id).allowed
+                    !validateMenuItemLimit(menuItems, menuType, editingItem?.id, isPremiumSubscribed).allowed
                   }
                   className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-lg transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
@@ -3468,12 +3488,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   {t.premiumAlertTitle}
                 </h3>
                 <p className="text-xs text-stone-600 dark:text-stone-400 mt-1 tabular-nums">
-                  {premiumAlertContext === 'ALL'
-                    ? `Weekly (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}), Regular (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}) & Grocery (${slotSummary.groceryCount}/${MENU_ITEM_MAX_PER_TYPE}) are full.`
+                  {isPremiumSubscribed
+                    ? 'Premium Shop Unlimited is active — add unlimited Weekly, Regular & Grocery items.'
+                    : premiumAlertContext === 'ALL'
+                    ? `Weekly (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}), Regular (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}) & Grocery (${slotSummary.groceryCount}/${GROCERY_MAX_PER_TYPE}) are full.`
                     : premiumAlertContext === 'WEEKLY'
                     ? `Weekly Highlights limit reached (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}).`
                     : premiumAlertContext === 'GROCERY'
-                    ? `Grocery Marketplace limit reached (${slotSummary.groceryCount}/${MENU_ITEM_MAX_PER_TYPE}).`
+                    ? `Grocery Marketplace limit reached (${slotSummary.groceryCount}/${GROCERY_MAX_PER_TYPE}).`
                     : `Regular Menu limit reached (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}).`}
                 </p>
               </div>
@@ -3486,12 +3508,12 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               >
                 <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-bold text-sm">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{t.premiumSubscribedTitle}</span>
+                  <span>Premium Shop Unlimited Active</span>
                 </div>
                 <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
-                  {t.premiumSubscribedDesc}{' '}
+                  Unlimited Weekly Highlights, Regular Menu dishes, and Grocery items are active for{' '}
                   <strong className="text-stone-900 dark:text-stone-100">{shop.name}</strong>
-                  {user?.email ? ` (${user.email})` : ''}. Our onboarding team will activate your Premium Shop tier shortly.
+                  {user?.email ? ` (${user.email})` : ''}.
                 </p>
               </div>
             ) : (
@@ -3528,7 +3550,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   data-testid="premium-subscribe-btn"
                   onClick={async () => {
                     setIsPremiumSubscribed(true);
-                    await apiClient.updateShop(shop.id, { isPremium: true }).catch(() => {});
+                    await onUpdateShopProfile({ isPremium: true }).catch(() => {});
                   }}
                   className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm transition-colors shadow-xs inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
@@ -3552,7 +3574,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   }}
                   className="w-full py-2 px-4 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-semibold text-xs transition-colors border border-stone-200 dark:border-stone-700 cursor-pointer tabular-nums"
                 >
-                  Or add to Regular Menu ({slotSummary.regularCount}/{MENU_ITEM_MAX_PER_TYPE})
+                  Or add to Regular Menu ({slotSummary.regularCount}/{slotSummary.regularMax === Infinity ? '∞' : slotSummary.regularMax})
                 </button>
               )}
 
@@ -3571,7 +3593,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   }}
                   className="w-full py-2 px-4 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-semibold text-xs transition-colors border border-stone-200 dark:border-stone-700 cursor-pointer tabular-nums"
                 >
-                  Or add to Weekly Highlights ({slotSummary.weeklyCount}/{MENU_ITEM_MAX_PER_TYPE})
+                  Or add to Weekly Highlights ({slotSummary.weeklyCount}/{slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax})
                 </button>
               )}
 
@@ -3590,7 +3612,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   }}
                   className="w-full py-2 px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-semibold text-xs transition-colors border border-emerald-200 dark:border-emerald-800 cursor-pointer tabular-nums"
                 >
-                  Or add to Grocery ({slotSummary.groceryCount}/{MENU_ITEM_MAX_PER_TYPE})
+                  Or add to Grocery ({slotSummary.groceryCount}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})
                 </button>
               )}
 

@@ -56,6 +56,7 @@ export function initDb() {
       line_id TEXT,
       phone_number TEXT,
       is_open INTEGER NOT NULL DEFAULT 1,
+      is_premium INTEGER NOT NULL DEFAULT 0,
       operating_hours TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE

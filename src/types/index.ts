@@ -42,6 +42,7 @@ export interface Shop {
   phoneNumber?: string;   // e.g. "+95912345678" -> tel:+95912345678
   createdAt: string;
   isOpen?: boolean;
+  isPremium?: boolean;
   operatingHours?: string;
   itemCount?: number;
   followerCount?: number;

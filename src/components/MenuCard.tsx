@@ -157,10 +157,10 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
               item.menuType === 'SPECIAL'
                 ? 'bg-rose-600/95 text-white'
                 : item.menuType === 'WEEKLY'
-                ? 'bg-amber-600/95 text-white'
+                ? 'bg-orange-600/95 text-white'
                 : item.menuType === 'GROCERY'
-                ? 'bg-emerald-700/95 text-white'
-                : 'bg-stone-800/90 text-stone-100'
+                ? 'bg-green-700/95 text-white'
+                : 'bg-amber-900/95 text-white'
             }`}
           >
             {menuBadgeLabel}
