@@ -4,12 +4,10 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallBannerProps {
   isBlockedByOtherModal?: boolean;
-  isOnboardingModalOpen?: boolean;
 }
 
 export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
   isBlockedByOtherModal,
-  isOnboardingModalOpen,
 }) => {
   const {
     isInstallable,
@@ -35,8 +33,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
     !isBlockedByOtherModal &&
     (isInstallable || isInIframe || platform === 'ios');
 
-  const showTopLevelSheet =
-    !isInstalled && !isOnboardingModalOpen && isDirectInstallSheetOpen;
+  const showTopLevelSheet = !isInstalled && isDirectInstallSheetOpen;
 
   return (
     <>
@@ -103,7 +100,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
           role="dialog"
           aria-modal="true"
           data-testid="pwa-direct-install-sheet"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
         >
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-6 shadow-2xl space-y-5 relative">
             <button

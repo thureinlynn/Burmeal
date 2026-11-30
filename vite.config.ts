@@ -48,6 +48,7 @@ export default defineConfig(({ mode }) => {
       disableHmrWebSocketPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
+        useCredentials: true,
         includeAssets: [
           'apple-touch-icon.png',
           'pwa-192x192.png',
@@ -66,7 +67,7 @@ export default defineConfig(({ mode }) => {
           theme_color: '#FCFCFB',
           background_color: '#FCFCFB',
           display: 'standalone',
-          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+          display_override: ['standalone', 'minimal-ui'],
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',

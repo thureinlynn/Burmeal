@@ -304,7 +304,7 @@ export function usePWAInstall() {
       // 1. Standard Chromium one-click native install prompt
       let promptEvent = state.deferredPrompt || window.__burmealDeferredPrompt || null;
       if (!promptEvent && !state.isInIframe) {
-        promptEvent = await waitForDeferredPrompt(450);
+        promptEvent = await waitForDeferredPrompt(1500);
       }
 
       if (promptEvent) {
