@@ -14,10 +14,12 @@
       window.addEventListener('beforeinstallprompt', function(event) {
         event.preventDefault();
         window.__burmealDeferredPrompt = event;
+        window.dispatchEvent(new Event('burmeal:bip-ready'));
       });
       window.addEventListener('appinstalled', function() {
         window.__burmealAppInstalled = true;
         window.__burmealDeferredPrompt = null;
+        window.dispatchEvent(new Event('burmeal:app-installed'));
       });
       // Suppress benign HMR WebSocket connection failure in container proxy environments
       window.addEventListener('unhandledrejection', function(event) {

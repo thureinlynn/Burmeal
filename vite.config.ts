@@ -53,6 +53,8 @@ export default defineConfig(({ mode }) => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'pwa-screenshot-wide.png',
+          'pwa-screenshot-narrow.png',
           'icon.svg',
         ],
         manifest: {
@@ -64,10 +66,45 @@ export default defineConfig(({ mode }) => {
           theme_color: '#FCFCFB',
           background_color: '#FCFCFB',
           display: 'standalone',
-          display_override: ['standalone', 'minimal-ui'],
+          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
+          categories: ['food', 'shopping', 'lifestyle'],
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
+          shortcuts: [
+            {
+              name: 'Daily Feed',
+              short_name: 'Feed',
+              url: '/?tab=feed',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Local Shops & Groceries',
+              short_name: 'Shops',
+              url: '/?tab=shops',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
+          screenshots: [
+            {
+              src: '/pwa-screenshot-wide.png',
+              sizes: '1280x720',
+              type: 'image/png',
+              form_factor: 'wide',
+              label: 'BurMeal home feed and regional Burmese dishes',
+            },
+            {
+              src: '/pwa-screenshot-narrow.png',
+              sizes: '720x1280',
+              type: 'image/png',
+              form_factor: 'narrow',
+              label: 'BurMeal mobile storefront and grocery marketplace',
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

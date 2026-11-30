@@ -1,5 +1,13 @@
 export type InstallPlatform = 'ios' | 'android' | 'desktop';
 
+export type InstallActionMode =
+  | 'installed'
+  | 'native-prompt'
+  | 'web-install-api'
+  | 'open-standalone-tab'
+  | 'ios-add-to-home'
+  | 'browser-bar-ready';
+
 export function isStandaloneDisplayMode(
   matchMediaStandalone: boolean,
   navigatorStandalone?: boolean
@@ -16,6 +24,55 @@ export function detectInstallPlatform(userAgent: string): InstallPlatform {
     return 'android';
   }
   return 'desktop';
+}
+
+export function isEmbeddedIframe(
+  selfWin?: unknown,
+  topWin?: unknown
+): boolean {
+  if (!selfWin || !topWin) return false;
+  return selfWin !== topWin;
+}
+
+export function hasInstallIntentInSearch(search: string): boolean {
+  if (!search) return false;
+  try {
+    const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+    return params.get('pwa-install') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function buildTopLevelInstallUrl(origin: string, pathname = '/'): string {
+  const cleanOrigin = (origin || '').replace(/\/+$/, '');
+  const cleanPath = pathname && pathname.startsWith('/') ? pathname : '/';
+  return `${cleanOrigin}${cleanPath}?pwa-install=1`;
+}
+
+export function resolveInstallActionMode(params: {
+  isInstalled: boolean;
+  hasDeferredPrompt: boolean;
+  hasWebInstallApi: boolean;
+  isInIframe: boolean;
+  platform: InstallPlatform;
+}): InstallActionMode {
+  if (params.isInstalled) {
+    return 'installed';
+  }
+  if (params.hasDeferredPrompt) {
+    return 'native-prompt';
+  }
+  if (params.hasWebInstallApi && !params.isInIframe) {
+    return 'web-install-api';
+  }
+  if (params.isInIframe) {
+    return 'open-standalone-tab';
+  }
+  if (params.platform === 'ios') {
+    return 'ios-add-to-home';
+  }
+  return 'browser-bar-ready';
 }
 
 export function shouldShowInstallAlert(params: {
@@ -42,6 +99,7 @@ export function shouldShowFirstTimeInstallPopup(params: {
 export function getInstallReadinessInfo(params: {
   isInstallable: boolean;
   platform: InstallPlatform;
+  isInIframe?: boolean;
 }): {
   badgeText: string;
   headline: string;
@@ -51,22 +109,32 @@ export function getInstallReadinessInfo(params: {
 } {
   if (params.isInstallable) {
     return {
-      badgeText: 'Ready to Install',
-      headline: 'BurMeal App is Ready on Your Device',
+      badgeText: 'One-Click Install Ready',
+      headline: 'Install BurMeal App',
       description:
-        'Tap Install App for one-tap installation with full-screen mobile access and no browser address bar.',
+        'Click Install App Now to add BurMeal directly to your device with full-screen access and offline speed.',
       ctaLabel: 'Install App Now',
       isNativeReady: true,
     };
   }
 
+  if (params.isInIframe) {
+    return {
+      badgeText: 'Direct App Installer',
+      headline: 'Install BurMeal as a Standalone App',
+      description:
+        'Click Install App Now to open the direct one-click browser installer outside preview frame.',
+      ctaLabel: 'Install App Now',
+      isNativeReady: false,
+    };
+  }
+
   if (params.platform === 'ios') {
     return {
-      badgeText: 'iOS Home Screen Ready',
-      headline: 'Install BurMeal on iPhone / iPad',
-      description:
-        'Ready to add to your Home Screen for full-screen mobile access with no Safari address bar.',
-      ctaLabel: 'Install on iPhone / iPad',
+      badgeText: 'iOS Home Screen',
+      headline: 'Add BurMeal to Home Screen',
+      description: 'Add BurMeal to your iPhone or iPad Home Screen for full-screen app access.',
+      ctaLabel: 'Install App',
       isNativeReady: false,
     };
   }
@@ -75,18 +143,16 @@ export function getInstallReadinessInfo(params: {
     return {
       badgeText: 'Android App Ready',
       headline: 'Install BurMeal on Android',
-      description:
-        'Ready to install on your device for full-screen mobile access with no browser address bar.',
+      description: 'Install BurMeal on your device for full-screen mobile access.',
       ctaLabel: 'Install App',
       isNativeReady: false,
     };
   }
 
   return {
-    badgeText: 'Ready to Install',
-    headline: 'Install BurMeal on Your Device',
-    description:
-      'App is not installed yet — install to your device for full-screen access with no address bar.',
+    badgeText: 'Desktop App Ready',
+    headline: 'Install BurMeal App',
+    description: 'Install BurMeal directly on your device for full-screen standalone access.',
     ctaLabel: 'Install App',
     isNativeReady: false,
   };
@@ -99,35 +165,26 @@ export function getInstallInstructions(platform: InstallPlatform): {
 } {
   if (platform === 'ios') {
     return {
-      title: 'Install BurMeal on iPhone / iPad',
-      subtitle: 'Launch full-screen from your Home Screen with no Safari address bar.',
+      title: 'Add BurMeal to Home Screen',
+      subtitle: 'Apple Safari requires tapping Share → Add to Home Screen.',
       steps: [
-        'Tap the Share icon at the bottom of Safari.',
-        'Scroll down and choose "Add to Home Screen".',
-        'Tap "Add" in the top-right corner, then open BurMeal from your Home Screen.',
+        'Tap the Share button in Safari.',
+        'Select "Add to Home Screen" and tap "Add".',
       ],
     };
   }
 
   if (platform === 'android') {
     return {
-      title: 'Install BurMeal on Android',
-      subtitle: 'Launch BurMeal as a standalone mobile app without the browser bar.',
-      steps: [
-        'Tap the browser menu (⋮) in the top-right corner of Chrome.',
-        'Tap "Install app" or "Add to Home screen".',
-        'Confirm by tapping "Install" to add BurMeal to your app drawer.',
-      ],
+      title: 'Install BurMeal App',
+      subtitle: 'One-tap installation via Chrome.',
+      steps: ['Confirm the native Install prompt when it appears.'],
     };
   }
 
   return {
     title: 'Install BurMeal App',
-    subtitle: 'Run BurMeal in a standalone app window with no browser address bar.',
-    steps: [
-      'Click the Install icon on the right side of your browser address bar, or open the browser menu (⋮).',
-      'Select "Install BurMeal" / "Install page as app".',
-      'Confirm installation to launch BurMeal in its own standalone window.',
-    ],
+    subtitle: 'One-click installation in your browser.',
+    steps: ['Confirm the native Install prompt or click the install icon in your address bar.'],
   };
 }

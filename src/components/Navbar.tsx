@@ -34,14 +34,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const { selectedCountry, selectedRegionName, selectedFlag, openLocationModal } = useLocation();
-  const { isInstallable, isInstalled, platform, install } = usePWAInstall();
-  const readiness = getInstallReadinessInfo({ isInstallable, platform });
+  const {
+    isInstallable,
+    isInstalled,
+    isInstalling,
+    isInIframe,
+    platform,
+    topLevelInstallUrl,
+    install,
+  } = usePWAInstall();
+  const readiness = getInstallReadinessInfo({ isInstallable, platform, isInIframe });
 
   const handleDirectInstall = async () => {
-    const result = await install();
-    if (result === 'unavailable') {
-      window.dispatchEvent(new CustomEvent('burmeal:open-install-guide'));
-    }
+    await install();
   };
 
   return (
@@ -230,19 +235,35 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </button>
 
-            {/* Direct PWA Install button */}
+            {/* Direct One-Click PWA Install button */}
             {!isInstalled && (
-              <button
-                type="button"
-                data-testid="pwa-install-button"
-                onClick={handleDirectInstall}
-                title={readiness.headline}
-                aria-label={readiness.ctaLabel}
-                className="inline-flex items-center gap-1 px-2 py-1.5 sm:px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Install</span>
-              </button>
+              isInIframe && !isInstallable ? (
+                <a
+                  href={topLevelInstallUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="pwa-install-button"
+                  title={readiness.headline}
+                  aria-label={readiness.ctaLabel}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 sm:px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>Install</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isInstalling}
+                  data-testid="pwa-install-button"
+                  onClick={handleDirectInstall}
+                  title={readiness.headline}
+                  aria-label={readiness.ctaLabel}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 sm:px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isInstalling ? 'Installing...' : 'Install'}</span>
+                </button>
+              )
             )}
 
             {/* Mobile Saved button (replaces Dark Theme toggle on mobile header) */}
