@@ -21,11 +21,21 @@ import {
   syncSavedItemToFirestore,
 } from './src/server/firestoreSync.js';
 import {
+  buildSupabaseDailySpecialPath,
   computeDailySpecialExpiry,
   isDailySpecialExpired,
   validateDailySpecialInput,
 } from './src/utils/dailySpecialHelpers.js';
-import { extractDeletableSupabasePath } from './src/utils/shopLocationHelpers.js';
+import {
+  buildSupabaseCoverPath,
+  buildSupabaseMenuItemPath,
+  buildSupabaseProfilePath,
+  extractDeletableSupabasePath,
+  isPublicHttpUrl,
+  isSupabaseStorageUrl,
+  normalizeExternalImageUrl,
+  resolveImageMimeType,
+} from './src/utils/shopLocationHelpers.js';
 import {
   isLimitedMenuType,
   validateMenuItemLimit,
@@ -48,6 +58,128 @@ const SHOP_PROFILES_BUCKET = 'shop-profiles';
 
 const serverSupabase =
   SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+let lastServerUploadTs = 0;
+function nextServerUploadTs(): number {
+  const now = Date.now();
+  lastServerUploadTs = now > lastServerUploadTs ? now : lastServerUploadTs + 1;
+  return lastServerUploadTs;
+}
+
+function isUnsafeMirrorHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!lower) return true;
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal') ||
+    lower.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  if (lower === '::1' || lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function mirrorRemoteImageUrlToSupabase(
+  rawUrl: string | null | undefined,
+  kind: 'menu-item' | 'profile' | 'cover' | 'daily-special',
+  scopeId: string
+): Promise<{ publicUrl: string; storagePath: string } | null> {
+  if (!serverSupabase) return null;
+  const cleanUrl = normalizeExternalImageUrl(rawUrl);
+  if (!cleanUrl || !isPublicHttpUrl(cleanUrl)) return null;
+  if (isSupabaseStorageUrl(cleanUrl, SHOP_PROFILES_BUCKET)) return null;
+  if (cleanUrl.includes('api.dicebear.com')) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleanUrl);
+  } catch {
+    return null;
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || isUnsafeMirrorHost(parsed.hostname)) {
+    return null;
+  }
+
+  try {
+    const response = await fetch(cleanUrl, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        'User-Agent': 'BurMealImageSync/1.0',
+        Accept: 'image/*,*/*;q=0.8',
+      },
+    });
+    if (!response.ok) return null;
+    if (response.url) {
+      try {
+        const finalUrl = new URL(response.url);
+        if (isUnsafeMirrorHost(finalUrl.hostname)) return null;
+      } catch {
+        return null;
+      }
+    }
+
+    const rawMime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (rawMime && !rawMime.startsWith('image/')) {
+      return null;
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const maxBytes = kind === 'menu-item' ? 1.5 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (buffer.byteLength <= 0 || buffer.byteLength > 5 * 1024 * 1024 || (kind === 'menu-item' && buffer.byteLength > maxBytes)) {
+      return null;
+    }
+
+    const urlFileName = path.basename(parsed.pathname || '') || 'image.jpg';
+    const contentType = resolveImageMimeType(urlFileName, rawMime || 'image/jpeg');
+    const ts = nextServerUploadTs();
+    const storagePath =
+      kind === 'profile'
+        ? buildSupabaseProfilePath(scopeId, urlFileName, ts, contentType)
+        : kind === 'cover'
+        ? buildSupabaseCoverPath(scopeId, urlFileName, ts, contentType)
+        : kind === 'daily-special'
+        ? buildSupabaseDailySpecialPath(scopeId, urlFileName, ts, contentType)
+        : buildSupabaseMenuItemPath(scopeId, urlFileName, ts, contentType);
+
+    const { error: uploadError } = await serverSupabase.storage
+      .from(SHOP_PROFILES_BUCKET)
+      .upload(storagePath, buffer, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType,
+      });
+    if (uploadError) {
+      console.warn('Server Supabase mirror upload notice:', uploadError.message);
+      return null;
+    }
+
+    const { data } = serverSupabase.storage.from(SHOP_PROFILES_BUCKET).getPublicUrl(storagePath);
+    if (!data?.publicUrl) return null;
+    return { publicUrl: data.publicUrl, storagePath };
+  } catch {
+    return null;
+  }
+}
 
 async function removeServerSupabaseImages(urlsOrPaths: Array<string | null | undefined>): Promise<number> {
   if (!serverSupabase) return 0;
@@ -958,6 +1090,34 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
         ? longitude
         : shop.longitude;
 
+    let resolvedCoverImage = coverImage;
+    if (typeof coverImage === 'string' && coverImage.trim()) {
+      const mirroredCover = await mirrorRemoteImageUrlToSupabase(coverImage, 'cover', shop.id);
+      if (mirroredCover?.publicUrl) {
+        resolvedCoverImage = mirroredCover.publicUrl;
+      }
+    }
+
+    let resolvedProfileImageUrl = profileImageUrl;
+    let resolvedAvatarImage = avatarImage;
+    const rawProfileCandidate =
+      typeof profileImageUrl === 'string' && profileImageUrl.trim()
+        ? profileImageUrl
+        : typeof avatarImage === 'string' && avatarImage.trim()
+        ? avatarImage
+        : '';
+    if (rawProfileCandidate) {
+      const mirroredProfile = await mirrorRemoteImageUrlToSupabase(
+        rawProfileCandidate,
+        'profile',
+        shop.owner_id || shop.id
+      );
+      if (mirroredProfile?.publicUrl) {
+        if (profileImageUrl !== undefined) resolvedProfileImageUrl = mirroredProfile.publicUrl;
+        if (avatarImage !== undefined) resolvedAvatarImage = mirroredProfile.publicUrl;
+      }
+    }
+
     db.prepare(`
       UPDATE shops
       SET name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
@@ -969,9 +1129,9 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
     `).run(
       name || shop.name,
       bio !== undefined ? bio : shop.bio,
-      coverImage !== undefined ? coverImage : shop.cover_image,
-      avatarImage !== undefined ? avatarImage : shop.avatar_image,
-      profileImageUrl !== undefined ? profileImageUrl : shop.profile_image_url,
+      resolvedCoverImage !== undefined ? resolvedCoverImage : shop.cover_image,
+      resolvedAvatarImage !== undefined ? resolvedAvatarImage : shop.avatar_image,
+      resolvedProfileImageUrl !== undefined ? resolvedProfileImageUrl : shop.profile_image_url,
       cuisineType || shop.cuisine_type,
       locationArea !== undefined ? locationArea : shop.location_area,
       address !== undefined ? address : shop.address,
@@ -1000,22 +1160,26 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
     if (updatedShop) await syncShopToFirestore(updatedShop);
 
     const imagesToRemove: string[] = [];
-    if (coverImage !== undefined && shop.cover_image && shop.cover_image !== coverImage) {
+    if (
+      resolvedCoverImage !== undefined &&
+      shop.cover_image &&
+      shop.cover_image !== resolvedCoverImage
+    ) {
       imagesToRemove.push(shop.cover_image);
     }
     if (
-      profileImageUrl !== undefined &&
+      resolvedProfileImageUrl !== undefined &&
       shop.profile_image_url &&
-      shop.profile_image_url !== profileImageUrl &&
-      shop.profile_image_url !== avatarImage
+      shop.profile_image_url !== resolvedProfileImageUrl &&
+      shop.profile_image_url !== resolvedAvatarImage
     ) {
       imagesToRemove.push(shop.profile_image_url);
     }
     if (
-      avatarImage !== undefined &&
+      resolvedAvatarImage !== undefined &&
       shop.avatar_image &&
-      shop.avatar_image !== avatarImage &&
-      shop.avatar_image !== profileImageUrl
+      shop.avatar_image !== resolvedAvatarImage &&
+      shop.avatar_image !== resolvedProfileImageUrl
     ) {
       imagesToRemove.push(shop.avatar_image);
     }
@@ -1023,7 +1187,13 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       void removeServerSupabaseImages(imagesToRemove);
     }
 
-    return res.json({ success: true, message: 'Shop profile updated successfully.' });
+    return res.json({
+      success: true,
+      message: 'Shop profile updated successfully.',
+      coverImage: resolvedCoverImage,
+      profileImageUrl: resolvedProfileImageUrl,
+      avatarImage: resolvedAvatarImage,
+    });
   } catch (err) {
     console.error('Error updating shop:', err);
     return res.status(500).json({ error: 'Failed to update shop profile.' });
@@ -1215,7 +1385,7 @@ function formatMenuItems(items: any[], userId?: string) {
 }
 
 // 10. Menu Item: Create (Shop Owner)
-app.post('/api/menu-items', (req: Request, res: Response) => {
+app.post('/api/menu-items', async (req: Request, res: Response) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
@@ -1278,6 +1448,14 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
       }
     }
 
+    let resolvedImage = image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+    if (typeof image === 'string' && image.trim()) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(image, 'menu-item', shopId);
+      if (mirrored?.publicUrl) {
+        resolvedImage = mirrored.publicUrl;
+      }
+    }
+
     const now = new Date().toISOString();
 
     db.prepare(`
@@ -1288,7 +1466,7 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
       shopId,
       title,
       description || '',
-      image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg',
+      resolvedImage,
       Number(price),
       category,
       menuType,
@@ -1320,7 +1498,7 @@ app.post('/api/menu-items', (req: Request, res: Response) => {
 });
 
 // 11. Menu Item: Update
-app.put('/api/menu-items/:id', (req: Request, res: Response) => {
+app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
@@ -1389,6 +1567,14 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
         }
       }
 
+      let resolvedUpsertImage = image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+      if (typeof image === 'string' && image.trim()) {
+        const mirrored = await mirrorRemoteImageUrlToSupabase(image, 'menu-item', targetShopId);
+        if (mirrored?.publicUrl) {
+          resolvedUpsertImage = mirrored.publicUrl;
+        }
+      }
+
       const now = new Date().toISOString();
       db.prepare(`
         INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
@@ -1398,7 +1584,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
         targetShopId,
         title || 'Untitled Dish',
         description || '',
-        image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg',
+        resolvedUpsertImage,
         Number(price) || 0,
         category || 'Noodles & Broth',
         resolvedMenuType,
@@ -1413,7 +1599,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
 
       const upsertedItem = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(req.params.id);
       if (upsertedItem) syncMenuItemToFirestore(upsertedItem, shop);
-      return res.json({ success: true });
+      return res.json({ success: true, image: resolvedUpsertImage });
     }
 
     const emailMatches =
@@ -1441,6 +1627,14 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
       }
     }
 
+    let resolvedUpdateImage = image;
+    if (typeof image === 'string' && image.trim()) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(image, 'menu-item', existing.shop_id);
+      if (mirrored?.publicUrl) {
+        resolvedUpdateImage = mirrored.publicUrl;
+      }
+    }
+
     db.prepare(`
       UPDATE menu_items
       SET title = ?, description = ?, image = ?, price = ?,
@@ -1450,7 +1644,7 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
     `).run(
       title !== undefined ? title : existing.title,
       description !== undefined ? description : existing.description,
-      image !== undefined ? image : existing.image,
+      resolvedUpdateImage !== undefined ? resolvedUpdateImage : existing.image,
       price !== undefined ? Number(price) : existing.price,
       category !== undefined ? category : existing.category,
       menuType !== undefined ? menuType : existing.menu_type,
@@ -1467,11 +1661,11 @@ app.put('/api/menu-items/:id', (req: Request, res: Response) => {
     const shop = db.prepare('SELECT * FROM shops WHERE id = ?').get(existing.shop_id);
     if (updatedItem) syncMenuItemToFirestore(updatedItem, shop);
 
-    if (image !== undefined && existing.image && existing.image !== image) {
+    if (resolvedUpdateImage !== undefined && existing.image && existing.image !== resolvedUpdateImage) {
       void removeServerSupabaseImages([existing.image]);
     }
 
-    return res.json({ success: true });
+    return res.json({ success: true, image: resolvedUpdateImage });
   } catch (err) {
     console.error('Error updating menu item:', err);
     return res.status(500).json({ error: 'Failed to update menu item' });
@@ -1791,6 +1985,20 @@ app.post('/api/daily-specials', async (req: Request, res: Response) => {
     const expiresAt = computeDailySpecialExpiry(createdAt);
     const shopAvatar = shop.profile_image_url || shop.avatar_image || '';
 
+    let nextSpecialImage = image ? normalizeExternalImageUrl(String(image)) : '';
+    let nextSpecialStoragePath = imageStoragePath ? String(imageStoragePath).trim() : '';
+    if (
+      nextSpecialImage &&
+      isPublicHttpUrl(nextSpecialImage) &&
+      !isSupabaseStorageUrl(nextSpecialImage, SHOP_PROFILES_BUCKET)
+    ) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(nextSpecialImage, 'daily-special', shop.id);
+      if (mirrored) {
+        nextSpecialImage = mirrored.publicUrl;
+        nextSpecialStoragePath = mirrored.storagePath;
+      }
+    }
+
     db.prepare(
       `
       INSERT OR REPLACE INTO daily_special_posts (
@@ -1809,8 +2017,8 @@ app.post('/api/daily-specials', async (req: Request, res: Response) => {
       shop.city || '',
       String(title).trim(),
       String(post).trim(),
-      image ? String(image).trim() : '',
-      imageStoragePath ? String(imageStoragePath).trim() : '',
+      nextSpecialImage,
+      nextSpecialStoragePath,
       createdAt,
       expiresAt
     );
@@ -1862,14 +2070,30 @@ app.patch('/api/daily-specials/:id', async (req: Request, res: Response) => {
       return res.status(400).json({ error: validation.error || 'Required fields missing.' });
     }
 
-    const nextImage =
-      image !== undefined ? (image ? String(image).trim() : '') : existing.image || '';
-    const nextStoragePath =
+    let nextImage =
+      image !== undefined ? (image ? normalizeExternalImageUrl(String(image)) : '') : existing.image || '';
+    let nextStoragePath =
       imageStoragePath !== undefined
         ? imageStoragePath
           ? String(imageStoragePath).trim()
           : ''
         : existing.image_storage_path || '';
+
+    if (
+      nextImage &&
+      isPublicHttpUrl(nextImage) &&
+      !isSupabaseStorageUrl(nextImage, SHOP_PROFILES_BUCKET)
+    ) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(
+        nextImage,
+        'daily-special',
+        existing.shop_id
+      );
+      if (mirrored) {
+        nextImage = mirrored.publicUrl;
+        nextStoragePath = mirrored.storagePath;
+      }
+    }
 
     const imagesToRemove: string[] = [];
     if (
@@ -1992,6 +2216,72 @@ app.post('/api/storage/cleanup', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Storage cleanup error:', err);
     return res.status(500).json({ error: 'Failed to clean up storage objects.' });
+  }
+});
+
+app.post('/api/storage/mirror-url', async (req: Request, res: Response) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    if (user.role !== 'SHOP_OWNER' && user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Shop owner or admin access required.' });
+    }
+
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const kind =
+      req.body?.kind === 'profile' ||
+      req.body?.kind === 'cover' ||
+      req.body?.kind === 'daily-special'
+        ? req.body.kind
+        : 'menu-item';
+    const requestedScopeId = typeof req.body?.scopeId === 'string' ? req.body.scopeId.trim() : '';
+
+    let safeScopeId = user.id;
+    if (requestedScopeId) {
+      if (user.role === 'ADMIN' || requestedScopeId === user.id) {
+        safeScopeId = requestedScopeId;
+      } else {
+        const ownedShop = db
+          .prepare(
+            `SELECT s.id FROM shops s
+             LEFT JOIN users u ON s.owner_id = u.id
+             WHERE s.id = ? AND (s.owner_id = ? OR LOWER(u.email) = LOWER(?))`
+          )
+          .get(requestedScopeId, user.id, user.email || '') as { id: string } | undefined;
+        if (!ownedShop) {
+          return res.status(403).json({ error: 'Not authorized to upload for this shop.' });
+        }
+        safeScopeId = ownedShop.id;
+      }
+    }
+
+    const cleanUrl = normalizeExternalImageUrl(rawUrl);
+    if (!cleanUrl) {
+      return res.status(400).json({ error: 'Valid image URL required.' });
+    }
+    if (isSupabaseStorageUrl(cleanUrl, SHOP_PROFILES_BUCKET)) {
+      return res.json({
+        success: true,
+        publicUrl: cleanUrl,
+        storagePath: extractDeletableSupabasePath(cleanUrl, SHOP_PROFILES_BUCKET),
+        mirrored: false,
+      });
+    }
+
+    const mirrored = await mirrorRemoteImageUrlToSupabase(cleanUrl, kind, safeScopeId);
+    if (!mirrored) {
+      return res.json({ success: true, publicUrl: cleanUrl, mirrored: false });
+    }
+
+    return res.json({
+      success: true,
+      publicUrl: mirrored.publicUrl,
+      storagePath: mirrored.storagePath,
+      mirrored: true,
+    });
+  } catch (err) {
+    console.error('Storage mirror error:', err);
+    return res.status(500).json({ error: 'Failed to mirror external image to Supabase.' });
   }
 });
 

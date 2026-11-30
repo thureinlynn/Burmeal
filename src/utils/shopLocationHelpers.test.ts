@@ -19,6 +19,8 @@ import {
   MAX_MENU_ITEM_IMAGE_BYTES,
   buildSupabaseMenuItemPath,
   validateMenuItemImageFile,
+  isSupabaseStorageUrl,
+  isPublicHttpUrl,
 } from './shopLocationHelpers';
 
 test('hasValidCoordinates validates latitude and longitude ranges strictly', () => {
@@ -258,5 +260,21 @@ test('buildSupabaseCoverPath and validateCoverImageFile handle cover uploads pro
   assert.equal(bigCover.valid, false);
   assert.match(bigCover.error || '', /Cover image must be 5 MB or smaller/);
 });
+
+test('isSupabaseStorageUrl and isPublicHttpUrl accurately classify image URLs', () => {
+  assert.equal(
+    isSupabaseStorageUrl(
+      'https://oiyejybkorjvxsispjkg.supabase.co/storage/v1/object/public/shop-profiles/public/menu-item-1.webp'
+    ),
+    true
+  );
+  assert.equal(isSupabaseStorageUrl('https://cdn.example.com/photo.jpg'), false);
+  assert.equal(isSupabaseStorageUrl('/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg'), false);
+  assert.equal(isPublicHttpUrl('https://cdn.example.com/photo.jpg'), true);
+  assert.equal(isPublicHttpUrl('//cdn.example.com/photo.jpg'), true);
+  assert.equal(isPublicHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isPublicHttpUrl('/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg'), false);
+});
+
 
 

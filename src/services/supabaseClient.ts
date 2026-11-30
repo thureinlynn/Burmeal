@@ -1,31 +1,37 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  MAX_MENU_ITEM_IMAGE_BYTES,
+  MAX_PROFILE_IMAGE_BYTES,
   buildSupabaseCoverPath,
   buildSupabaseMenuItemPath,
   buildSupabaseProfilePath,
   extractDeletableSupabasePath,
+  isPublicHttpUrl,
+  isSupabaseStorageUrl,
+  normalizeExternalImageUrl,
   resolveImageMimeType,
   validateCoverImageFile,
   validateMenuItemImageFile,
   validateProfileImageFile,
 } from '../utils/shopLocationHelpers';
 import { buildSupabaseDailySpecialPath } from '../utils/dailySpecialHelpers';
+import { compressImageFileForUpload } from '../utils/imageUploadCompression';
 
 export const DEFAULT_SUPABASE_URL = 'https://oiyejybkorjvxsispjkg.supabase.co';
 export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t';
 export const SHOP_PROFILES_BUCKET = 'shop-profiles';
 
-const viteEnv =
-  typeof import.meta !== 'undefined' && (import.meta as any).env
-    ? ((import.meta as any).env as Record<string, string | undefined>)
+const envUrl =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_SUPABASE_URL
+    : undefined;
+const envAnonKey =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
     : undefined;
 
-const supabaseUrl = (viteEnv?.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL).trim();
-const supabaseKey = (
-  viteEnv?.VITE_SUPABASE_ANON_KEY ||
-  viteEnv?.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  DEFAULT_SUPABASE_PUBLISHABLE_KEY
-).trim();
+const supabaseUrl = (envUrl || DEFAULT_SUPABASE_URL).trim();
+const supabaseKey = (envAnonKey || DEFAULT_SUPABASE_PUBLISHABLE_KEY).trim();
 
 export function isSupabaseConfigured(): boolean {
   if (!supabaseUrl || !supabaseKey) return false;
@@ -128,15 +134,31 @@ async function removeStoragePaths(paths: string[]): Promise<void> {
 }
 
 export async function uploadShopProfilePicture(file: File, uid: string): Promise<string> {
-  const validation = validateProfileImageFile(file);
+  const preCheck = validateProfileImageFile({ size: Math.min(file.size, MAX_PROFILE_IMAGE_BYTES), type: file.type, name: file.name });
+  if (!preCheck.valid && file.size > 0) {
+    throw new Error(preCheck.error || 'Invalid profile image file.');
+  }
+
+  const preparedFile = await compressImageFileForUpload(file, {
+    maxBytes: MAX_PROFILE_IMAGE_BYTES,
+    maxWidth: 1200,
+    maxHeight: 1200,
+  });
+
+  const validation = validateProfileImageFile(preparedFile);
   if (!validation.valid) {
     throw new Error(validation.error || 'Invalid profile image file.');
   }
 
-  const filePath = buildSupabaseProfilePath(uid, file.name, nextUploadTimestamp(), file.type);
+  const filePath = buildSupabaseProfilePath(
+    uid,
+    preparedFile.name,
+    nextUploadTimestamp(),
+    preparedFile.type
+  );
   const uploaded = await uploadToBucket(
     filePath,
-    file,
+    preparedFile,
     'Supabase Publishable/Anon key is not configured yet. Add your full key to VITE_SUPABASE_ANON_KEY in your environment settings to enable profile picture uploads.'
   );
   return uploaded.publicUrl;
@@ -152,20 +174,31 @@ export async function uploadShopCoverImage(
   file: File,
   shopOrOwnerId: string
 ): Promise<{ publicUrl: string; storagePath: string }> {
-  const validation = validateCoverImageFile(file);
+  const preCheck = validateCoverImageFile({ size: Math.min(file.size, MAX_PROFILE_IMAGE_BYTES), type: file.type, name: file.name });
+  if (!preCheck.valid && file.size > 0) {
+    throw new Error(preCheck.error || 'Invalid cover image file.');
+  }
+
+  const preparedFile = await compressImageFileForUpload(file, {
+    maxBytes: MAX_PROFILE_IMAGE_BYTES,
+    maxWidth: 1920,
+    maxHeight: 1080,
+  });
+
+  const validation = validateCoverImageFile(preparedFile);
   if (!validation.valid) {
     throw new Error(validation.error || 'Invalid cover image file.');
   }
 
   const storagePath = buildSupabaseCoverPath(
     shopOrOwnerId,
-    file.name,
+    preparedFile.name,
     nextUploadTimestamp(),
-    file.type
+    preparedFile.type
   );
   return uploadToBucket(
     storagePath,
-    file,
+    preparedFile,
     'Supabase storage is not configured yet. Please check your Supabase configuration to upload shop cover photos.'
   );
 }
@@ -180,20 +213,31 @@ export async function uploadDailySpecialImage(
   file: File,
   shopOrOwnerId: string
 ): Promise<{ publicUrl: string; storagePath: string }> {
-  const validation = validateProfileImageFile(file);
+  const preCheck = validateProfileImageFile({ size: Math.min(file.size, MAX_PROFILE_IMAGE_BYTES), type: file.type, name: file.name });
+  if (!preCheck.valid && file.size > 0) {
+    throw new Error(preCheck.error || 'Invalid Daily Special image file.');
+  }
+
+  const preparedFile = await compressImageFileForUpload(file, {
+    maxBytes: MAX_PROFILE_IMAGE_BYTES,
+    maxWidth: 1600,
+    maxHeight: 1600,
+  });
+
+  const validation = validateProfileImageFile(preparedFile);
   if (!validation.valid) {
     throw new Error(validation.error || 'Invalid Daily Special image file.');
   }
 
   const storagePath = buildSupabaseDailySpecialPath(
     shopOrOwnerId,
-    file.name,
+    preparedFile.name,
     nextUploadTimestamp(),
-    file.type
+    preparedFile.type
   );
   return uploadToBucket(
     storagePath,
-    file,
+    preparedFile,
     'Supabase storage is not configured yet. Please check your Supabase configuration to upload Daily Special photos.'
   );
 }
@@ -221,20 +265,31 @@ export async function uploadMenuItemImage(
   file: File,
   shopOrOwnerId: string
 ): Promise<{ publicUrl: string; storagePath: string }> {
-  const validation = validateMenuItemImageFile(file);
+  const preCheck = validateMenuItemImageFile({ size: Math.min(file.size, MAX_MENU_ITEM_IMAGE_BYTES), type: file.type, name: file.name });
+  if (!preCheck.valid && file.size > 0) {
+    throw new Error(preCheck.error || 'Invalid menu item image file.');
+  }
+
+  const preparedFile = await compressImageFileForUpload(file, {
+    maxBytes: MAX_MENU_ITEM_IMAGE_BYTES,
+    maxWidth: 1400,
+    maxHeight: 1400,
+  });
+
+  const validation = validateMenuItemImageFile(preparedFile);
   if (!validation.valid) {
     throw new Error(validation.error || 'Invalid menu item image file.');
   }
 
   const storagePath = buildSupabaseMenuItemPath(
     shopOrOwnerId,
-    file.name,
+    preparedFile.name,
     nextUploadTimestamp(),
-    file.type
+    preparedFile.type
   );
   return uploadToBucket(
     storagePath,
-    file,
+    preparedFile,
     'Supabase storage is not configured yet. Please check your Supabase configuration to upload menu item photos.'
   );
 }
@@ -244,3 +299,77 @@ export async function removeMenuItemImage(urlOrPath?: string | null): Promise<vo
   if (!resolvedPath) return;
   await removeStoragePaths([resolvedPath]);
 }
+
+export async function mirrorExternalImageToSupabase(
+  rawUrl: string | null | undefined,
+  kind: 'menu-item' | 'profile' | 'cover' | 'daily-special',
+  scopeId: string
+): Promise<string> {
+  const cleanUrl = normalizeExternalImageUrl(rawUrl);
+  if (!cleanUrl) return '';
+  if (isSupabaseStorageUrl(cleanUrl, SHOP_PROFILES_BUCKET)) return cleanUrl;
+  if (!isPublicHttpUrl(cleanUrl) || cleanUrl.includes('api.dicebear.com')) {
+    return cleanUrl;
+  }
+
+  // 1. Try authenticated server-side mirroring first (bypasses browser CORS cleanly)
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const token = window.localStorage?.getItem('burmeal_auth_token');
+      if (token) {
+        const res = await fetch('/api/storage/mirror-url', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ url: cleanUrl, kind, scopeId }),
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.publicUrl && isSupabaseStorageUrl(data.publicUrl, SHOP_PROFILES_BUCKET)) {
+            return data.publicUrl;
+          }
+        }
+      }
+    } catch {
+      // Fallback to direct client CORS fetch below
+    }
+
+    // 2. Client-side CORS fallback: fetch external image blob and upload to Supabase
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 4000);
+      const response = await fetch(cleanUrl, { mode: 'cors', signal: controller.signal }).finally(() =>
+        window.clearTimeout(timeoutId)
+      );
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.type.startsWith('image/') && blob.size > 0 && blob.size <= 10 * 1024 * 1024) {
+          const ext = blob.type.split('/')[1]?.split(';')[0] || 'jpg';
+          const file = new File([blob], `mirrored.${ext}`, { type: blob.type });
+          if (kind === 'menu-item') {
+            const uploaded = await uploadMenuItemImage(file, scopeId);
+            return uploaded.publicUrl;
+          }
+          if (kind === 'profile') {
+            return await uploadShopProfilePicture(file, scopeId);
+          }
+          if (kind === 'cover') {
+            const uploaded = await uploadShopCoverImage(file, scopeId);
+            return uploaded.publicUrl;
+          }
+          if (kind === 'daily-special') {
+            const uploaded = await uploadDailySpecialImage(file, scopeId);
+            return uploaded.publicUrl;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: remote site blocked CORS or link already unreachable
+    }
+  }
+
+  return cleanUrl;
+}
+

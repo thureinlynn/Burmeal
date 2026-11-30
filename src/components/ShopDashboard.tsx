@@ -13,6 +13,8 @@ import {
   matchRegionOptionName,
 } from '../utils/countries';
 import {
+  SHOP_PROFILES_BUCKET,
+  mirrorExternalImageToSupabase,
   removeDailySpecialImage,
   removeMenuItemImage,
   removeShopCoverImage,
@@ -24,7 +26,10 @@ import {
 } from '../services/supabaseClient';
 import {
   MAX_MENU_ITEM_IMAGE_MB_LABEL,
+  extractDeletableSupabasePath,
   getShopProfileImage,
+  isPublicHttpUrl,
+  isSupabaseStorageUrl,
   normalizeExternalImageUrl,
 } from '../utils/shopLocationHelpers';
 import {
@@ -501,15 +506,35 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
       return;
     }
 
+    const scopeId = shop.id || user?.id || 'shop';
+    let finalSpecialImage = normalizeExternalImageUrl(specialPostImage);
+    let finalSpecialImagePath = specialPostImagePath;
+
     if (editingSpecialPost) {
       if (!onUpdateDailySpecialPost) return;
       setIsSubmittingSpecialPost(true);
       try {
+        if (
+          finalSpecialImage &&
+          isPublicHttpUrl(finalSpecialImage) &&
+          !isSupabaseStorageUrl(finalSpecialImage, SHOP_PROFILES_BUCKET)
+        ) {
+          const mirrored = await mirrorExternalImageToSupabase(
+            finalSpecialImage,
+            'daily-special',
+            scopeId
+          );
+          if (mirrored) {
+            finalSpecialImage = mirrored;
+            finalSpecialImagePath =
+              extractDeletableSupabasePath(mirrored, SHOP_PROFILES_BUCKET) || finalSpecialImagePath;
+          }
+        }
         await onUpdateDailySpecialPost(editingSpecialPost.id, {
           title: specialPostTitle.trim(),
           post: specialPostBody.trim(),
-          image: specialPostImage || '',
-          imageStoragePath: specialPostImagePath || '',
+          image: finalSpecialImage || '',
+          imageStoragePath: finalSpecialImagePath || '',
         });
         setIsDailySpecialModalOpen(false);
         setEditingSpecialPost(null);
@@ -530,11 +555,27 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
     setIsSubmittingSpecialPost(true);
     try {
+      if (
+        finalSpecialImage &&
+        isPublicHttpUrl(finalSpecialImage) &&
+        !isSupabaseStorageUrl(finalSpecialImage, SHOP_PROFILES_BUCKET)
+      ) {
+        const mirrored = await mirrorExternalImageToSupabase(
+          finalSpecialImage,
+          'daily-special',
+          scopeId
+        );
+        if (mirrored) {
+          finalSpecialImage = mirrored;
+          finalSpecialImagePath =
+            extractDeletableSupabasePath(mirrored, SHOP_PROFILES_BUCKET) || finalSpecialImagePath;
+        }
+      }
       await onCreateDailySpecialPost({
         title: specialPostTitle.trim(),
         post: specialPostBody.trim(),
-        image: specialPostImage || undefined,
-        imageStoragePath: specialPostImagePath || undefined,
+        image: finalSpecialImage || undefined,
+        imageStoragePath: finalSpecialImagePath || undefined,
       });
       setIsDailySpecialModalOpen(false);
       setEditingSpecialPost(null);
@@ -661,9 +702,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
     setIsSubmitting(true);
     try {
-      const resolvedImage =
+      let resolvedImage =
         normalizeExternalImageUrl(image) ||
         '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+      if (
+        isPublicHttpUrl(resolvedImage) &&
+        !isSupabaseStorageUrl(resolvedImage, SHOP_PROFILES_BUCKET)
+      ) {
+        resolvedImage = await mirrorExternalImageToSupabase(
+          resolvedImage,
+          'menu-item',
+          shop.id || user?.id || 'shop'
+        );
+        setImage(resolvedImage);
+      }
       const uploadedTempToDiscard =
         tempUploadedItemImageUrl && tempUploadedItemImageUrl !== resolvedImage
           ? tempUploadedItemImageUrl
@@ -815,12 +867,23 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     const previousCovers = Array.from(
       new Set([coverImage, shop.coverImage].filter((u): u is string => Boolean(u && u.trim())))
     );
-    const normalizedCover = normalizeExternalImageUrl(nextRaw !== undefined ? nextRaw : coverImage);
+    let normalizedCover = normalizeExternalImageUrl(nextRaw !== undefined ? nextRaw : coverImage);
     setCoverUploadError('');
-    setCoverImage(normalizedCover);
     setCoverPreviewError(false);
     setIsUpdatingCover(true);
     try {
+      if (
+        normalizedCover &&
+        isPublicHttpUrl(normalizedCover) &&
+        !isSupabaseStorageUrl(normalizedCover, SHOP_PROFILES_BUCKET)
+      ) {
+        normalizedCover = await mirrorExternalImageToSupabase(
+          normalizedCover,
+          'cover',
+          shop.id || user?.id || 'shop'
+        );
+      }
+      setCoverImage(normalizedCover);
       await onUpdateShopProfile({ coverImage: normalizedCover });
       await Promise.all(
         previousCovers
@@ -842,9 +905,43 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setProfileSaved(false);
     setIsSavingProfile(true);
     try {
-      const normalizedCoverUrl = normalizeExternalImageUrl(coverImage);
-      const normalizedProfileUrl =
+      const previousCovers = Array.from(
+        new Set([shop.coverImage].filter((u): u is string => Boolean(u && u.trim())))
+      );
+      const previousProfiles = Array.from(
+        new Set(
+          [shop.profileImageUrl, shop.avatarImage].filter((u): u is string => Boolean(u && u.trim()))
+        )
+      );
+
+      let normalizedCoverUrl = normalizeExternalImageUrl(coverImage);
+      let normalizedProfileUrl =
         normalizeExternalImageUrl(profileImageUrl) || normalizeExternalImageUrl(avatarImage);
+
+      if (
+        normalizedCoverUrl &&
+        isPublicHttpUrl(normalizedCoverUrl) &&
+        !isSupabaseStorageUrl(normalizedCoverUrl, SHOP_PROFILES_BUCKET)
+      ) {
+        normalizedCoverUrl = await mirrorExternalImageToSupabase(
+          normalizedCoverUrl,
+          'cover',
+          shop.id || user?.id || 'shop'
+        );
+      }
+
+      if (
+        normalizedProfileUrl &&
+        isPublicHttpUrl(normalizedProfileUrl) &&
+        !isSupabaseStorageUrl(normalizedProfileUrl, SHOP_PROFILES_BUCKET)
+      ) {
+        normalizedProfileUrl = await mirrorExternalImageToSupabase(
+          normalizedProfileUrl,
+          'profile',
+          user?.id || shop.ownerId || shop.id
+        );
+      }
+
       setCoverImage(normalizedCoverUrl);
       setProfileImageUrl(normalizedProfileUrl);
       setAvatarImage(normalizedProfileUrl);
@@ -870,6 +967,16 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         phoneNumber,
         isOpen,
       });
+
+      await Promise.all([
+        ...previousCovers
+          .filter((prev) => prev !== normalizedCoverUrl)
+          .map((prev) => removeShopCoverImage(prev).catch(() => {})),
+        ...previousProfiles
+          .filter((prev) => prev !== normalizedProfileUrl)
+          .map((prev) => removeShopProfilePicture(prev).catch(() => {})),
+      ]);
+
       setProfileSaved(true);
       if (profileSaveTimerRef.current) {
         window.clearTimeout(profileSaveTimerRef.current);
@@ -2438,9 +2545,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1">
-                    Profile / Logo Image URL
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                      Profile / Logo Image URL
+                    </label>
+                    {isSupabaseStorageUrl(profileImageUrl || avatarImage, SHOP_PROFILES_BUCKET) && (
+                      <span
+                        data-testid="profile-supabase-badge"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Stored in Supabase</span>
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={profileImageUrl || avatarImage}
@@ -2453,6 +2571,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     placeholder="Paste logo/profile image URL link from any website (or upload above)"
                     className="w-full text-xs px-3 py-2 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-amber-600 text-stone-900 dark:text-stone-100"
                   />
+                  {Boolean((profileImageUrl || avatarImage || '').trim()) &&
+                    isPublicHttpUrl(profileImageUrl || avatarImage) &&
+                    !isSupabaseStorageUrl(profileImageUrl || avatarImage, SHOP_PROFILES_BUCKET) && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>External link will be uploaded into Supabase Storage when you save.</span>
+                      </p>
+                    )}
                   {profilePreviewError && Boolean((profileImageUrl || avatarImage || '').trim()) && (
                     <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -2539,9 +2665,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1">
-                    Cover Image URL
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                      Cover Image URL
+                    </label>
+                    {isSupabaseStorageUrl(coverImage, SHOP_PROFILES_BUCKET) && (
+                      <span
+                        data-testid="cover-supabase-badge"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Stored in Supabase</span>
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
@@ -3382,9 +3519,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
                     {t.menuItemUploadPhoto}
                   </label>
-                  <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    Eco Max {MAX_MENU_ITEM_IMAGE_MB_LABEL}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {isSupabaseStorageUrl(image, SHOP_PROFILES_BUCKET) && (
+                      <span
+                        data-testid="menu-item-supabase-badge"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Stored in Supabase</span>
+                      </span>
+                    )}
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Eco Max {MAX_MENU_ITEM_IMAGE_MB_LABEL}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700">
@@ -3827,6 +3975,15 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                       alt="Daily Special preview"
                       className="w-full max-h-60 object-cover block"
                     />
+                    {isSupabaseStorageUrl(specialPostImage, SHOP_PROFILES_BUCKET) && (
+                      <span
+                        data-testid="daily-special-supabase-badge"
+                        className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/75 text-emerald-300 text-[10px] font-semibold"
+                      >
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        <span>Stored in Supabase</span>
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={handleClearSpecialPostImage}

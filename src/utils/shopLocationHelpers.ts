@@ -244,6 +244,20 @@ export function extractDeletableSupabasePath(
   return null;
 }
 
+export function isSupabaseStorageUrl(
+  url?: string | null,
+  bucket = 'shop-profiles'
+): boolean {
+  const clean = normalizeExternalImageUrl(url);
+  if (!clean) return false;
+  return clean.includes(`/storage/v1/object/public/${bucket}/`);
+}
+
+export function isPublicHttpUrl(url?: string | null): boolean {
+  const clean = normalizeExternalImageUrl(url);
+  return /^https?:\/\//i.test(clean);
+}
+
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
