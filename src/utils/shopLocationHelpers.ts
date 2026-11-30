@@ -225,6 +225,25 @@ export function extractSupabaseStoragePath(
   }
 }
 
+export function extractDeletableSupabasePath(
+  urlOrPath?: string | null,
+  bucket = 'shop-profiles'
+): string | null {
+  if (!urlOrPath || typeof urlOrPath !== 'string') return null;
+  const fromUrl = extractSupabaseStoragePath(urlOrPath, bucket);
+  if (fromUrl) return fromUrl;
+
+  const trimmed = urlOrPath.trim().split('?')[0];
+  if (
+    trimmed.startsWith('public/') &&
+    !trimmed.startsWith('public/regional-covers/') &&
+    trimmed.length > 'public/'.length
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 const MIME_TO_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
@@ -232,6 +251,15 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/avif': 'avif',
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
 };
 
 const ALLOWED_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif']);
@@ -250,6 +278,15 @@ export function sanitizeFileExtension(fileName: string, mimeType?: string): stri
   return 'png';
 }
 
+export function resolveImageMimeType(fileName: string, mimeType?: string): string {
+  const cleanMime = (mimeType || '').trim().toLowerCase();
+  if (cleanMime && cleanMime.startsWith('image/')) {
+    return cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime;
+  }
+  const ext = sanitizeFileExtension(fileName, cleanMime);
+  return EXT_TO_MIME[ext] || 'image/png';
+}
+
 export function buildSupabaseProfilePath(
   uid: string,
   fileName: string,
@@ -259,6 +296,17 @@ export function buildSupabaseProfilePath(
   const safeUid = (uid || 'shop').replace(/[^a-zA-Z0-9_-]/g, '_');
   const ext = sanitizeFileExtension(fileName, mimeType);
   return `public/${safeUid}-${timestamp}.${ext}`;
+}
+
+export function buildSupabaseCoverPath(
+  shopOrOwnerId: string,
+  fileName: string,
+  timestamp = Date.now(),
+  mimeType?: string
+): string {
+  const safeId = (shopOrOwnerId || 'shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/cover-${safeId}-${timestamp}.${ext}`;
 }
 
 export const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -288,6 +336,18 @@ export function validateProfileImageFile(file: {
     return { valid: false, error: 'Profile image must be 5 MB or smaller.' };
   }
   return { valid: true };
+}
+
+export function validateCoverImageFile(file: {
+  size: number;
+  type?: string;
+  name?: string;
+}): { valid: boolean; error?: string } {
+  const res = validateProfileImageFile(file);
+  if (!res.valid && res.error?.includes('Profile image')) {
+    return { valid: false, error: 'Cover image must be 5 MB or smaller.' };
+  }
+  return res;
 }
 
 export const MAX_MENU_ITEM_IMAGE_BYTES = Math.round(1.5 * 1024 * 1024); // 1.5 MB eco limit

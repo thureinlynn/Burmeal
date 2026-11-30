@@ -10,8 +10,12 @@ import {
   getShopProfileImage,
   normalizeExternalImageUrl,
   extractSupabaseStoragePath,
+  extractDeletableSupabasePath,
+  resolveImageMimeType,
   buildSupabaseProfilePath,
+  buildSupabaseCoverPath,
   validateProfileImageFile,
+  validateCoverImageFile,
   MAX_MENU_ITEM_IMAGE_BYTES,
   buildSupabaseMenuItemPath,
   validateMenuItemImageFile,
@@ -213,4 +217,46 @@ test('validateMenuItemImageFile enforces 1.5 MB eco size limit and image mime ty
     false
   );
 });
+
+test('extractDeletableSupabasePath resolves full URLs and raw public paths while protecting regional covers', () => {
+  assert.equal(
+    extractDeletableSupabasePath(
+      'https://oiyejybkorjvxsispjkg.supabase.co/storage/v1/object/public/shop-profiles/public/cover-shp_1-1700000.webp?v=1'
+    ),
+    'public/cover-shp_1-1700000.webp'
+  );
+  assert.equal(extractDeletableSupabasePath('public/cover-shp_1-1700000.webp'), 'public/cover-shp_1-1700000.webp');
+  assert.equal(extractDeletableSupabasePath('public/menu-item-shp_1-1700000.jpg'), 'public/menu-item-shp_1-1700000.jpg');
+  assert.equal(extractDeletableSupabasePath('public/daily-special-shp_1-1700000.png'), 'public/daily-special-shp_1-1700000.png');
+  assert.equal(extractDeletableSupabasePath('public/usr_owner-1700000.png'), 'public/usr_owner-1700000.png');
+  assert.equal(extractDeletableSupabasePath('public/regional-covers/mm.jpg'), null);
+  assert.equal(
+    extractDeletableSupabasePath(
+      'https://oiyejybkorjvxsispjkg.supabase.co/storage/v1/object/public/shop-profiles/regional-covers/mm.jpg'
+    ),
+    null
+  );
+  assert.equal(extractDeletableSupabasePath('https://cdn.example.com/photo.jpg'), null);
+  assert.equal(extractDeletableSupabasePath(''), null);
+});
+
+test('resolveImageMimeType returns canonical image MIME types even when browser file.type is empty', () => {
+  assert.equal(resolveImageMimeType('dish.jpg', ''), 'image/jpeg');
+  assert.equal(resolveImageMimeType('dish.jpeg', 'image/jpg'), 'image/jpeg');
+  assert.equal(resolveImageMimeType('banner.webp', ''), 'image/webp');
+  assert.equal(resolveImageMimeType('logo', ''), 'image/png');
+  assert.equal(resolveImageMimeType('avatar.avif', 'image/avif'), 'image/avif');
+});
+
+test('buildSupabaseCoverPath and validateCoverImageFile handle cover uploads properly', () => {
+  assert.equal(
+    buildSupabaseCoverPath('shp:ygn/1', 'cover banner.webp', 1700000000000, 'image/webp'),
+    'public/cover-shp_ygn_1-1700000000000.webp'
+  );
+  assert.equal(validateCoverImageFile({ size: 2 * 1024 * 1024, type: 'image/jpeg', name: 'cover.jpg' }).valid, true);
+  const bigCover = validateCoverImageFile({ size: 6 * 1024 * 1024, type: 'image/jpeg', name: 'big.jpg' });
+  assert.equal(bigCover.valid, false);
+  assert.match(bigCover.error || '', /Cover image must be 5 MB or smaller/);
+});
+
 

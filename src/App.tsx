@@ -6,6 +6,11 @@ import { MenuItem, Shop, MenuType, DailySpecialPost } from './types';
 import { apiClient } from './services/apiClient';
 import { firestoreService } from './services/firestoreService';
 import {
+  removeMenuItemImage,
+  removeShopCoverImage,
+  removeShopProfilePicture,
+} from './services/supabaseClient';
+import {
   mergeUniqueIds,
   mergeUniqueShops,
   mergeUniqueMenuItems,
@@ -749,6 +754,30 @@ export default function App() {
           : [updatedOnlineShop, ...prev];
       });
 
+      const oldProfileImagesToClean: string[] = [];
+      if (
+        data.profileImageUrl !== undefined &&
+        ownerShop.profileImageUrl &&
+        ownerShop.profileImageUrl !== data.profileImageUrl &&
+        ownerShop.profileImageUrl !== data.avatarImage
+      ) {
+        oldProfileImagesToClean.push(ownerShop.profileImageUrl);
+      }
+      if (
+        data.avatarImage !== undefined &&
+        ownerShop.avatarImage &&
+        ownerShop.avatarImage !== data.avatarImage &&
+        ownerShop.avatarImage !== data.profileImageUrl
+      ) {
+        oldProfileImagesToClean.push(ownerShop.avatarImage);
+      }
+      const oldCoverToClean =
+        data.coverImage !== undefined &&
+        ownerShop.coverImage &&
+        ownerShop.coverImage !== data.coverImage
+          ? ownerShop.coverImage
+          : null;
+
       await Promise.all([
         apiClient
           .updateShop(targetId, data, token, {
@@ -762,6 +791,11 @@ export default function App() {
         firestoreService.updateShop(targetId, updatedOnlineShop).catch((fbErr) => {
           console.warn('Direct Firestore shop update notice:', fbErr);
         }),
+      ]);
+
+      await Promise.all([
+        ...oldProfileImagesToClean.map((url) => removeShopProfilePicture(url).catch(() => {})),
+        ...(oldCoverToClean ? [removeShopCoverImage(oldCoverToClean).catch(() => {})] : []),
       ]);
 
       await Promise.all([loadOwnerData(), loadShops(), loadMenuItems(), loadDailySpecialPosts()]);
@@ -865,6 +899,10 @@ export default function App() {
       await firestoreService.updateMenuItem(id, payload).catch((fbErr) => {
         console.warn('Direct Firestore item update notice:', fbErr);
       });
+      const existingItem = existing || menuItems.find((m) => m.id === id) || allKnownItems.find((m) => m.id === id);
+      if (data.image !== undefined && existingItem?.image && existingItem.image !== data.image) {
+        removeMenuItemImage(existingItem.image).catch(() => {});
+      }
       await Promise.all([loadOwnerData(), loadMenuItems()]);
     } catch (err) {
       console.error('Update menu item error:', err);
@@ -874,6 +912,11 @@ export default function App() {
 
   const handleDeleteMenuItem = async (id: string) => {
     try {
+      const existingItem =
+        ownerMenuItems.find((m) => m.id === id) ||
+        menuItems.find((m) => m.id === id) ||
+        allKnownItems.find((m) => m.id === id);
+
       setOwnerMenuItems((prev) => prev.filter((m) => m.id !== id));
       setMenuItems((prev) => prev.filter((m) => m.id !== id));
       setFirestoreItemsCache((prev) => prev.filter((m) => m.id !== id));
@@ -883,6 +926,7 @@ export default function App() {
         firestoreService.deleteMenuItem(id).catch((fbErr) => {
           console.warn('Direct Firestore item delete notice:', fbErr);
         }),
+        ...(existingItem?.image ? [removeMenuItemImage(existingItem.image).catch(() => {})] : []),
       ]);
       await Promise.all([loadOwnerData(), loadMenuItems()]);
     } catch (err) {

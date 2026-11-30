@@ -25,7 +25,7 @@ import {
   isDailySpecialExpired,
   validateDailySpecialInput,
 } from './src/utils/dailySpecialHelpers.js';
-import { extractSupabaseStoragePath } from './src/utils/shopLocationHelpers.js';
+import { extractDeletableSupabasePath } from './src/utils/shopLocationHelpers.js';
 import {
   isLimitedMenuType,
   validateMenuItemLimit,
@@ -33,39 +33,42 @@ import {
 
 initDb();
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://oiyejybkorjvxsispjkg.supabase.co';
-const SUPABASE_KEY =
+const SUPABASE_URL = (
+  process.env.SUPABASE_URL ||
+  process.env.VITE_SUPABASE_URL ||
+  'https://oiyejybkorjvxsispjkg.supabase.co'
+).trim();
+const SUPABASE_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.VITE_SUPABASE_ANON_KEY ||
   process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  'sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t';
+  'sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t'
+).trim();
 const SHOP_PROFILES_BUCKET = 'shop-profiles';
 
 const serverSupabase =
   SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
-async function removeServerSupabaseImages(urlsOrPaths: Array<string | null | undefined>) {
-  if (!serverSupabase) return;
+async function removeServerSupabaseImages(urlsOrPaths: Array<string | null | undefined>): Promise<number> {
+  if (!serverSupabase) return 0;
   const paths = Array.from(
     new Set(
       urlsOrPaths
-        .map((v) => {
-          if (!v || !v.trim()) return null;
-          const clean = v.trim();
-          return (
-            extractSupabaseStoragePath(clean, SHOP_PROFILES_BUCKET) ||
-            (clean.startsWith('public/daily-special-') || clean.startsWith('public/menu-item-')
-              ? clean
-              : null)
-          );
-        })
+        .map((v) => extractDeletableSupabasePath(v, SHOP_PROFILES_BUCKET))
         .filter((p): p is string => Boolean(p))
     )
   );
-  if (paths.length === 0) return;
+  if (paths.length === 0) return 0;
   try {
-    await serverSupabase.storage.from(SHOP_PROFILES_BUCKET).remove(paths);
+    const { data, error } = await serverSupabase.storage.from(SHOP_PROFILES_BUCKET).remove(paths);
+    if (error) {
+      console.warn('Server Supabase storage cleanup notice:', error.message);
+      return 0;
+    }
+    return Array.isArray(data) ? data.length : 0;
   } catch (err) {
     console.warn('Server Supabase storage cleanup notice:', err);
+    return 0;
   }
 }
 
@@ -996,6 +999,30 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
     `).get(req.params.id);
     if (updatedShop) await syncShopToFirestore(updatedShop);
 
+    const imagesToRemove: string[] = [];
+    if (coverImage !== undefined && shop.cover_image && shop.cover_image !== coverImage) {
+      imagesToRemove.push(shop.cover_image);
+    }
+    if (
+      profileImageUrl !== undefined &&
+      shop.profile_image_url &&
+      shop.profile_image_url !== profileImageUrl &&
+      shop.profile_image_url !== avatarImage
+    ) {
+      imagesToRemove.push(shop.profile_image_url);
+    }
+    if (
+      avatarImage !== undefined &&
+      shop.avatar_image &&
+      shop.avatar_image !== avatarImage &&
+      shop.avatar_image !== profileImageUrl
+    ) {
+      imagesToRemove.push(shop.avatar_image);
+    }
+    if (imagesToRemove.length > 0) {
+      void removeServerSupabaseImages(imagesToRemove);
+    }
+
     return res.json({ success: true, message: 'Shop profile updated successfully.' });
   } catch (err) {
     console.error('Error updating shop:', err);
@@ -1921,6 +1948,50 @@ app.delete('/api/daily-specials/:id', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Error deleting daily special post:', err);
     return res.status(500).json({ error: 'Failed to delete daily special post' });
+  }
+});
+
+app.post('/api/storage/cleanup', async (req: Request, res: Response) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    if (user.role !== 'SHOP_OWNER' && user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Shop owner or admin access required.' });
+    }
+
+    const rawPaths = Array.isArray(req.body?.paths) ? req.body.paths.slice(0, 20) : [];
+    const candidatePaths: string[] = rawPaths
+      .filter((entry: unknown): entry is string => typeof entry === 'string')
+      .map((entry: string) => extractDeletableSupabasePath(entry, SHOP_PROFILES_BUCKET))
+      .filter((p: string | null): p is string => Boolean(p));
+
+    let allowedPaths: string[] = candidatePaths;
+    if (user.role !== 'ADMIN') {
+      const ownedShops = db
+        .prepare(
+          `SELECT s.id FROM shops s
+           LEFT JOIN users u ON s.owner_id = u.id
+           WHERE s.owner_id = ? OR LOWER(u.email) = LOWER(?)`
+        )
+        .all(user.id, user.email || '') as Array<{ id: string }>;
+      const ownerIds = Array.from(new Set([user.id, ...ownedShops.map((s) => s.id)].filter(Boolean)))
+        .map((id) => id.replace(/[^a-zA-Z0-9_-]/g, '_'));
+      allowedPaths = candidatePaths.filter((p: string) =>
+        ownerIds.some(
+          (safeId) =>
+            p.startsWith(`public/${safeId}-`) ||
+            p.startsWith(`public/cover-${safeId}-`) ||
+            p.startsWith(`public/menu-item-${safeId}-`) ||
+            p.startsWith(`public/daily-special-${safeId}-`)
+        )
+      );
+    }
+
+    const removed = await removeServerSupabaseImages(allowedPaths);
+    return res.json({ success: true, removed });
+  } catch (err) {
+    console.error('Storage cleanup error:', err);
+    return res.status(500).json({ error: 'Failed to clean up storage objects.' });
   }
 });
 
