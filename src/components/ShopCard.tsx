@@ -8,6 +8,13 @@ import { getShopProfileImage } from '../utils/shopLocationHelpers';
 import { buildShopSharePayload } from '../utils/shareHelpers';
 import { ShareButton } from './ShareButton';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  normalizeShopServiceBadges,
+  getShopServiceBadgeLabel,
+} from '../utils/shopServiceBadges';
+import { ShopServiceBadgeIcon, BADGE_ACCENT_MAP } from './ShopServiceBadgeIcon';
+
+
 
 interface ShopCardProps {
   shop: Shop;
@@ -16,7 +23,11 @@ interface ShopCardProps {
 }
 
 export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, onFollowToggle, onSelectShop }) => {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const enabledServiceBadges = React.useMemo(
+    () => normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges),
+    [shop.serviceBadges, (shop as any).service_badges]
+  );
   const contact = buildContactLinks({
     whatsappPhone: shop.whatsappPhone,
     viberPhone: shop.viberPhone,
@@ -59,13 +70,7 @@ export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, onFollowTog
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
 
-        {/* Order & Pick-Up Insight badge replacing generic status */}
-        <div className="absolute top-2.5 right-2.5">
-          <span className="text-[10px] font-bold tracking-wide px-2.5 py-0.5 rounded-full bg-stone-900/85 text-amber-300 border border-amber-400/40 shadow-xs flex items-center gap-1">
-            <Store className="w-3 h-3 text-amber-400" />
-            <span>Direct Pick-Up</span>
-          </span>
-        </div>
+
 
         <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white text-xs">
           <div className="flex items-center gap-1.5 truncate">
@@ -140,16 +145,21 @@ export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, onFollowTog
             {shop.bio}
           </p>
 
-          {/* Kitchen Pick-Up Insight */}
-          <div className="text-[11px] bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-900/40 rounded-xl px-2.5 py-1.5 text-stone-700 dark:text-stone-300 flex items-center gap-1.5 mb-2.5">
-            <span className="font-bold text-amber-700 dark:text-amber-400 shrink-0 text-[10px] uppercase tracking-wider flex items-center gap-1">
-              <Store className="w-3 h-3 text-amber-600" />
-              <span>Insight:</span>
-            </span>
-            <span className="truncate text-[11px]">
-              Direct contact with cook &bull; Pick up at address
-            </span>
-          </div>
+          {/* Icon-only service badges */}
+          {enabledServiceBadges.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {enabledServiceBadges.map((badgeId) => (
+                <div
+                  key={badgeId}
+                  title={getShopServiceBadgeLabel(badgeId, lang)}
+                  aria-label={getShopServiceBadgeLabel(badgeId, lang)}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ring-1 ring-black/5 dark:ring-white/10 shadow-2xs ${BADGE_ACCENT_MAP[badgeId]}`}
+                >
+                  <ShopServiceBadgeIcon badgeId={badgeId} className="w-3.5 h-3.5" />
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Detailed Address line */}
           <div className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center gap-1.5 mb-3">

@@ -142,11 +142,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               onClick={() => onMenuTypeChange('ALL')}
               className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-bold rounded-xl border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
                 selectedMenuType === 'ALL'
-                  ? 'bg-neutral-950 dark:bg-black border-neutral-950 dark:border-neutral-500 text-white shadow-sm ring-2 ring-neutral-900/25 dark:ring-neutral-400/25'
-                  : 'bg-neutral-100/80 dark:bg-stone-900 border-neutral-300/90 dark:border-stone-700 text-neutral-900 dark:text-stone-100 shadow-2xs hover:border-neutral-900 dark:hover:border-neutral-400 hover:bg-neutral-200/70 dark:hover:bg-stone-800'
+                  ? 'bg-white dark:bg-black border-stone-300 dark:border-stone-700 text-black dark:text-white shadow-sm ring-2 ring-stone-900/10 dark:ring-stone-100/10'
+                  : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 shadow-2xs hover:border-stone-400 dark:hover:border-stone-600 hover:bg-stone-100 dark:hover:bg-stone-800'
               }`}
             >
-              <LayoutGrid className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'ALL' ? 'text-white' : 'text-neutral-900 dark:text-stone-200'}`} />
+              <LayoutGrid className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'ALL' ? 'text-black dark:text-white' : 'text-neutral-900 dark:text-stone-200'}`} />
               <span className="truncate">{t.allMenus}</span>
             </button>
 
