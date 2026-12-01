@@ -201,7 +201,7 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
             {item.title}
           </h3>
 
-          <p className="text-stone-600 dark:text-stone-400 text-[11px] sm:text-xs line-clamp-2 mb-2 leading-relaxed">
+          <p className="text-stone-600 dark:text-stone-400 text-[11px] sm:text-xs line-clamp-2 mb-2 leading-relaxed whitespace-pre-line">
             {item.description}
           </p>
 

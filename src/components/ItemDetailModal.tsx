@@ -357,7 +357,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
             <h2 className="text-xl font-bold font-display text-stone-900 dark:text-stone-100">{item.title}</h2>
           </div>
 
-          <p className="text-stone-600 dark:text-stone-300 text-xs sm:text-sm leading-relaxed">
+          <p className="text-stone-600 dark:text-stone-300 text-xs sm:text-sm leading-relaxed whitespace-pre-line">
             {item.description}
           </p>
 
