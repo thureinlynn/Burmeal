@@ -316,19 +316,21 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 data-testid="shop-service-badges-section"
                 className="pt-3 border-t border-stone-100 dark:border-stone-700/80"
               >
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
                   {enabledServiceBadges.map((badgeId) => (
                     <div
                       key={badgeId}
                       data-testid={`shop-profile-badge-${badgeId}`}
-                      className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-stone-50 dark:bg-stone-900/80 border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-800 dark:text-stone-200"
+                      className="inline-flex items-center gap-2 select-none"
                     >
                       <span
-                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${BADGE_ACCENT_MAP[badgeId]}`}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ring-1 ring-black/5 dark:ring-white/10 shadow-2xs ${BADGE_ACCENT_MAP[badgeId]}`}
                       >
                         <ShopServiceBadgeIcon badgeId={badgeId} className="w-3.5 h-3.5" />
                       </span>
-                      <span>{getShopServiceBadgeLabel(badgeId, lang)}</span>
+                      <span className="text-xs font-medium text-stone-700 dark:text-stone-300 tracking-tight">
+                        {getShopServiceBadgeLabel(badgeId, lang)}
+                      </span>
                     </div>
                   ))}
                 </div>
