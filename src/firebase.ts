@@ -1,5 +1,15 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  getAnalytics,
+  isSupported as isAnalyticsSupported,
+  logEvent as firebaseLogEvent,
+  setAnalyticsCollectionEnabled,
+  setUserId,
+  type Analytics,
+} from 'firebase/analytics';
+import { getStoredCookieConsent } from './utils/cookieConsentHelpers';
+import { shouldEnableFirebaseAnalytics } from './utils/analyticsHelpers';
+import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
@@ -64,12 +74,63 @@ export const firebaseConfig = {
   storageBucket: 'burmeal-48966.firebasestorage.app',
   messagingSenderId: '1034717391066',
   appId: '1:1034717391066:web:e8c51b067880ad41de9de3',
+  measurementId: 'G-K4824DNVJV',
 };
 
 // Initialize or reuse Firebase App instance
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+// Initialize Firebase Analytics safely only in supported browser environments
+export let analytics: Analytics | null = null;
+
+export const analyticsReady: Promise<Analytics | null> =
+  typeof window !== 'undefined'
+    ? isAnalyticsSupported()
+        .then((supported) => {
+          if (!supported) return null;
+          const instance = getAnalytics(app);
+          const consent = getStoredCookieConsent(window.localStorage);
+          setAnalyticsCollectionEnabled(instance, shouldEnableFirebaseAnalytics(consent));
+          analytics = instance;
+          return instance;
+        })
+        .catch(() => null)
+    : Promise.resolve(null);
+
+export async function setFirebaseAnalyticsConsent(enabled: boolean): Promise<void> {
+  const instance = analytics || (await analyticsReady);
+  if (!instance) return;
+  try {
+    setAnalyticsCollectionEnabled(instance, enabled);
+  } catch {
+    // Ignore analytics consent errors in restricted browsers
+  }
+}
+
+export async function setFirebaseAnalyticsUser(uid: string | null): Promise<void> {
+  const instance = analytics || (await analyticsReady);
+  if (!instance) return;
+  try {
+    setUserId(instance, uid);
+  } catch {
+    // Ignore analytics user errors
+  }
+}
+
+export async function trackFirebaseAnalyticsEvent(
+  eventName: string,
+  eventParams?: Record<string, unknown>
+): Promise<void> {
+  const instance = analytics || (await analyticsReady);
+  if (!instance) return;
+  try {
+    firebaseLogEvent(instance, eventName as string, eventParams);
+  } catch {
+    // Ignore analytics logging failures
+  }
+}
 
 // Auth Providers
 export const googleProvider = new GoogleAuthProvider();

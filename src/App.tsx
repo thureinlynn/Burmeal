@@ -6,6 +6,16 @@ import { MenuItem, Shop, MenuType, DailySpecialPost } from './types';
 import { apiClient } from './services/apiClient';
 import { firestoreService } from './services/firestoreService';
 import {
+  setFirebaseAnalyticsConsent,
+  setFirebaseAnalyticsUser,
+  trackFirebaseAnalyticsEvent,
+} from './firebase';
+import {
+  buildItemViewAnalyticsParams,
+  buildPageViewAnalyticsParams,
+  shouldEnableFirebaseAnalytics,
+} from './utils/analyticsHelpers';
+import {
   removeMenuItemImage,
   removeShopCoverImage,
   removeShopProfilePicture,
@@ -162,6 +172,40 @@ export default function App() {
     );
     setCookieConsent(saved);
   };
+
+  useEffect(() => {
+    void setFirebaseAnalyticsConsent(shouldEnableFirebaseAnalytics(cookieConsent));
+  }, [cookieConsent]);
+
+  useEffect(() => {
+    void setFirebaseAnalyticsUser(user?.id || null);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    void trackFirebaseAnalyticsEvent(
+      'page_view',
+      buildPageViewAnalyticsParams({
+        tab: currentTab,
+        country: selectedCountry,
+        region: selectedRegionName,
+        pagePath: window.location.pathname,
+        pageLocation: window.location.href,
+      })
+    );
+  }, [currentTab, selectedCountry, selectedRegionName]);
+
+  useEffect(() => {
+    if (!selectedItemForDetail) return;
+    void trackFirebaseAnalyticsEvent('view_item', buildItemViewAnalyticsParams(selectedItemForDetail));
+  }, [selectedItemForDetail?.id]);
+
+  useEffect(() => {
+    if (!debouncedSearchQuery) return;
+    void trackFirebaseAnalyticsEvent('search', {
+      search_term: debouncedSearchQuery.slice(0, 100),
+    });
+  }, [debouncedSearchQuery]);
 
   const isSignedIn = Boolean(user || token);
 
