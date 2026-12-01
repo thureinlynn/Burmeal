@@ -1,3 +1,6 @@
+import type { ShopServiceBadgeId } from '../utils/shopServiceBadges';
+export type { ShopServiceBadgeId };
+
 export type UserRole = 'CUSTOMER' | 'SHOP_OWNER' | 'ADMIN';
 
 export type ShopApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -44,6 +47,7 @@ export interface Shop {
   isOpen?: boolean;
   isPremium?: boolean;
   operatingHours?: string;
+  serviceBadges?: ShopServiceBadgeId[];
   itemCount?: number;
   followerCount?: number;
   isFollowed?: boolean;

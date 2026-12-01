@@ -58,6 +58,7 @@ export function initDb() {
       is_open INTEGER NOT NULL DEFAULT 1,
       is_premium INTEGER NOT NULL DEFAULT 0,
       operating_hours TEXT,
+      service_badges TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -150,6 +151,9 @@ export function initDb() {
     }
     if (!columnNames.includes('is_premium')) {
       db.prepare('ALTER TABLE shops ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0').run();
+    }
+    if (!columnNames.includes('service_badges')) {
+      db.prepare('ALTER TABLE shops ADD COLUMN service_badges TEXT').run();
     }
   } catch (migErr) {
     console.error('Migration error:', migErr);

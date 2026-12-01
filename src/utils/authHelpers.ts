@@ -178,6 +178,7 @@ export function buildNewShopForOwner(
     phoneNumber: '',
     isOpen: true,
     operatingHours: '8:00 AM - 8:00 PM',
+    serviceBadges: [],
     createdAt: new Date().toISOString(),
     followerCount: 0,
     itemCount: 0,

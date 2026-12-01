@@ -84,7 +84,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <span className="text-sm shrink-0">{selectedFlag}</span>
                 <span className="hidden sm:inline max-w-[130px] truncate">{selectedRegionName}</span>
-                <span className="sm:hidden font-bold truncate">{selectedCountry}</span>
                 <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               </button>
             )}

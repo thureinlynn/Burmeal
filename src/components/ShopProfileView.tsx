@@ -14,12 +14,18 @@ import { PAGE_LIMITS } from '../utils/paginationHelpers';
 import { useInfiniteScrollLimit } from '../hooks/useInfiniteScrollLimit';
 import { buildShopSharePayload } from '../utils/shareHelpers';
 import { LightboxImageData } from '../utils/imageLightboxHelpers';
+import {
+  getShopServiceBadgeLabel,
+  normalizeShopServiceBadges,
+} from '../utils/shopServiceBadges';
+import { BADGE_ACCENT_MAP, ShopServiceBadgeIcon } from './ShopServiceBadgeIcon';
 import { ShareButton } from './ShareButton';
 import { MenuCard } from './MenuCard';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
 import {
   MapPin,
+  Clock,
   Heart,
   MessageCircle,
   Phone,
@@ -54,7 +60,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
   onSelectItem,
   onViewImage,
 }) => {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [selectedMenuType, setSelectedMenuType] = useState<MenuType>('ALL');
   const [coverSrc, setCoverSrc] = useState<string>(() =>
     resolveCoverDesign(shop.coverImage, shop.country, shop.region)
@@ -133,6 +139,10 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
   const countryFlag = getCountryFlag(shop.country);
   const directionsUrl = buildGoogleMapsDirectionsUrl(shop);
   const hasPinnedCoords = hasValidCoordinates(shop.latitude, shop.longitude);
+  const enabledServiceBadges = React.useMemo(
+    () => normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges),
+    [shop.serviceBadges, (shop as any).service_badges]
+  );
 
   return (
     <div
@@ -280,6 +290,50 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 </a>
               )}
             </div>
+          </div>
+
+          {/* Operating Hours & Shop Service Badges */}
+          <div
+            data-testid="shop-operating-hours-section"
+            className="p-3.5 bg-white dark:bg-stone-800 rounded-xl border border-stone-200 dark:border-stone-700 space-y-3"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">
+                  {t.operatingHours}
+                </p>
+                <p className="text-xs font-bold text-stone-900 dark:text-stone-100 mt-0.5">
+                  {shop.operatingHours?.trim() || '8:00 AM - 8:00 PM'}
+                </p>
+              </div>
+            </div>
+
+            {enabledServiceBadges.length > 0 && (
+              <div
+                data-testid="shop-service-badges-section"
+                className="pt-3 border-t border-stone-100 dark:border-stone-700/80"
+              >
+                <div className="flex flex-wrap gap-2">
+                  {enabledServiceBadges.map((badgeId) => (
+                    <div
+                      key={badgeId}
+                      data-testid={`shop-profile-badge-${badgeId}`}
+                      className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-stone-50 dark:bg-stone-900/80 border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-800 dark:text-stone-200"
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${BADGE_ACCENT_MAP[badgeId]}`}
+                      >
+                        <ShopServiceBadgeIcon badgeId={badgeId} className="w-3.5 h-3.5" />
+                      </span>
+                      <span>{getShopServiceBadgeLabel(badgeId, lang)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Direct Contact & Kitchen Pick-Up Insight Banner */}

@@ -40,6 +40,10 @@ import {
   isLimitedMenuType,
   validateMenuItemLimit,
 } from './src/utils/menuLimitHelpers.js';
+import {
+  normalizeShopServiceBadges,
+  serializeShopServiceBadges,
+} from './src/utils/shopServiceBadges.js';
 
 initDb();
 
@@ -552,9 +556,9 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           INSERT INTO shops (
             id, owner_id, name, bio, cover_image, avatar_image, profile_image_url, status,
             cuisine_type, location_area, address, city, region, country, latitude, longitude,
-            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, created_at
+            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, service_badges, created_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           incomingShop.id,
           effectiveUserId,
@@ -580,6 +584,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           isOpenInt,
           isPremiumInt,
           incomingShop.operatingHours || '8:00 AM - 8:00 PM',
+          serializeShopServiceBadges(incomingShop.serviceBadges),
           incomingShop.createdAt || now
         );
       } else {
@@ -588,7 +593,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           SET owner_id = ?, name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
               status = ?, cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
               latitude = ?, longitude = ?, facebook_url = ?, whatsapp_phone = ?, viber_phone = ?,
-              line_id = ?, phone_number = ?, is_open = ?, is_premium = ?, operating_hours = ?
+              line_id = ?, phone_number = ?, is_open = ?, is_premium = ?, operating_hours = ?, service_badges = ?
           WHERE id = ?
         `).run(
           effectiveUserId,
@@ -614,6 +619,9 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           incomingShop.isOpen !== undefined ? isOpenInt : existingShop.is_open,
           incomingShop.isPremium !== undefined ? isPremiumInt : (existingShop.is_premium ?? 0),
           incomingShop.operatingHours !== undefined ? incomingShop.operatingHours : existingShop.operating_hours,
+          incomingShop.serviceBadges !== undefined
+            ? serializeShopServiceBadges(incomingShop.serviceBadges)
+            : (existingShop.service_badges ?? '[]'),
           incomingShop.id
         );
       }
@@ -889,6 +897,7 @@ app.get('/api/shops', (req: Request, res: Response) => {
       isOpen: s.is_open === null || s.is_open === undefined ? true : Boolean(s.is_open),
       isPremium: Boolean(s.is_premium),
       operatingHours: s.operating_hours || '8:00 AM - 8:00 PM',
+      serviceBadges: normalizeShopServiceBadges(s.service_badges),
       createdAt: s.created_at,
       followerCount: s.follower_count,
       itemCount: s.item_count,
@@ -948,6 +957,7 @@ app.get('/api/owner/shop', (req: Request, res: Response) => {
       isOpen: shop.is_open === null || shop.is_open === undefined ? true : Boolean(shop.is_open),
       isPremium: Boolean(shop.is_premium),
       operatingHours: shop.operating_hours || '8:00 AM - 8:00 PM',
+      serviceBadges: normalizeShopServiceBadges(shop.service_badges),
       createdAt: shop.created_at,
       followerCount: shop.follower_count,
       itemCount: shop.item_count,
@@ -1020,6 +1030,7 @@ app.get('/api/shops/:id', (req: Request, res: Response) => {
       isOpen: shop.is_open === null || shop.is_open === undefined ? true : Boolean(shop.is_open),
       isPremium: Boolean(shop.is_premium),
       operatingHours: shop.operating_hours || '8:00 AM - 8:00 PM',
+      serviceBadges: normalizeShopServiceBadges(shop.service_badges),
       createdAt: shop.created_at,
       followerCount: shop.follower_count,
       itemCount: shop.item_count,
@@ -1074,6 +1085,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       phoneNumber,
       isOpen,
       operatingHours,
+      serviceBadges,
       isPremium,
     } = req.body;
 
@@ -1124,7 +1136,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
           cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
           latitude = ?, longitude = ?,
           facebook_url = ?, whatsapp_phone = ?, viber_phone = ?, line_id = ?, phone_number = ?,
-          is_open = ?, operating_hours = ?, is_premium = ?
+          is_open = ?, operating_hours = ?, service_badges = ?, is_premium = ?
       WHERE id = ?
     `).run(
       name || shop.name,
@@ -1147,6 +1159,9 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       phoneNumber !== undefined ? phoneNumber : shop.phone_number,
       isOpen !== undefined ? (isOpen ? 1 : 0) : shop.is_open,
       operatingHours !== undefined ? operatingHours : shop.operating_hours,
+      serviceBadges !== undefined
+        ? serializeShopServiceBadges(serviceBadges)
+        : (shop.service_badges ?? '[]'),
       isPremium !== undefined ? (isPremium ? 1 : 0) : (shop.is_premium ?? 0),
       req.params.id
     );

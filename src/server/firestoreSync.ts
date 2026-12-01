@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase';
+import { normalizeShopServiceBadges } from '../utils/shopServiceBadges';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const serverDb = getFirestore(app);
@@ -33,6 +34,7 @@ export async function syncShopToFirestore(shop: any) {
       phoneNumber: shop.phoneNumber || shop.phone_number || '',
       isOpen: shop.isOpen !== undefined ? Boolean(shop.isOpen) : shop.is_open === undefined ? true : Boolean(shop.is_open),
       operatingHours: shop.operatingHours || shop.operating_hours || '8:00 AM - 8:00 PM',
+      serviceBadges: normalizeShopServiceBadges(shop.serviceBadges ?? shop.service_badges),
       isPremium: Boolean(shop.isPremium ?? shop.is_premium),
       createdAt: shop.createdAt || shop.created_at || new Date().toISOString(),
     };

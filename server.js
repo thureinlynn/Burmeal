@@ -59,6 +59,7 @@ function initDb() {
       is_open INTEGER NOT NULL DEFAULT 1,
       is_premium INTEGER NOT NULL DEFAULT 0,
       operating_hours TEXT,
+      service_badges TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -149,6 +150,9 @@ function initDb() {
     }
     if (!columnNames.includes("is_premium")) {
       db.prepare("ALTER TABLE shops ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0").run();
+    }
+    if (!columnNames.includes("service_badges")) {
+      db.prepare("ALTER TABLE shops ADD COLUMN service_badges TEXT").run();
     }
   } catch (migErr) {
     console.error("Migration error:", migErr);
@@ -276,6 +280,51 @@ import { getFirestore as getFirestore2, doc as doc2, setDoc as setDoc2, deleteDo
 // src/firebase.ts
 import { initializeApp, getApps, getApp } from "firebase/app";
 import {
+  getAnalytics,
+  isSupported as isAnalyticsSupported,
+  logEvent as firebaseLogEvent,
+  setAnalyticsCollectionEnabled,
+  setUserId
+} from "firebase/analytics";
+
+// src/utils/cookieConsentHelpers.ts
+var COOKIE_CONSENT_STORAGE_KEY = "burmeal_cookie_consent";
+var COOKIE_CONSENT_VERSION = 1;
+function parseCookieConsent(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.status !== "accepted" && parsed.status !== "essential_only") {
+      return null;
+    }
+    return {
+      status: parsed.status,
+      essential: true,
+      preferences: Boolean(parsed.preferences),
+      analytics: Boolean(parsed.analytics),
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+      version: typeof parsed.version === "number" ? parsed.version : COOKIE_CONSENT_VERSION
+    };
+  } catch {
+    return null;
+  }
+}
+function getStoredCookieConsent(storage) {
+  if (!storage) return null;
+  try {
+    return parseCookieConsent(storage.getItem(COOKIE_CONSENT_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+// src/utils/analyticsHelpers.ts
+function shouldEnableFirebaseAnalytics(consent) {
+  return consent?.analytics !== false;
+}
+
+// src/firebase.ts
+import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
@@ -311,11 +360,21 @@ var firebaseConfig = {
   projectId: "burmeal-48966",
   storageBucket: "burmeal-48966.firebasestorage.app",
   messagingSenderId: "1034717391066",
-  appId: "1:1034717391066:web:e8c51b067880ad41de9de3"
+  appId: "1:1034717391066:web:e8c51b067880ad41de9de3",
+  measurementId: "G-K4824DNVJV"
 };
 var app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 var auth = getAuth(app);
 var db2 = getFirestore(app);
+var analytics = null;
+var analyticsReady = typeof window !== "undefined" ? isAnalyticsSupported().then((supported) => {
+  if (!supported) return null;
+  const instance = getAnalytics(app);
+  const consent = getStoredCookieConsent(window.localStorage);
+  setAnalyticsCollectionEnabled(instance, shouldEnableFirebaseAnalytics(consent));
+  analytics = instance;
+  return instance;
+}).catch(() => null) : Promise.resolve(null);
 var googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 async function testFirestoreConnection() {
@@ -330,6 +389,95 @@ async function testFirestoreConnection() {
   }
 }
 testFirestoreConnection();
+
+// src/utils/shopServiceBadges.ts
+var SHOP_SERVICE_BADGES = [
+  {
+    id: "ONLINE_ORDER",
+    labelEn: "Online Order",
+    labelMy: "\u1021\u103D\u1014\u103A\u101C\u102D\u102F\u1004\u103A\u1038\u1019\u103E \u1019\u103E\u102C\u101A\u1030\u1014\u102D\u102F\u1004\u103A\u101E\u100A\u103A"
+  },
+  {
+    id: "DELIVERY",
+    labelEn: "Delivery",
+    labelMy: "\u1015\u102D\u102F\u1037\u1006\u1031\u102C\u1004\u103A\u1015\u1031\u1038\u101E\u100A\u103A"
+  },
+  {
+    id: "RESERVATION",
+    labelEn: "Reservation",
+    labelMy: "\u1000\u103C\u102D\u102F\u1010\u1004\u103A\u1018\u102D\u102F\u1000\u1004\u103A \u101B\u101B\u103E\u102D\u101E\u100A\u103A"
+  },
+  {
+    id: "PHYSICAL_SHOP",
+    labelEn: "Physical Shop",
+    labelMy: "\u1006\u102D\u102F\u1004\u103A\u1001\u1014\u103A\u1038 \u1016\u103D\u1004\u1037\u103A\u101C\u103E\u1005\u103A\u1011\u102C\u1038\u101E\u100A\u103A"
+  },
+  {
+    id: "TAKE_OUT",
+    labelEn: "Take Out",
+    labelMy: "\u1015\u102B\u1006\u101A\u103A \u101D\u101A\u103A\u101A\u1030\u1014\u102D\u102F\u1004\u103A\u101E\u100A\u103A"
+  },
+  {
+    id: "CATERING",
+    labelEn: "Catering",
+    labelMy: "\u1015\u103D\u1032\u1021\u1001\u1019\u103A\u1038\u1021\u1014\u102C\u1038 \u101C\u1000\u103A\u1001\u1036\u101E\u100A\u103A"
+  },
+  {
+    id: "WOMEN_OPERATE",
+    labelEn: "Women Operate",
+    labelMy: "\u1021\u1019\u103B\u102D\u102F\u1038\u101E\u1019\u102E\u1038 \u1026\u1038\u1005\u102E\u1038\u101C\u102F\u1015\u103A\u1000\u102D\u102F\u1004\u103A\u101E\u100A\u103A"
+  },
+  {
+    id: "GROCERY",
+    labelEn: "Grocery",
+    labelMy: "\u1000\u102F\u1014\u103A\u1001\u103C\u1031\u102C\u1000\u103A\u1015\u1005\u1039\u1005\u100A\u103A\u1038 \u101B\u101B\u103E\u102D\u101E\u100A\u103A"
+  }
+];
+var VALID_BADGE_SET = new Set(SHOP_SERVICE_BADGES.map((b) => b.id));
+var CANONICAL_ORDER = new Map(
+  SHOP_SERVICE_BADGES.map((b, index) => [b.id, index])
+);
+var BADGE_BY_ID = new Map(
+  SHOP_SERVICE_BADGES.map((b) => [b.id, b])
+);
+function normalizeShopServiceBadges(raw) {
+  let items = [];
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          items = parsed;
+        }
+      } catch {
+        items = [];
+      }
+    } else {
+      items = trimmed.split(",").map((part) => part.trim());
+    }
+  } else {
+    return [];
+  }
+  const unique = /* @__PURE__ */ new Set();
+  for (const item of items) {
+    if (typeof item !== "string") continue;
+    const normalized = item.trim().toUpperCase().replace(/[\s-]+/g, "_");
+    const resolved = normalized === "DELIERY" ? "DELIVERY" : normalized;
+    if (VALID_BADGE_SET.has(resolved)) {
+      unique.add(resolved);
+    }
+  }
+  return Array.from(unique).sort(
+    (a, b) => (CANONICAL_ORDER.get(a) ?? 99) - (CANONICAL_ORDER.get(b) ?? 99)
+  );
+}
+function serializeShopServiceBadges(raw) {
+  return JSON.stringify(normalizeShopServiceBadges(raw));
+}
 
 // src/server/firestoreSync.ts
 var app2 = getApps2().length > 0 ? getApp2() : initializeApp2(firebaseConfig);
@@ -362,6 +510,7 @@ async function syncShopToFirestore(shop) {
       phoneNumber: shop.phoneNumber || shop.phone_number || "",
       isOpen: shop.isOpen !== void 0 ? Boolean(shop.isOpen) : shop.is_open === void 0 ? true : Boolean(shop.is_open),
       operatingHours: shop.operatingHours || shop.operating_hours || "8:00 AM - 8:00 PM",
+      serviceBadges: normalizeShopServiceBadges(shop.serviceBadges ?? shop.service_badges),
       isPremium: Boolean(shop.isPremium ?? shop.is_premium),
       createdAt: shop.createdAt || shop.created_at || (/* @__PURE__ */ new Date()).toISOString()
     };
@@ -557,8 +706,80 @@ function extractSupabaseStoragePath(url, bucket = "shop-profiles") {
     return rawPath;
   }
 }
+function extractDeletableSupabasePath(urlOrPath, bucket = "shop-profiles") {
+  if (!urlOrPath || typeof urlOrPath !== "string") return null;
+  const fromUrl = extractSupabaseStoragePath(urlOrPath, bucket);
+  if (fromUrl) return fromUrl;
+  const trimmed = urlOrPath.trim().split("?")[0];
+  if (trimmed.startsWith("public/") && !trimmed.startsWith("public/regional-covers/") && trimmed.length > "public/".length) {
+    return trimmed;
+  }
+  return null;
+}
+function isSupabaseStorageUrl(url, bucket = "shop-profiles") {
+  const clean = normalizeExternalImageUrl(url);
+  if (!clean) return false;
+  return clean.includes(`/storage/v1/object/public/${bucket}/`);
+}
+function isPublicHttpUrl(url) {
+  const clean = normalizeExternalImageUrl(url);
+  return /^https?:\/\//i.test(clean);
+}
+var MIME_TO_EXT = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "avif"
+};
+var EXT_TO_MIME = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif"
+};
+var ALLOWED_EXTS = /* @__PURE__ */ new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
+function sanitizeFileExtension(fileName, mimeType) {
+  if (mimeType && MIME_TO_EXT[mimeType.toLowerCase()]) {
+    return MIME_TO_EXT[mimeType.toLowerCase()];
+  }
+  const parts = fileName.split(".");
+  if (parts.length > 1) {
+    const ext = parts[parts.length - 1].toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (ALLOWED_EXTS.has(ext)) {
+      return ext === "jpeg" ? "jpg" : ext;
+    }
+  }
+  return "png";
+}
+function resolveImageMimeType(fileName, mimeType) {
+  const cleanMime = (mimeType || "").trim().toLowerCase();
+  if (cleanMime && cleanMime.startsWith("image/")) {
+    return cleanMime === "image/jpg" ? "image/jpeg" : cleanMime;
+  }
+  const ext = sanitizeFileExtension(fileName, cleanMime);
+  return EXT_TO_MIME[ext] || "image/png";
+}
+function buildSupabaseProfilePath(uid, fileName, timestamp = Date.now(), mimeType) {
+  const safeUid = (uid || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/${safeUid}-${timestamp}.${ext}`;
+}
+function buildSupabaseCoverPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
+  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/cover-${safeId}-${timestamp}.${ext}`;
+}
 var MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
 var MAX_MENU_ITEM_IMAGE_BYTES = Math.round(1.5 * 1024 * 1024);
+function buildSupabaseMenuItemPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
+  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/menu-item-${safeId}-${timestamp}.${ext}`;
+}
 
 // src/utils/dailySpecialHelpers.ts
 var DAILY_SPECIAL_TTL_MS = 48 * 60 * 60 * 1e3;
@@ -598,6 +819,11 @@ function validateDailySpecialInput(input) {
     return { valid: false, error: "Please write your Daily Special post details." };
   }
   return { valid: true };
+}
+function buildSupabaseDailySpecialPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
+  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/daily-special-${safeId}-${timestamp}.${ext}`;
 }
 
 // src/utils/menuLimitHelpers.ts
@@ -662,26 +888,114 @@ function validateMenuItemLimit(items, targetMenuType, excludeItemId, isPremium =
 
 // server.ts
 initDb();
-var SUPABASE_URL = process.env.VITE_SUPABASE_URL || "https://oiyejybkorjvxsispjkg.supabase.co";
-var SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t";
+var SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://oiyejybkorjvxsispjkg.supabase.co").trim();
+var SUPABASE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t").trim();
 var SHOP_PROFILES_BUCKET = "shop-profiles";
 var serverSupabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+var lastServerUploadTs = 0;
+function nextServerUploadTs() {
+  const now = Date.now();
+  lastServerUploadTs = now > lastServerUploadTs ? now : lastServerUploadTs + 1;
+  return lastServerUploadTs;
+}
+function isUnsafeMirrorHost(hostname) {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!lower) return true;
+  if (lower === "localhost" || lower.endsWith(".local") || lower.endsWith(".internal") || lower.endsWith(".localhost")) {
+    return true;
+  }
+  if (lower === "::1" || lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127) {
+      return true;
+    }
+  }
+  return false;
+}
+async function mirrorRemoteImageUrlToSupabase(rawUrl, kind, scopeId) {
+  if (!serverSupabase) return null;
+  const cleanUrl = normalizeExternalImageUrl(rawUrl);
+  if (!cleanUrl || !isPublicHttpUrl(cleanUrl)) return null;
+  if (isSupabaseStorageUrl(cleanUrl, SHOP_PROFILES_BUCKET)) return null;
+  if (cleanUrl.includes("api.dicebear.com")) return null;
+  let parsed;
+  try {
+    parsed = new URL(cleanUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:" || isUnsafeMirrorHost(parsed.hostname)) {
+    return null;
+  }
+  try {
+    const response = await fetch(cleanUrl, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(5e3),
+      headers: {
+        "User-Agent": "BurMealImageSync/1.0",
+        Accept: "image/*,*/*;q=0.8"
+      }
+    });
+    if (!response.ok) return null;
+    if (response.url) {
+      try {
+        const finalUrl = new URL(response.url);
+        if (isUnsafeMirrorHost(finalUrl.hostname)) return null;
+      } catch {
+        return null;
+      }
+    }
+    const rawMime = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (rawMime && !rawMime.startsWith("image/")) {
+      return null;
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const maxBytes = kind === "menu-item" ? 1.5 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (buffer.byteLength <= 0 || buffer.byteLength > 5 * 1024 * 1024 || kind === "menu-item" && buffer.byteLength > maxBytes) {
+      return null;
+    }
+    const urlFileName = path2.basename(parsed.pathname || "") || "image.jpg";
+    const contentType = resolveImageMimeType(urlFileName, rawMime || "image/jpeg");
+    const ts = nextServerUploadTs();
+    const storagePath = kind === "profile" ? buildSupabaseProfilePath(scopeId, urlFileName, ts, contentType) : kind === "cover" ? buildSupabaseCoverPath(scopeId, urlFileName, ts, contentType) : kind === "daily-special" ? buildSupabaseDailySpecialPath(scopeId, urlFileName, ts, contentType) : buildSupabaseMenuItemPath(scopeId, urlFileName, ts, contentType);
+    const { error: uploadError } = await serverSupabase.storage.from(SHOP_PROFILES_BUCKET).upload(storagePath, buffer, {
+      cacheControl: "3600",
+      upsert: false,
+      contentType
+    });
+    if (uploadError) {
+      console.warn("Server Supabase mirror upload notice:", uploadError.message);
+      return null;
+    }
+    const { data } = serverSupabase.storage.from(SHOP_PROFILES_BUCKET).getPublicUrl(storagePath);
+    if (!data?.publicUrl) return null;
+    return { publicUrl: data.publicUrl, storagePath };
+  } catch {
+    return null;
+  }
+}
 async function removeServerSupabaseImages(urlsOrPaths) {
-  if (!serverSupabase) return;
+  if (!serverSupabase) return 0;
   const paths = Array.from(
     new Set(
-      urlsOrPaths.map((v) => {
-        if (!v || !v.trim()) return null;
-        const clean = v.trim();
-        return extractSupabaseStoragePath(clean, SHOP_PROFILES_BUCKET) || (clean.startsWith("public/daily-special-") || clean.startsWith("public/menu-item-") ? clean : null);
-      }).filter((p) => Boolean(p))
+      urlsOrPaths.map((v) => extractDeletableSupabasePath(v, SHOP_PROFILES_BUCKET)).filter((p) => Boolean(p))
     )
   );
-  if (paths.length === 0) return;
+  if (paths.length === 0) return 0;
   try {
-    await serverSupabase.storage.from(SHOP_PROFILES_BUCKET).remove(paths);
+    const { data, error } = await serverSupabase.storage.from(SHOP_PROFILES_BUCKET).remove(paths);
+    if (error) {
+      console.warn("Server Supabase storage cleanup notice:", error.message);
+      return 0;
+    }
+    return Array.isArray(data) ? data.length : 0;
   } catch (err) {
     console.warn("Server Supabase storage cleanup notice:", err);
+    return 0;
   }
 }
 async function cleanupExpiredDailySpecials() {
@@ -974,9 +1288,9 @@ app3.post("/api/auth/firebase-sync", (req, res) => {
           INSERT INTO shops (
             id, owner_id, name, bio, cover_image, avatar_image, profile_image_url, status,
             cuisine_type, location_area, address, city, region, country, latitude, longitude,
-            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, created_at
+            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, service_badges, created_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           incomingShop.id,
           effectiveUserId,
@@ -1002,6 +1316,7 @@ app3.post("/api/auth/firebase-sync", (req, res) => {
           isOpenInt,
           isPremiumInt,
           incomingShop.operatingHours || "8:00 AM - 8:00 PM",
+          serializeShopServiceBadges(incomingShop.serviceBadges),
           incomingShop.createdAt || now
         );
       } else {
@@ -1010,7 +1325,7 @@ app3.post("/api/auth/firebase-sync", (req, res) => {
           SET owner_id = ?, name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
               status = ?, cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
               latitude = ?, longitude = ?, facebook_url = ?, whatsapp_phone = ?, viber_phone = ?,
-              line_id = ?, phone_number = ?, is_open = ?, is_premium = ?, operating_hours = ?
+              line_id = ?, phone_number = ?, is_open = ?, is_premium = ?, operating_hours = ?, service_badges = ?
           WHERE id = ?
         `).run(
           effectiveUserId,
@@ -1036,6 +1351,7 @@ app3.post("/api/auth/firebase-sync", (req, res) => {
           incomingShop.isOpen !== void 0 ? isOpenInt : existingShop.is_open,
           incomingShop.isPremium !== void 0 ? isPremiumInt : existingShop.is_premium ?? 0,
           incomingShop.operatingHours !== void 0 ? incomingShop.operatingHours : existingShop.operating_hours,
+          incomingShop.serviceBadges !== void 0 ? serializeShopServiceBadges(incomingShop.serviceBadges) : existingShop.service_badges ?? "[]",
           incomingShop.id
         );
       }
@@ -1269,6 +1585,7 @@ app3.get("/api/shops", (req, res) => {
       isOpen: s.is_open === null || s.is_open === void 0 ? true : Boolean(s.is_open),
       isPremium: Boolean(s.is_premium),
       operatingHours: s.operating_hours || "8:00 AM - 8:00 PM",
+      serviceBadges: normalizeShopServiceBadges(s.service_badges),
       createdAt: s.created_at,
       followerCount: s.follower_count,
       itemCount: s.item_count,
@@ -1322,6 +1639,7 @@ app3.get("/api/owner/shop", (req, res) => {
       isOpen: shop.is_open === null || shop.is_open === void 0 ? true : Boolean(shop.is_open),
       isPremium: Boolean(shop.is_premium),
       operatingHours: shop.operating_hours || "8:00 AM - 8:00 PM",
+      serviceBadges: normalizeShopServiceBadges(shop.service_badges),
       createdAt: shop.created_at,
       followerCount: shop.follower_count,
       itemCount: shop.item_count,
@@ -1385,6 +1703,7 @@ app3.get("/api/shops/:id", (req, res) => {
       isOpen: shop.is_open === null || shop.is_open === void 0 ? true : Boolean(shop.is_open),
       isPremium: Boolean(shop.is_premium),
       operatingHours: shop.operating_hours || "8:00 AM - 8:00 PM",
+      serviceBadges: normalizeShopServiceBadges(shop.service_badges),
       createdAt: shop.created_at,
       followerCount: shop.follower_count,
       itemCount: shop.item_count,
@@ -1431,24 +1750,46 @@ app3.put("/api/shops/:id", async (req, res) => {
       phoneNumber,
       isOpen,
       operatingHours,
+      serviceBadges,
       isPremium
     } = req.body;
     const nextLat = latitude === null ? null : typeof latitude === "number" && Number.isFinite(latitude) ? latitude : shop.latitude;
     const nextLng = longitude === null ? null : typeof longitude === "number" && Number.isFinite(longitude) ? longitude : shop.longitude;
+    let resolvedCoverImage = coverImage;
+    if (typeof coverImage === "string" && coverImage.trim()) {
+      const mirroredCover = await mirrorRemoteImageUrlToSupabase(coverImage, "cover", shop.id);
+      if (mirroredCover?.publicUrl) {
+        resolvedCoverImage = mirroredCover.publicUrl;
+      }
+    }
+    let resolvedProfileImageUrl = profileImageUrl;
+    let resolvedAvatarImage = avatarImage;
+    const rawProfileCandidate = typeof profileImageUrl === "string" && profileImageUrl.trim() ? profileImageUrl : typeof avatarImage === "string" && avatarImage.trim() ? avatarImage : "";
+    if (rawProfileCandidate) {
+      const mirroredProfile = await mirrorRemoteImageUrlToSupabase(
+        rawProfileCandidate,
+        "profile",
+        shop.owner_id || shop.id
+      );
+      if (mirroredProfile?.publicUrl) {
+        if (profileImageUrl !== void 0) resolvedProfileImageUrl = mirroredProfile.publicUrl;
+        if (avatarImage !== void 0) resolvedAvatarImage = mirroredProfile.publicUrl;
+      }
+    }
     db.prepare(`
       UPDATE shops
       SET name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
           cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
           latitude = ?, longitude = ?,
           facebook_url = ?, whatsapp_phone = ?, viber_phone = ?, line_id = ?, phone_number = ?,
-          is_open = ?, operating_hours = ?, is_premium = ?
+          is_open = ?, operating_hours = ?, service_badges = ?, is_premium = ?
       WHERE id = ?
     `).run(
       name || shop.name,
       bio !== void 0 ? bio : shop.bio,
-      coverImage !== void 0 ? coverImage : shop.cover_image,
-      avatarImage !== void 0 ? avatarImage : shop.avatar_image,
-      profileImageUrl !== void 0 ? profileImageUrl : shop.profile_image_url,
+      resolvedCoverImage !== void 0 ? resolvedCoverImage : shop.cover_image,
+      resolvedAvatarImage !== void 0 ? resolvedAvatarImage : shop.avatar_image,
+      resolvedProfileImageUrl !== void 0 ? resolvedProfileImageUrl : shop.profile_image_url,
       cuisineType || shop.cuisine_type,
       locationArea !== void 0 ? locationArea : shop.location_area,
       address !== void 0 ? address : shop.address,
@@ -1464,6 +1805,7 @@ app3.put("/api/shops/:id", async (req, res) => {
       phoneNumber !== void 0 ? phoneNumber : shop.phone_number,
       isOpen !== void 0 ? isOpen ? 1 : 0 : shop.is_open,
       operatingHours !== void 0 ? operatingHours : shop.operating_hours,
+      serviceBadges !== void 0 ? serializeShopServiceBadges(serviceBadges) : shop.service_badges ?? "[]",
       isPremium !== void 0 ? isPremium ? 1 : 0 : shop.is_premium ?? 0,
       req.params.id
     );
@@ -1474,7 +1816,26 @@ app3.put("/api/shops/:id", async (req, res) => {
       WHERE s.id = ?
     `).get(req.params.id);
     if (updatedShop) await syncShopToFirestore(updatedShop);
-    return res.json({ success: true, message: "Shop profile updated successfully." });
+    const imagesToRemove = [];
+    if (resolvedCoverImage !== void 0 && shop.cover_image && shop.cover_image !== resolvedCoverImage) {
+      imagesToRemove.push(shop.cover_image);
+    }
+    if (resolvedProfileImageUrl !== void 0 && shop.profile_image_url && shop.profile_image_url !== resolvedProfileImageUrl && shop.profile_image_url !== resolvedAvatarImage) {
+      imagesToRemove.push(shop.profile_image_url);
+    }
+    if (resolvedAvatarImage !== void 0 && shop.avatar_image && shop.avatar_image !== resolvedAvatarImage && shop.avatar_image !== resolvedProfileImageUrl) {
+      imagesToRemove.push(shop.avatar_image);
+    }
+    if (imagesToRemove.length > 0) {
+      void removeServerSupabaseImages(imagesToRemove);
+    }
+    return res.json({
+      success: true,
+      message: "Shop profile updated successfully.",
+      coverImage: resolvedCoverImage,
+      profileImageUrl: resolvedProfileImageUrl,
+      avatarImage: resolvedAvatarImage
+    });
   } catch (err) {
     console.error("Error updating shop:", err);
     return res.status(500).json({ error: "Failed to update shop profile." });
@@ -1628,7 +1989,7 @@ function formatMenuItems(items, userId) {
     isSaved: savedIds.includes(m.id)
   }));
 }
-app3.post("/api/menu-items", (req, res) => {
+app3.post("/api/menu-items", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -1676,6 +2037,13 @@ app3.post("/api/menu-items", (req, res) => {
         });
       }
     }
+    let resolvedImage = image || "/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg";
+    if (typeof image === "string" && image.trim()) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(image, "menu-item", shopId);
+      if (mirrored?.publicUrl) {
+        resolvedImage = mirrored.publicUrl;
+      }
+    }
     const now = (/* @__PURE__ */ new Date()).toISOString();
     db.prepare(`
       INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
@@ -1685,7 +2053,7 @@ app3.post("/api/menu-items", (req, res) => {
       shopId,
       title,
       description || "",
-      image || "/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg",
+      resolvedImage,
       Number(price),
       category,
       menuType,
@@ -1713,7 +2081,7 @@ app3.post("/api/menu-items", (req, res) => {
     return res.status(500).json({ error: "Failed to create menu item" });
   }
 });
-app3.put("/api/menu-items/:id", (req, res) => {
+app3.put("/api/menu-items/:id", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -1769,6 +2137,13 @@ app3.put("/api/menu-items/:id", (req, res) => {
           });
         }
       }
+      let resolvedUpsertImage = image || "/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg";
+      if (typeof image === "string" && image.trim()) {
+        const mirrored = await mirrorRemoteImageUrlToSupabase(image, "menu-item", targetShopId);
+        if (mirrored?.publicUrl) {
+          resolvedUpsertImage = mirrored.publicUrl;
+        }
+      }
       const now = (/* @__PURE__ */ new Date()).toISOString();
       db.prepare(`
         INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
@@ -1778,7 +2153,7 @@ app3.put("/api/menu-items/:id", (req, res) => {
         targetShopId,
         title || "Untitled Dish",
         description || "",
-        image || "/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg",
+        resolvedUpsertImage,
         Number(price) || 0,
         category || "Noodles & Broth",
         resolvedMenuType,
@@ -1792,7 +2167,7 @@ app3.put("/api/menu-items/:id", (req, res) => {
       );
       const upsertedItem = db.prepare("SELECT * FROM menu_items WHERE id = ?").get(req.params.id);
       if (upsertedItem) syncMenuItemToFirestore(upsertedItem, shop2);
-      return res.json({ success: true });
+      return res.json({ success: true, image: resolvedUpsertImage });
     }
     const emailMatches = Boolean(existing.owner_email && user.email) && existing.owner_email.toLowerCase() === user.email.toLowerCase();
     if (existing.owner_id !== user.id && !emailMatches && user.role !== "ADMIN") {
@@ -1812,6 +2187,13 @@ app3.put("/api/menu-items/:id", (req, res) => {
         });
       }
     }
+    let resolvedUpdateImage = image;
+    if (typeof image === "string" && image.trim()) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(image, "menu-item", existing.shop_id);
+      if (mirrored?.publicUrl) {
+        resolvedUpdateImage = mirrored.publicUrl;
+      }
+    }
     db.prepare(`
       UPDATE menu_items
       SET title = ?, description = ?, image = ?, price = ?,
@@ -1821,7 +2203,7 @@ app3.put("/api/menu-items/:id", (req, res) => {
     `).run(
       title !== void 0 ? title : existing.title,
       description !== void 0 ? description : existing.description,
-      image !== void 0 ? image : existing.image,
+      resolvedUpdateImage !== void 0 ? resolvedUpdateImage : existing.image,
       price !== void 0 ? Number(price) : existing.price,
       category !== void 0 ? category : existing.category,
       menuType !== void 0 ? menuType : existing.menu_type,
@@ -1836,10 +2218,10 @@ app3.put("/api/menu-items/:id", (req, res) => {
     const updatedItem = db.prepare("SELECT * FROM menu_items WHERE id = ?").get(req.params.id);
     const shop = db.prepare("SELECT * FROM shops WHERE id = ?").get(existing.shop_id);
     if (updatedItem) syncMenuItemToFirestore(updatedItem, shop);
-    if (image !== void 0 && existing.image && existing.image !== image) {
+    if (resolvedUpdateImage !== void 0 && existing.image && existing.image !== resolvedUpdateImage) {
       void removeServerSupabaseImages([existing.image]);
     }
-    return res.json({ success: true });
+    return res.json({ success: true, image: resolvedUpdateImage });
   } catch (err) {
     console.error("Error updating menu item:", err);
     return res.status(500).json({ error: "Failed to update menu item" });
@@ -2094,6 +2476,15 @@ app3.post("/api/daily-specials", async (req, res) => {
     const createdAt = (/* @__PURE__ */ new Date()).toISOString();
     const expiresAt = computeDailySpecialExpiry(createdAt);
     const shopAvatar = shop.profile_image_url || shop.avatar_image || "";
+    let nextSpecialImage = image ? normalizeExternalImageUrl(String(image)) : "";
+    let nextSpecialStoragePath = imageStoragePath ? String(imageStoragePath).trim() : "";
+    if (nextSpecialImage && isPublicHttpUrl(nextSpecialImage) && !isSupabaseStorageUrl(nextSpecialImage, SHOP_PROFILES_BUCKET)) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(nextSpecialImage, "daily-special", shop.id);
+      if (mirrored) {
+        nextSpecialImage = mirrored.publicUrl;
+        nextSpecialStoragePath = mirrored.storagePath;
+      }
+    }
     db.prepare(
       `
       INSERT OR REPLACE INTO daily_special_posts (
@@ -2112,8 +2503,8 @@ app3.post("/api/daily-specials", async (req, res) => {
       shop.city || "",
       String(title).trim(),
       String(post).trim(),
-      image ? String(image).trim() : "",
-      imageStoragePath ? String(imageStoragePath).trim() : "",
+      nextSpecialImage,
+      nextSpecialStoragePath,
       createdAt,
       expiresAt
     );
@@ -2151,8 +2542,19 @@ app3.patch("/api/daily-specials/:id", async (req, res) => {
     if (!validation.valid) {
       return res.status(400).json({ error: validation.error || "Required fields missing." });
     }
-    const nextImage = image !== void 0 ? image ? String(image).trim() : "" : existing.image || "";
-    const nextStoragePath = imageStoragePath !== void 0 ? imageStoragePath ? String(imageStoragePath).trim() : "" : existing.image_storage_path || "";
+    let nextImage = image !== void 0 ? image ? normalizeExternalImageUrl(String(image)) : "" : existing.image || "";
+    let nextStoragePath = imageStoragePath !== void 0 ? imageStoragePath ? String(imageStoragePath).trim() : "" : existing.image_storage_path || "";
+    if (nextImage && isPublicHttpUrl(nextImage) && !isSupabaseStorageUrl(nextImage, SHOP_PROFILES_BUCKET)) {
+      const mirrored = await mirrorRemoteImageUrlToSupabase(
+        nextImage,
+        "daily-special",
+        existing.shop_id
+      );
+      if (mirrored) {
+        nextImage = mirrored.publicUrl;
+        nextStoragePath = mirrored.storagePath;
+      }
+    }
     const imagesToRemove = [];
     if (existing.image_storage_path && existing.image_storage_path !== nextStoragePath && existing.image_storage_path !== nextImage) {
       imagesToRemove.push(existing.image_storage_path);
@@ -2207,6 +2609,89 @@ app3.delete("/api/daily-specials/:id", async (req, res) => {
   } catch (err) {
     console.error("Error deleting daily special post:", err);
     return res.status(500).json({ error: "Failed to delete daily special post" });
+  }
+});
+app3.post("/api/storage/cleanup", async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    if (user.role !== "SHOP_OWNER" && user.role !== "ADMIN") {
+      return res.status(403).json({ error: "Shop owner or admin access required." });
+    }
+    const rawPaths = Array.isArray(req.body?.paths) ? req.body.paths.slice(0, 20) : [];
+    const candidatePaths = rawPaths.filter((entry) => typeof entry === "string").map((entry) => extractDeletableSupabasePath(entry, SHOP_PROFILES_BUCKET)).filter((p) => Boolean(p));
+    let allowedPaths = candidatePaths;
+    if (user.role !== "ADMIN") {
+      const ownedShops = db.prepare(
+        `SELECT s.id FROM shops s
+           LEFT JOIN users u ON s.owner_id = u.id
+           WHERE s.owner_id = ? OR LOWER(u.email) = LOWER(?)`
+      ).all(user.id, user.email || "");
+      const ownerIds = Array.from(new Set([user.id, ...ownedShops.map((s) => s.id)].filter(Boolean))).map((id) => id.replace(/[^a-zA-Z0-9_-]/g, "_"));
+      allowedPaths = candidatePaths.filter(
+        (p) => ownerIds.some(
+          (safeId) => p.startsWith(`public/${safeId}-`) || p.startsWith(`public/cover-${safeId}-`) || p.startsWith(`public/menu-item-${safeId}-`) || p.startsWith(`public/daily-special-${safeId}-`)
+        )
+      );
+    }
+    const removed = await removeServerSupabaseImages(allowedPaths);
+    return res.json({ success: true, removed });
+  } catch (err) {
+    console.error("Storage cleanup error:", err);
+    return res.status(500).json({ error: "Failed to clean up storage objects." });
+  }
+});
+app3.post("/api/storage/mirror-url", async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    if (user.role !== "SHOP_OWNER" && user.role !== "ADMIN") {
+      return res.status(403).json({ error: "Shop owner or admin access required." });
+    }
+    const rawUrl = typeof req.body?.url === "string" ? req.body.url : "";
+    const kind = req.body?.kind === "profile" || req.body?.kind === "cover" || req.body?.kind === "daily-special" ? req.body.kind : "menu-item";
+    const requestedScopeId = typeof req.body?.scopeId === "string" ? req.body.scopeId.trim() : "";
+    let safeScopeId = user.id;
+    if (requestedScopeId) {
+      if (user.role === "ADMIN" || requestedScopeId === user.id) {
+        safeScopeId = requestedScopeId;
+      } else {
+        const ownedShop = db.prepare(
+          `SELECT s.id FROM shops s
+             LEFT JOIN users u ON s.owner_id = u.id
+             WHERE s.id = ? AND (s.owner_id = ? OR LOWER(u.email) = LOWER(?))`
+        ).get(requestedScopeId, user.id, user.email || "");
+        if (!ownedShop) {
+          return res.status(403).json({ error: "Not authorized to upload for this shop." });
+        }
+        safeScopeId = ownedShop.id;
+      }
+    }
+    const cleanUrl = normalizeExternalImageUrl(rawUrl);
+    if (!cleanUrl) {
+      return res.status(400).json({ error: "Valid image URL required." });
+    }
+    if (isSupabaseStorageUrl(cleanUrl, SHOP_PROFILES_BUCKET)) {
+      return res.json({
+        success: true,
+        publicUrl: cleanUrl,
+        storagePath: extractDeletableSupabasePath(cleanUrl, SHOP_PROFILES_BUCKET),
+        mirrored: false
+      });
+    }
+    const mirrored = await mirrorRemoteImageUrlToSupabase(cleanUrl, kind, safeScopeId);
+    if (!mirrored) {
+      return res.json({ success: true, publicUrl: cleanUrl, mirrored: false });
+    }
+    return res.json({
+      success: true,
+      publicUrl: mirrored.publicUrl,
+      storagePath: mirrored.storagePath,
+      mirrored: true
+    });
+  } catch (err) {
+    console.error("Storage mirror error:", err);
+    return res.status(500).json({ error: "Failed to mirror external image to Supabase." });
   }
 });
 app3.post("/api/admin/seed", (req, res) => {

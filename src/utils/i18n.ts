@@ -37,7 +37,7 @@ export const translations = {
 
     // Items
     todaySpecial: 'Daily Special',
-    weeklyHighlight: 'Weekly Highlight',
+    weeklyHighlight: 'Weekly Menu',
     masterMenu: 'Regular Menu',
     groceryItem: 'Grocery',
     unitPackLabel: 'Pack / Weight / Unit',
@@ -67,6 +67,9 @@ export const translations = {
     shopAddressLocation: 'Shop Address & Location',
 
     // Shop Page
+    operatingHours: 'Operating Hours',
+    shopServicesTitle: 'Shop Services & Features',
+    shopServicesDesc: 'Select all order, dining, fulfillment, and store badges available at your shop.',
     contactChannels: 'Direct Contact Channels',
     orderNote: 'BurMeal connects you directly with the kitchen via your preferred chat app:',
     waDirect: 'WhatsApp Order',
@@ -141,8 +144,8 @@ export const translations = {
     menuItemUploading: 'Uploading item photo to Supabase...',
     premiumAlertBadge: 'Premium Shop Feature Subscription',
     premiumAlertTitle: 'Upgrade to Premium Shop',
-    premiumAlertDesc: 'Free shops can add up to 6 Weekly Highlights, 6 Regular Menu dishes, and 20 Grocery items. Subscribe to Premium Shop to unlock unlimited items and extra promotional features.',
-    premiumFeatureUnlimited: 'Unlimited Weekly Highlights, Regular Menu dishes & Grocery items (no 6/20-item cap)',
+    premiumAlertDesc: 'Free shops can add up to 6 Weekly Menu items, 6 Regular Menu dishes, and 20 Grocery items. Subscribe to Premium Shop to unlock unlimited items and extra promotional features.',
+    premiumFeatureUnlimited: 'Unlimited Weekly Menu items, Regular Menu dishes & Grocery items (no 6/20-item cap)',
     premiumFeatureSpecials: 'Multiple Daily Special posts & longer customer reach',
     premiumFeaturePriority: 'Featured placement across regional Home & Shops discovery feeds',
     premiumFeatureMedia: 'Higher-capacity dish photo hosting & priority shop support',
@@ -253,6 +256,9 @@ export const translations = {
     shopAddressLocation: 'ဆိုင်လိပ်စာနှင့် တည်နေရာ',
 
     // Shop Page
+    operatingHours: 'ဆိုင်ဖွင့်ချိန်',
+    shopServicesTitle: 'ဆိုင်ဝန်ဆောင်မှုနှင့် ထူးခြားချက်များ',
+    shopServicesDesc: 'သင့်ဆိုင်တွင် ရရှိနိုင်သော ဝန်ဆောင်မှုများနှင့် အမှတ်တံဆိပ်များကို ရွေးချယ်ပါ။',
     contactChannels: 'တိုက်ရိုက်မှာယူ ဆက်သွယ်နိုင်သော ချန်နယ်များ',
     orderNote: 'BurMeal တွင် ကြားခံခမပါဘဲ ဆိုင်နှင့် တိုက်ရိုက် ဆက်သွယ်မှာယူနိုင်ပါသည်:',
     waDirect: 'WhatsApp ဖြင့်မှာမည်',

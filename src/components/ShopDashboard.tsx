@@ -57,6 +57,14 @@ import {
   resolveCoverDesign,
 } from '../utils/coverDesigns';
 import { LightboxImageData, normalizeLightboxImage } from '../utils/imageLightboxHelpers';
+import {
+  SHOP_SERVICE_BADGES,
+  ShopServiceBadgeId,
+  getShopServiceBadgeLabel,
+  normalizeShopServiceBadges,
+  toggleShopServiceBadge,
+} from '../utils/shopServiceBadges';
+import { BADGE_ACCENT_MAP, ShopServiceBadgeIcon } from './ShopServiceBadgeIcon';
 import { ShopLocationPicker } from './ShopLocationPicker';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
@@ -308,6 +316,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [viberPhone, setViberPhone] = useState(shop.viberPhone || '');
   const [lineId, setLineId] = useState(shop.lineId || '');
   const [phoneNumber, setPhoneNumber] = useState(shop.phoneNumber || '');
+  const [serviceBadges, setServiceBadges] = useState<ShopServiceBadgeId[]>(() =>
+    normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges)
+  );
   const [profileSaved, setProfileSaved] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSaveError, setProfileSaveError] = useState('');
@@ -345,6 +356,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setViberPhone(shop.viberPhone || '');
     setLineId(shop.lineId || '');
     setPhoneNumber(shop.phoneNumber || '');
+    setServiceBadges(
+      normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges)
+    );
     if (shop.isOpen !== undefined) {
       setIsOpen(shop.isOpen);
     }
@@ -965,6 +979,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         viberPhone,
         lineId,
         phoneNumber,
+        serviceBadges,
         isOpen,
       });
 
@@ -1186,7 +1201,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </h1>
 
                 <p className="text-white/95 text-xs sm:text-sm mt-2 leading-relaxed max-w-2xl font-medium">
-                  Post 1 active 48-hour Daily Special update, manage Weekly Highlights, Regular Menu dishes, and Grocery marketplace items, and connect directly with customers in your region.
+                  Post 1 active 48-hour Daily Special update, manage Weekly Menu, Regular Menu dishes, and Grocery marketplace items, and connect directly with customers in your region.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 mt-6">
@@ -2870,6 +2885,59 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                 </div>
               </div>
 
+              {/* Shop Services & Feature Badges */}
+              <div
+                data-testid="shop-info-service-badges-section"
+                className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-3"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-600" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300">
+                      {t.shopServicesTitle}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1">
+                    {t.shopServicesDesc}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {SHOP_SERVICE_BADGES.map((badge) => {
+                    const checked = serviceBadges.includes(badge.id);
+                    return (
+                      <label
+                        key={badge.id}
+                        data-testid={`shop-badge-checkbox-card-${badge.id}`}
+                        className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors select-none ${
+                          checked
+                            ? 'border-amber-500 dark:border-amber-600 bg-amber-50/80 dark:bg-amber-950/40 text-stone-900 dark:text-stone-100'
+                            : 'border-stone-200 dark:border-stone-700 bg-stone-50/70 dark:bg-stone-800/70 text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-stone-600'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          data-testid={`shop-badge-checkbox-${badge.id}`}
+                          checked={checked}
+                          onChange={() =>
+                            setServiceBadges((prev) => toggleShopServiceBadge(prev, badge.id))
+                          }
+                          className="w-4 h-4 rounded accent-amber-600 cursor-pointer shrink-0"
+                        />
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${BADGE_ACCENT_MAP[badge.id]}`}
+                        >
+                          <ShopServiceBadgeIcon badgeId={badge.id} className="w-4 h-4" />
+                        </span>
+                        <span className="truncate">
+                          {getShopServiceBadgeLabel(badge.id, lang)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Direct Ordering Channels */}
               <div className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-4">
                 <div className="flex items-center gap-2">
@@ -3753,7 +3821,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     : premiumAlertContext === 'ALL'
                     ? `Weekly (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}), Regular (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}) & Grocery (${slotSummary.groceryCount}/${GROCERY_MAX_PER_TYPE}) are full.`
                     : premiumAlertContext === 'WEEKLY'
-                    ? `Weekly Highlights limit reached (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}).`
+                    ? `Weekly Menu limit reached (${slotSummary.weeklyCount}/${MENU_ITEM_MAX_PER_TYPE}).`
                     : premiumAlertContext === 'GROCERY'
                     ? `Grocery Marketplace limit reached (${slotSummary.groceryCount}/${GROCERY_MAX_PER_TYPE}).`
                     : `Regular Menu limit reached (${slotSummary.regularCount}/${MENU_ITEM_MAX_PER_TYPE}).`}
@@ -3771,7 +3839,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   <span>Premium Shop Unlimited Active</span>
                 </div>
                 <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
-                  Unlimited Weekly Highlights, Regular Menu dishes, and Grocery items are active for{' '}
+                  Unlimited Weekly Menu, Regular Menu dishes, and Grocery items are active for{' '}
                   <strong className="text-stone-900 dark:text-stone-100">{shop.name}</strong>
                   {user?.email ? ` (${user.email})` : ''}.
                 </p>
@@ -3853,7 +3921,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   }}
                   className="w-full py-2 px-4 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-semibold text-xs transition-colors border border-stone-200 dark:border-stone-700 cursor-pointer tabular-nums"
                 >
-                  Or add to Weekly Highlights ({slotSummary.weeklyCount}/{slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax})
+                  Or add to Weekly Menu ({slotSummary.weeklyCount}/{slotSummary.weeklyMax === Infinity ? '∞' : slotSummary.weeklyMax})
                 </button>
               )}
 
