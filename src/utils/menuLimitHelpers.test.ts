@@ -55,27 +55,21 @@ test('allows unlimited items for Premium subscription members across Weekly, Reg
   assert.equal(premiumSummary.areAllFull, false);
 });
 
-test('allows creating Grocery items even when Weekly and Regular Menu are both 6/6', () => {
-  const items = [
+test('allows creating Grocery items even when Weekly and Regular Menu are both full', () => {
+  const items: Array<Pick<MenuItem, 'id' | 'menuType'>> = [
     makeDish('w1', 'WEEKLY'),
     makeDish('w2', 'WEEKLY'),
     makeDish('w3', 'WEEKLY'),
     makeDish('w4', 'WEEKLY'),
     makeDish('w5', 'WEEKLY'),
     makeDish('w6', 'WEEKLY'),
-    makeDish('r1', 'PERMANENT'),
-    makeDish('r2', 'PERMANENT'),
-    makeDish('r3', 'PERMANENT'),
-    makeDish('r4', 'PERMANENT'),
-    makeDish('r5', 'PERMANENT'),
-    makeDish('r6', 'PERMANENT'),
-    makeDish('g1', 'GROCERY'),
-    makeDish('g2', 'GROCERY'),
-    makeDish('g3', 'GROCERY'),
-    makeDish('g4', 'GROCERY'),
-    makeDish('g5', 'GROCERY'),
-    makeDish('g6', 'GROCERY'),
   ];
+  for (let i = 1; i <= 10; i++) {
+    items.push(makeDish(`r${i}`, 'PERMANENT'));
+  }
+  for (let i = 1; i <= 6; i++) {
+    items.push(makeDish(`g${i}`, 'GROCERY'));
+  }
 
   const summary = getMenuSlotSummary(items);
   assert.equal(summary.areBothFull, true);
@@ -87,7 +81,7 @@ test('allows creating Grocery items even when Weekly and Regular Menu are both 6
   assert.equal(groceryAllowed.remaining, 14);
 });
 
-test('blocks 7th Weekly, 7th Regular, and 21st Grocery item with descriptive error', () => {
+test('blocks 7th Weekly, 11th Regular, and 21st Grocery item with descriptive error', () => {
   const items: Array<Pick<MenuItem, 'id' | 'menuType'>> = [
     makeDish('w1', 'WEEKLY'),
     makeDish('w2', 'WEEKLY'),
@@ -95,13 +89,10 @@ test('blocks 7th Weekly, 7th Regular, and 21st Grocery item with descriptive err
     makeDish('w4', 'WEEKLY'),
     makeDish('w5', 'WEEKLY'),
     makeDish('w6', 'WEEKLY'),
-    makeDish('r1', 'PERMANENT'),
-    makeDish('r2', 'PERMANENT'),
-    makeDish('r3', 'PERMANENT'),
-    makeDish('r4', 'PERMANENT'),
-    makeDish('r5', 'PERMANENT'),
-    makeDish('r6', 'PERMANENT'),
   ];
+  for (let i = 1; i <= 10; i++) {
+    items.push(makeDish(`r${i}`, 'PERMANENT'));
+  }
   for (let i = 1; i <= 20; i++) {
     items.push(makeDish(`g${i}`, 'GROCERY'));
   }
@@ -112,11 +103,11 @@ test('blocks 7th Weekly, 7th Regular, and 21st Grocery item with descriptive err
   assert.equal(seventhWeekly.remaining, 0);
   assert.match(seventhWeekly.error || '', /Weekly is limited to 6 items per shop/i);
 
-  const seventhRegular = validateMenuItemLimit(items, 'PERMANENT');
-  assert.equal(seventhRegular.allowed, false);
-  assert.equal(seventhRegular.currentCount, 6);
-  assert.equal(seventhRegular.remaining, 0);
-  assert.match(seventhRegular.error || '', /Regular Menu is limited to 6 items per shop/i);
+  const eleventhRegular = validateMenuItemLimit(items, 'PERMANENT');
+  assert.equal(eleventhRegular.allowed, false);
+  assert.equal(eleventhRegular.currentCount, 10);
+  assert.equal(eleventhRegular.remaining, 0);
+  assert.match(eleventhRegular.error || '', /Regular Menu is limited to 10 items per shop/i);
 
   const grocery21st = validateMenuItemLimit(items, 'GROCERY');
   assert.equal(grocery21st.allowed, false);

@@ -828,6 +828,7 @@ function buildSupabaseDailySpecialPath(shopOrOwnerId, fileName, timestamp = Date
 
 // src/utils/menuLimitHelpers.ts
 var MENU_ITEM_MAX_PER_TYPE = 6;
+var REGULAR_MENU_MAX_PER_TYPE = 10;
 var GROCERY_MAX_PER_TYPE = 20;
 function isLimitedMenuType(menuType) {
   return menuType === "WEEKLY" || menuType === "PERMANENT" || menuType === "GROCERY";
@@ -842,6 +843,7 @@ function getMenuTypeDisplayLabel(menuType) {
 function getMaxLimitForMenuType(menuType, isPremium = false) {
   if (isPremium) return Infinity;
   if (menuType === "GROCERY") return GROCERY_MAX_PER_TYPE;
+  if (menuType === "PERMANENT") return REGULAR_MENU_MAX_PER_TYPE;
   return MENU_ITEM_MAX_PER_TYPE;
 }
 function countMenuItemsByType(items, targetMenuType, excludeItemId) {

@@ -1,6 +1,7 @@
 import { MenuItem, MenuType } from '../types';
 
 export const MENU_ITEM_MAX_PER_TYPE = 6;
+export const REGULAR_MENU_MAX_PER_TYPE = 10;
 export const GROCERY_MAX_PER_TYPE = 20;
 
 export const LIMITED_MENU_TYPES = ['WEEKLY', 'PERMANENT', 'GROCERY'] as const;
@@ -44,6 +45,7 @@ export function getMenuTypeDisplayLabel(menuType: MenuType): string {
 export function getMaxLimitForMenuType(menuType: MenuType, isPremium: boolean = false): number {
   if (isPremium) return Infinity;
   if (menuType === 'GROCERY') return GROCERY_MAX_PER_TYPE;
+  if (menuType === 'PERMANENT') return REGULAR_MENU_MAX_PER_TYPE;
   return MENU_ITEM_MAX_PER_TYPE;
 }
 
