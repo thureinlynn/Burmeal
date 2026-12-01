@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { MenuType } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { FILTER_CATEGORIES } from '../utils/foodCategories';
+import { getCategoryLabel } from '../utils/i18n';
 import {
   Search,
   Leaf,
@@ -97,7 +98,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   selectedCategory,
   onCategoryChange,
 }) => {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 
   return (
@@ -214,7 +215,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     }`}
                   >
                     {getCategoryIcon(cat)}
-                    <span>{cat === 'ALL' ? (t.allCategories || 'All Categories') : cat}</span>
+                    <span>{cat === 'ALL' ? (t.allCategories || 'All Categories') : getCategoryLabel(cat, lang)}</span>
                   </button>
                 );
               })}

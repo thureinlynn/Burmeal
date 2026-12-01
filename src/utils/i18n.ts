@@ -374,3 +374,43 @@ export const translations = {
     rejected: 'ငြင်းပယ်ထားသည်',
   },
 };
+
+export const CATEGORY_TRANSLATIONS_MY: Record<string, string> = {
+  ALL: 'အမျိုးအစားအားလုံး',
+  'Noodles & Broth': 'ခေါက်ဆွဲနှင့် ဟင်းရည်',
+  'Shan & Regional Noodles': 'ရှမ်းခေါက်ဆွဲနှင့် ဒေသခေါက်ဆွဲ',
+  'Burmese Curries & Stews': 'မြန်မာဟင်းလျာနှင့် နှပ်ဟင်း',
+  'Rice & Biryani': 'ထမင်းနှင့် ဒံပေါက်',
+  'Rice & Main Dishes': 'ထမင်းနှင့် အဓိကဟင်းပွဲများ',
+  'Salads & Let-Thoke': 'အသုပ်နှင့် လက်သုပ်စုံ',
+  'Salads & Snacks': 'အသုပ်နှင့် သရေစာများ',
+  'Street Food & Fritters': 'လမ်းဘေးစာနှင့် အကြော်စုံ',
+  'Grilled, BBQ & Roasted': 'အကင်နှင့် မီးဖုတ်စားစရာများ',
+  'Stir-Fry & Wok Dishes': 'ကြော်လှော်ဟင်းလျာများ',
+  'Breakfast Specials': 'မနက်စာ အထူးဟင်းပွဲများ',
+  'Soups & Hot Pot': 'စွပ်ပြုတ်နှင့် ဟော့ပေါ့',
+  'Pickles, Pastes & Sides': 'ချဉ်ဖတ်၊ ငါးပိနှင့် အတို့အမြှုပ်',
+  'Desserts & Traditional Sweets': 'အချိုပွဲနှင့် မြန်မာမုန့်များ',
+  'Tea, Coffee & Beverages': 'လက်ဖက်ရည်၊ ကော်ဖီနှင့် အအေး',
+  'Dry Pantry & Spices': 'ကုန်ခြောက်နှင့် ဟင်းခတ်အမွှေးအကြိုင်',
+  'Rice, Grains & Pulses': 'ဆန်၊ ပဲနှင့် ကောက်ပဲသီးနှံ',
+  'Sauces, Pastes & Oils': 'ဆော့စ်၊ ငါးပိ/ငံပြာရည်နှင့် ဆီ',
+  'Fresh Produce & Herbs': 'လတ်ဆတ်သော ဟင်းသီးဟင်းရွက်နှင့် အပင်များ',
+  'Snacks & Dried Goods': 'မုန့်ပဲသရေစာနှင့် အခြောက်အခြမ်း',
+  'Tea, Coffee & Mixes': 'လက်ဖက်ခြောက်၊ ကော်ဖီနှင့် ဖျော်စပ်မှုန့်',
+  'Frozen & Meal Kits': 'အေးခဲစားစရာနှင့် အသင့်ချက်အထုပ်',
+  'Asian Mart & Essentials': 'အာရှစျေးပစ္စည်းနှင့် မရှိမဖြစ်ပစ္စည်းများ',
+  Seafood: 'ပင်လယ်စာ',
+  'Desserts & Drinks': 'အချိုပွဲနှင့် သောက်စရာများ',
+};
+
+export function getCategoryLabel(category: string, lang: Language): string {
+  if (lang === 'my') {
+    return CATEGORY_TRANSLATIONS_MY[category] || category;
+  }
+  if (category === 'ALL') {
+    return translations.en.allCategories;
+  }
+  return category;
+}
+

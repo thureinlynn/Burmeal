@@ -9,6 +9,7 @@ import {
   getMenuItemCategoryOptions,
   isGroceryCategory,
 } from './foodCategories';
+import { getCategoryLabel } from './i18n';
 
 test('FOOD_CATEGORIES preserves core categories and adds specific Burmese/Asian culinary + grocery options', () => {
   assert.ok(FOOD_CATEGORIES.length >= 20);
@@ -51,4 +52,16 @@ test('getMenuItemCategoryOptions preserves legacy custom categories and puts gro
   const groceryOptions = getMenuItemCategoryOptions(undefined, 'GROCERY');
   assert.equal(groceryOptions[0], GROCERY_CATEGORIES[0]);
   assert.deepEqual(groceryOptions.slice(0, GROCERY_CATEGORIES.length), [...GROCERY_CATEGORIES]);
+});
+
+test('getCategoryLabel translates every category tag in FILTER_CATEGORIES into Burmese when lang is my', () => {
+  assert.equal(getCategoryLabel('ALL', 'en'), 'All Categories');
+  assert.equal(getCategoryLabel('ALL', 'my'), 'အမျိုးအစားအားလုံး');
+
+  for (const cat of FOOD_CATEGORIES) {
+    assert.equal(getCategoryLabel(cat, 'en'), cat);
+    const burmeseLabel = getCategoryLabel(cat, 'my');
+    assert.notEqual(burmeseLabel, cat, `Expected Burmese translation for category: ${cat}`);
+    assert.match(burmeseLabel, /[\u1000-\u109F]/, `Expected Myanmar script for category: ${cat}`);
+  }
 });
