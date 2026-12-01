@@ -41,7 +41,8 @@ export const CookieConsentPopup: React.FC<CookieConsentPopupProps> = ({
             id="cookie-consent-desc"
             className="text-xs text-stone-600 dark:text-stone-300 mt-1 leading-relaxed"
           >
-            We use essential cookies to keep you signed in and remember your selected region, plus optional cookies to save theme and food discovery preferences.
+            We use essential cookies to keep you signed in and remember your selected region.<br />
+            Plus optional cookies to save theme and food discovery preferences.
           </p>
         </div>
       </div>

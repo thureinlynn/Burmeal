@@ -57,33 +57,15 @@ import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanne
 import { CookieConsentPopup } from './components/CookieConsentPopup';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
 
-const ItemDetailModal = lazy(() =>
-  import('./components/ItemDetailModal').then((m) => ({ default: m.ItemDetailModal }))
-);
-const ShopProfileView = lazy(() =>
-  import('./components/ShopProfileView').then((m) => ({ default: m.ShopProfileView }))
-);
-const ShopDashboard = lazy(() =>
-  import('./components/ShopDashboard').then((m) => ({ default: m.ShopDashboard }))
-);
-const CustomerProfile = lazy(() =>
-  import('./components/CustomerProfile').then((m) => ({ default: m.CustomerProfile }))
-);
-const AdminPanel = lazy(() =>
-  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
-);
-const AuthModal = lazy(() =>
-  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
-);
-const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
-const LocationModal = lazy(() =>
-  import('./components/LocationModal').then((m) => ({ default: m.LocationModal }))
-);
-const ImageLightboxModal = lazy(() =>
-  import('./components/ImageLightboxModal').then((m) => ({ default: m.ImageLightboxModal }))
-);
+import { ItemDetailModal } from './components/ItemDetailModal';
+import { ShopProfileView } from './components/ShopProfileView';
+import { ShopDashboard } from './components/ShopDashboard';
+import { CustomerProfile } from './components/CustomerProfile';
+import { AdminPanel } from './components/AdminPanel';
+import { AuthModal } from './components/AuthModal';
+import { SettingsView } from './components/SettingsView';
+import { LocationModal } from './components/LocationModal';
+import { ImageLightboxModal } from './components/ImageLightboxModal';
 import {
   CookieConsentChoice,
   CookieConsentPreferences,
