@@ -14,9 +14,9 @@ import {
 } from '../utils/countries';
 import {
   SHOP_PROFILES_BUCKET,
+  deleteSupabaseStorageObjects,
   mirrorExternalImageToSupabase,
   removeDailySpecialImage,
-  removeMenuItemImage,
   removeShopCoverImage,
   removeShopProfilePicture,
   uploadDailySpecialImage,
@@ -51,6 +51,7 @@ import {
   getMenuSlotSummary,
   validateMenuItemLimit,
 } from '../utils/menuLimitHelpers';
+import { formatWeeklyRemainingTime } from '../utils/weeklyMenuHelpers';
 import {
   getLocalCountryCoverDesign,
   isDefaultCoverImage,
@@ -263,7 +264,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [stockStatus, setStockStatus] = useState<GroceryStockStatus>('IN_STOCK');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [itemFormError, setItemFormError] = useState('');
+  const [imageStoragePath, setImageStoragePath] = useState('');
   const [tempUploadedItemImageUrl, setTempUploadedItemImageUrl] = useState('');
+  const [tempUploadedItemImagePath, setTempUploadedItemImagePath] = useState('');
   const [isUploadingItemImage, setIsUploadingItemImage] = useState(false);
   const [itemImageUploadError, setItemImageUploadError] = useState('');
   const [premiumAlertContext, setPremiumAlertContext] = useState<'WEEKLY' | 'PERMANENT' | 'GROCERY' | 'ALL' | null>(null);
@@ -312,6 +315,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [profileUploadError, setProfileUploadError] = useState('');
   const [profileUploadSuccess, setProfileUploadSuccess] = useState('');
   const [facebookUrl, setFacebookUrl] = useState(shop.facebookUrl || '');
+  const [website, setWebsite] = useState(shop.website || '');
   const [whatsappPhone, setWhatsappPhone] = useState(shop.whatsappPhone || '');
   const [viberPhone, setViberPhone] = useState(shop.viberPhone || '');
   const [lineId, setLineId] = useState(shop.lineId || '');
@@ -352,6 +356,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setLatitude(shop.latitude);
     setLongitude(shop.longitude);
     setFacebookUrl(shop.facebookUrl || '');
+    setWebsite(shop.website || '');
     setWhatsappPhone(shop.whatsappPhone || '');
     setViberPhone(shop.viberPhone || '');
     setLineId(shop.lineId || '');
@@ -372,10 +377,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   };
 
   const closeItemModal = () => {
-    if (tempUploadedItemImageUrl) {
-      removeMenuItemImage(tempUploadedItemImageUrl).catch(() => {});
+    const staleTargets = [tempUploadedItemImagePath, tempUploadedItemImageUrl].filter(Boolean);
+    if (staleTargets.length > 0) {
+      deleteSupabaseStorageObjects(staleTargets).catch(() => {});
     }
+    setImageStoragePath('');
     setTempUploadedItemImageUrl('');
+    setTempUploadedItemImagePath('');
     setItemImageUploadError('');
     setItemFormError('');
     setIsItemModalOpen(false);
@@ -419,7 +427,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setTitle('');
     setDescription('');
     setImage('/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg');
+    setImageStoragePath('');
     setTempUploadedItemImageUrl('');
+    setTempUploadedItemImagePath('');
     setItemImageUploadError('');
     setPrice(shopCurrency.placeholder);
     setCategory(nextType === 'GROCERY' ? DEFAULT_GROCERY_CATEGORY : DEFAULT_FOOD_CATEGORY);
@@ -637,7 +647,11 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setTitle(item.title);
     setDescription(item.description);
     setImage(item.image);
+    setImageStoragePath(
+      item.imageStoragePath || extractDeletableSupabasePath(item.image, SHOP_PROFILES_BUCKET) || ''
+    );
     setTempUploadedItemImageUrl('');
+    setTempUploadedItemImagePath('');
     setItemImageUploadError('');
     const initialPrice =
       shopCurrency.code === 'MMK' && item.price < 50
@@ -670,13 +684,20 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     setItemImageUploadError('');
     setIsUploadingItemImage(true);
     try {
-      const previousTemp = tempUploadedItemImageUrl;
+      const previousTempUrl = tempUploadedItemImageUrl;
+      const previousTempPath = tempUploadedItemImagePath;
       const uploaded = await uploadMenuItemImage(file, shop.id || user?.id || 'shop');
-      if (previousTemp && previousTemp !== uploaded.publicUrl) {
-        removeMenuItemImage(previousTemp).catch(() => {});
+      const staleTargets = [
+        previousTempPath && previousTempPath !== uploaded.storagePath ? previousTempPath : '',
+        previousTempUrl && previousTempUrl !== uploaded.publicUrl ? previousTempUrl : '',
+      ].filter(Boolean);
+      if (staleTargets.length > 0) {
+        deleteSupabaseStorageObjects(staleTargets).catch(() => {});
       }
       setImage(uploaded.publicUrl);
+      setImageStoragePath(uploaded.storagePath || '');
       setTempUploadedItemImageUrl(uploaded.publicUrl);
+      setTempUploadedItemImagePath(uploaded.storagePath || '');
     } catch (err: any) {
       setItemImageUploadError(err?.message || 'Failed to upload dish photo.');
     } finally {
@@ -685,12 +706,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   };
 
   const handleClearMenuItemImage = async () => {
-    const target = tempUploadedItemImageUrl;
+    const staleTargets = [tempUploadedItemImagePath, tempUploadedItemImageUrl].filter(Boolean);
     setTempUploadedItemImageUrl('');
+    setTempUploadedItemImagePath('');
+    setImageStoragePath('');
     setItemImageUploadError('');
     setImage('');
-    if (target) {
-      await removeMenuItemImage(target).catch(() => {});
+    if (staleTargets.length > 0) {
+      await deleteSupabaseStorageObjects(staleTargets).catch(() => {});
     }
   };
 
@@ -719,6 +742,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
       let resolvedImage =
         normalizeExternalImageUrl(image) ||
         '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+      let resolvedStoragePath =
+        imageStoragePath ||
+        extractDeletableSupabasePath(resolvedImage, SHOP_PROFILES_BUCKET) ||
+        '';
       if (
         isPublicHttpUrl(resolvedImage) &&
         !isSupabaseStorageUrl(resolvedImage, SHOP_PROFILES_BUCKET)
@@ -728,17 +755,26 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
           'menu-item',
           shop.id || user?.id || 'shop'
         );
+        resolvedStoragePath =
+          extractDeletableSupabasePath(resolvedImage, SHOP_PROFILES_BUCKET) ||
+          resolvedStoragePath;
         setImage(resolvedImage);
+        setImageStoragePath(resolvedStoragePath);
       }
-      const uploadedTempToDiscard =
+      const staleTempTargets = [
+        tempUploadedItemImagePath && tempUploadedItemImagePath !== resolvedStoragePath
+          ? tempUploadedItemImagePath
+          : '',
         tempUploadedItemImageUrl && tempUploadedItemImageUrl !== resolvedImage
           ? tempUploadedItemImageUrl
-          : '';
+          : '',
+      ].filter(Boolean);
       const payload = {
         shopId: shop.id,
         title,
         description,
         image: resolvedImage,
+        imageStoragePath: resolvedStoragePath || undefined,
         price: parseFloat(price) || 0,
         category,
         menuType,
@@ -757,8 +793,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         await onCreateMenuItem(payload);
         setDishSaveSuccessMessage('Done: New menu item added successfully!');
       }
-      if (uploadedTempToDiscard) {
-        removeMenuItemImage(uploadedTempToDiscard).catch(() => {});
+      if (staleTempTargets.length > 0) {
+        deleteSupabaseStorageObjects(staleTempTargets).catch(() => {});
       }
       if (dishSaveTimerRef.current) window.clearTimeout(dishSaveTimerRef.current);
       dishSaveTimerRef.current = window.setTimeout(() => {
@@ -766,7 +802,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         dishSaveTimerRef.current = null;
       }, 4500);
 
+      setImageStoragePath('');
       setTempUploadedItemImageUrl('');
+      setTempUploadedItemImagePath('');
       setItemImageUploadError('');
       setIsItemModalOpen(false);
       onRefresh();
@@ -975,6 +1013,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         latitude: (latitude ?? null) as any,
         longitude: (longitude ?? null) as any,
         facebookUrl,
+        website,
         whatsappPhone,
         viberPhone,
         lineId,
@@ -1181,10 +1220,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
         const hasWa = Boolean(whatsappPhone || shop.whatsappPhone);
         const hasViber = Boolean(viberPhone || shop.viberPhone);
-        const hasLine = Boolean(lineId || shop.lineId);
         const hasFb = Boolean(facebookUrl || shop.facebookUrl);
+        const hasWebsite = Boolean(website || shop.website);
         const hasPhone = Boolean(phoneNumber || shop.phoneNumber);
-        const activeChannelsCount = [hasWa, hasViber, hasLine, hasFb, hasPhone].filter(Boolean).length;
+        const activeChannelsCount = [hasWa, hasViber, hasPhone, hasFb, hasWebsite].filter(Boolean).length;
 
         return (
           <div className="space-y-6">
@@ -1354,9 +1393,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                         Viber
                       </span>
                     )}
-                    {hasLine && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-green-100 dark:bg-green-950/50 text-green-700 dark:text-green-300">
-                        LINE
+                    {hasPhone && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">
+                        Phone
                       </span>
                     )}
                     {hasFb && (
@@ -1364,9 +1403,9 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                         FB
                       </span>
                     )}
-                    {hasPhone && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">
-                        Phone
+                    {hasWebsite && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
+                        Website
                       </span>
                     )}
                     {activeChannelsCount === 0 && (
@@ -2172,9 +2211,15 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                             </span>
                           )}
                           {item.menuType === 'WEEKLY' && (
-                            <span className="text-[11px] text-amber-800 dark:text-amber-400">
-                              {item.availableDays?.join(', ') || 'Weekly'}
-                            </span>
+                            <div className="flex flex-col gap-0.5">
+                              <span className="text-[11px] text-amber-800 dark:text-amber-400">
+                                {item.availableDays?.join(', ') || 'Weekly'}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-orange-700 dark:text-orange-400 tabular-nums">
+                                <Clock className="w-2.5 h-2.5 shrink-0" />
+                                <span>{formatWeeklyRemainingTime(item)}</span>
+                              </span>
+                            </div>
                           )}
                           {item.menuType === 'PERMANENT' && (
                             <span className="text-[11px] text-stone-500 dark:text-stone-400">{t.everyday}</span>
@@ -2336,10 +2381,18 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                             {item.specialDate || 'Today'}
                           </span>
                         )}
-                        {item.menuType === 'WEEKLY' && item.availableDays && item.availableDays.length > 0 && (
-                          <span className="text-[11px] text-amber-800 dark:text-amber-400">
-                            {item.availableDays.join(', ')}
-                          </span>
+                        {item.menuType === 'WEEKLY' && (
+                          <>
+                            {item.availableDays && item.availableDays.length > 0 && (
+                              <span className="text-[11px] text-amber-800 dark:text-amber-400">
+                                {item.availableDays.join(', ')}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-orange-700 dark:text-orange-400 tabular-nums">
+                              <Clock className="w-2.5 h-2.5 shrink-0" />
+                              <span>{formatWeeklyRemainingTime(item)}</span>
+                            </span>
+                          </>
                         )}
                         {item.menuType === 'GROCERY' && (
                           <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
@@ -2976,13 +3029,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
-                      LINE ID
+                      Phone Number (Direct Call)
                     </label>
                     <input
                       type="text"
-                      value={lineId}
-                      onChange={(e) => setLineId(e.target.value)}
-                      placeholder="@yourshopline"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="+95 9 777 123 456"
                       className="w-full text-xs px-3 py-2 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-amber-600 text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -3002,13 +3055,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
 
                   <div className="md:col-span-2">
                     <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
-                      Phone Number (Direct Call)
+                      Website URL
                     </label>
                     <input
                       type="text"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="+95 9 777 123 456"
+                      value={website}
+                      onChange={(e) => setWebsite(e.target.value)}
+                      placeholder="https://yourshop.com"
                       className="w-full text-xs px-3 py-2 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-amber-600 text-stone-900 dark:text-stone-100"
                     />
                   </div>
@@ -3443,26 +3496,32 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               </div>
 
               {menuType === 'WEEKLY' && (
-                <div className="p-3 bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-lg">
-                  <label className="block text-xs font-semibold text-amber-900 dark:text-amber-300 mb-1.5">
-                    Available Rotating Days
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {DAYS_OF_WEEK.map((d) => (
-                      <button
-                        type="button"
-                        key={d}
-                        onClick={() => toggleDay(d)}
-                        className={`px-2.5 py-1 text-xs rounded border transition-colors cursor-pointer ${
-                          availableDays.includes(d)
-                            ? 'bg-amber-600 border-amber-600 text-white font-semibold'
-                            : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300'
-                        }`}
-                      >
-                        {d}
-                      </button>
-                    ))}
+                <div className="p-3 bg-amber-50/70 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-lg space-y-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-amber-900 dark:text-amber-300 mb-1.5">
+                      Available Rotating Days
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {DAYS_OF_WEEK.map((d) => (
+                        <button
+                          type="button"
+                          key={d}
+                          onClick={() => toggleDay(d)}
+                          className={`px-2.5 py-1 text-xs rounded border transition-colors cursor-pointer ${
+                            availableDays.includes(d)
+                              ? 'bg-amber-600 border-amber-600 text-white font-semibold'
+                              : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300'
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-1.5 leading-snug">
+                    <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-orange-600 dark:text-orange-400" />
+                    <span>{t.weeklyMenu48hNotice}</span>
+                  </p>
                 </div>
               )}
 

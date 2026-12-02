@@ -8,6 +8,7 @@ import {
   buildGoogleMapsDirectionsUrl,
   getShopProfileImage,
   hasValidCoordinates,
+  normalizeWebsiteUrl,
 } from '../utils/shopLocationHelpers';
 import { partitionDailySpecialPosts } from '../utils/dailySpecialHelpers';
 import { PAGE_LIMITS } from '../utils/paginationHelpers';
@@ -37,6 +38,7 @@ import {
   LayoutGrid,
   UtensilsCrossed,
   ShoppingBag,
+  Globe,
 } from 'lucide-react';
 
 interface ShopProfileViewProps {
@@ -137,6 +139,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
   );
 
   const countryFlag = getCountryFlag(shop.country);
+  const websiteUrl = normalizeWebsiteUrl(shop.website);
   const directionsUrl = buildGoogleMapsDirectionsUrl(shop);
   const hasPinnedCoords = hasValidCoordinates(shop.latitude, shop.longitude);
   const enabledServiceBadges = React.useMemo(
@@ -268,6 +271,19 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
+              {websiteUrl && (
+                <a
+                  href={websiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="shop-website-button"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-stone-100 dark:bg-stone-700 hover:bg-stone-200 dark:hover:bg-stone-600 text-stone-800 dark:text-stone-100 border border-stone-200 dark:border-stone-600 text-xs font-bold rounded-lg transition-colors shadow-xs"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>{t.website || 'Website'}</span>
+                </a>
+              )}
+
               {directionsUrl && (
                 <a
                   href={directionsUrl}
@@ -277,16 +293,6 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 >
                   <Navigation className="w-3.5 h-3.5" />
                   <span>Direction</span>
-                </a>
-              )}
-
-              {shop.phoneNumber && (
-                <a
-                  href={`tel:${shop.phoneNumber}`}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-100 dark:bg-stone-700 hover:bg-stone-200 text-stone-800 dark:text-stone-200 text-xs font-semibold rounded-lg transition-colors"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>{shop.phoneNumber}</span>
                 </a>
               )}
             </div>
@@ -396,18 +402,17 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
               </div>
             )}
 
-            {contact.lineUrl ? (
+            {contact.telUrl ? (
               <a
-                href={contact.lineUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                href={contact.telUrl}
+                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-stone-900 dark:bg-stone-700 hover:bg-black dark:hover:bg-stone-600 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
               >
-                <span>LINE Order</span>
+                <Phone className="w-3.5 h-3.5" />
+                <span>{t.phoneCall || 'Direct Call'}</span>
               </a>
             ) : (
               <div className="py-2.5 px-3 bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-600 rounded-xl text-xs text-center border border-stone-200 dark:border-stone-700 font-medium select-none">
-                LINE N/A
+                Phone N/A
               </div>
             )}
 
@@ -420,17 +425,9 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
               >
                 <span>Facebook</span>
               </a>
-            ) : contact.telUrl ? (
-              <a
-                href={contact.telUrl}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-stone-900 dark:bg-stone-700 hover:bg-black text-white rounded-xl text-xs font-bold transition-all shadow-xs"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>Call Kitchen</span>
-              </a>
             ) : (
               <div className="py-2.5 px-3 bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-600 rounded-xl text-xs text-center border border-stone-200 dark:border-stone-700 font-medium select-none">
-                Phone N/A
+                Facebook N/A
               </div>
             )}
           </div>
@@ -471,17 +468,17 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             onClick={() => setSelectedMenuType('ALL')}
             className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-bold rounded-xl border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
               selectedMenuType === 'ALL'
-                ? 'bg-neutral-950 dark:bg-black border-neutral-950 dark:border-neutral-500 text-white shadow-sm ring-2 ring-neutral-900/25 dark:ring-neutral-400/25'
-                : 'bg-neutral-100/80 dark:bg-stone-900 border-neutral-300/90 dark:border-stone-700 text-neutral-900 dark:text-stone-100 shadow-2xs hover:border-neutral-900 dark:hover:border-neutral-400 hover:bg-neutral-200/70 dark:hover:bg-stone-800'
+                ? 'bg-white dark:bg-black border-stone-300 dark:border-stone-700 text-black dark:text-white shadow-sm ring-2 ring-stone-900/10 dark:ring-stone-100/10'
+                : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 shadow-2xs hover:border-stone-400 dark:hover:border-stone-600 hover:bg-stone-100 dark:hover:bg-stone-800'
             }`}
           >
-            <LayoutGrid className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'ALL' ? 'text-white' : 'text-neutral-900 dark:text-stone-200'}`} />
+            <LayoutGrid className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'ALL' ? 'text-black dark:text-white' : 'text-neutral-900 dark:text-stone-200'}`} />
             <span className="truncate">{t.allItems}</span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
                 selectedMenuType === 'ALL'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-neutral-200/80 dark:bg-stone-800 text-neutral-800 dark:text-stone-300'
+                  ? 'bg-stone-200/80 dark:bg-white/20 text-stone-900 dark:text-white'
+                  : 'bg-stone-200/80 dark:bg-stone-700 text-stone-800 dark:text-stone-200'
               }`}
             >
               {allMenuItems.length}

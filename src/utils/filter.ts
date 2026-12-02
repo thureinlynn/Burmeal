@@ -1,5 +1,6 @@
 import { MenuItem, MenuType, Shop } from '../types';
 import { getCurrencyForCountry } from './countries';
+import { searchMenuItems, SmartSearchMatch } from './smartSearch';
 
 export const REGION_PREFIX_TO_COUNTRY: Record<string, string> = {
   MM: 'Myanmar',
@@ -112,21 +113,12 @@ export interface FeedFilterParams {
   shopId?: string;
 }
 
-export function filterMenuItems(items: MenuItem[], params: FeedFilterParams): MenuItem[] {
-  return items.filter((item) => {
-    // Search query check
-    if (params.query && params.query.trim() !== '') {
-      const q = params.query.toLowerCase().trim();
-      const matchTitle = item.title.toLowerCase().includes(q);
-      const matchDesc = item.description.toLowerCase().includes(q);
-      const matchShop = (item.shopName || '').toLowerCase().includes(q);
-      const matchCat = item.category.toLowerCase().includes(q);
-      const matchUnit = (item.unitLabel || '').toLowerCase().includes(q);
-      if (!matchTitle && !matchDesc && !matchShop && !matchCat && !matchUnit) {
-        return false;
-      }
-    }
-
+export function filterMenuItemsWithMatches(
+  items: MenuItem[],
+  params: FeedFilterParams,
+  shopsLookup: Shop[] = []
+): { items: MenuItem[]; matchesById: Map<string, SmartSearchMatch<MenuItem>> } {
+  const attributeFiltered = items.filter((item) => {
     // Menu type filter: 'ALL' combines Weekly Highlights + Regular Menu + Grocery (excludes Daily Specials)
     if (params.menuType === 'ALL') {
       if (item.menuType !== 'WEEKLY' && item.menuType !== 'PERMANENT' && item.menuType !== 'GROCERY') {
@@ -146,28 +138,44 @@ export function filterMenuItems(items: MenuItem[], params: FeedFilterParams): Me
     }
 
     // Vegetarian filter
-    if (params.isVegetarian) {
-      if (!item.isVegetarian) {
-        return false;
-      }
+    if (params.isVegetarian && !item.isVegetarian) {
+      return false;
     }
 
     // Halal filter
-    if (params.isHalal) {
-      if (!item.isHalal) {
-        return false;
-      }
+    if (params.isHalal && !item.isHalal) {
+      return false;
     }
 
     // Shop ID filter
-    if (params.shopId) {
-      if (item.shopId !== params.shopId) {
-        return false;
-      }
+    if (params.shopId && item.shopId !== params.shopId) {
+      return false;
     }
 
     return true;
   });
+
+  if (params.query && params.query.trim() !== '') {
+    const matches = searchMenuItems(attributeFiltered, params.query, shopsLookup);
+    const matchesById = new Map(matches.map((m) => [m.item.id, m]));
+    return {
+      items: matches.map((m) => m.item),
+      matchesById,
+    };
+  }
+
+  return {
+    items: attributeFiltered,
+    matchesById: new Map(),
+  };
+}
+
+export function filterMenuItems(
+  items: MenuItem[],
+  params: FeedFilterParams,
+  shopsLookup: Shop[] = []
+): MenuItem[] {
+  return filterMenuItemsWithMatches(items, params, shopsLookup).items;
 }
 
 /**

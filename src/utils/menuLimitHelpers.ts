@@ -1,4 +1,5 @@
 import { MenuItem, MenuType } from '../types';
+import { isWeeklyMenuItemExpired } from './weeklyMenuHelpers';
 
 export const MENU_ITEM_MAX_PER_TYPE = 6;
 export const REGULAR_MENU_MAX_PER_TYPE = 10;
@@ -30,6 +31,9 @@ export interface MenuSlotSummary {
   areAllFull: boolean;
 }
 
+type SlotCountItem = Pick<MenuItem, 'id' | 'menuType'> &
+  Partial<Pick<MenuItem, 'createdAt' | 'expiresAt'>>;
+
 export function isLimitedMenuType(menuType: unknown): menuType is LimitedMenuType {
   return menuType === 'WEEKLY' || menuType === 'PERMANENT' || menuType === 'GROCERY';
 }
@@ -50,19 +54,21 @@ export function getMaxLimitForMenuType(menuType: MenuType, isPremium: boolean = 
 }
 
 export function countMenuItemsByType(
-  items: Array<Pick<MenuItem, 'id' | 'menuType'>>,
+  items: SlotCountItem[],
   targetMenuType: MenuType,
-  excludeItemId?: string | null
+  excludeItemId?: string | null,
+  nowMs: number = Date.now()
 ): number {
   return items.reduce((count, item) => {
     if (!item) return count;
     if (excludeItemId && item.id === excludeItemId) return count;
+    if (isWeeklyMenuItemExpired(item, nowMs)) return count;
     return item.menuType === targetMenuType ? count + 1 : count;
   }, 0);
 }
 
 export function validateMenuItemLimit(
-  items: Array<Pick<MenuItem, 'id' | 'menuType'>>,
+  items: SlotCountItem[],
   targetMenuType: MenuType,
   excludeItemId?: string | null,
   isPremium: boolean = false
@@ -108,7 +114,7 @@ export function validateMenuItemLimit(
 }
 
 export function canSaveMenuItemForType(
-  items: Array<Pick<MenuItem, 'id' | 'menuType'>>,
+  items: SlotCountItem[],
   targetMenuType: MenuType,
   excludeItemId?: string | null,
   isPremium: boolean = false
@@ -117,7 +123,7 @@ export function canSaveMenuItemForType(
 }
 
 export function getRemainingSlotsForMenuType(
-  items: Array<Pick<MenuItem, 'id' | 'menuType'>>,
+  items: SlotCountItem[],
   targetMenuType: MenuType,
   isPremium: boolean = false
 ): number {
@@ -125,12 +131,13 @@ export function getRemainingSlotsForMenuType(
 }
 
 export function getMenuSlotSummary(
-  items: Array<Pick<MenuItem, 'id' | 'menuType'>>,
-  isPremium: boolean = false
+  items: SlotCountItem[],
+  isPremium: boolean = false,
+  nowMs: number = Date.now()
 ): MenuSlotSummary {
-  const weeklyCount = countMenuItemsByType(items, 'WEEKLY');
-  const regularCount = countMenuItemsByType(items, 'PERMANENT');
-  const groceryCount = countMenuItemsByType(items, 'GROCERY');
+  const weeklyCount = countMenuItemsByType(items, 'WEEKLY', null, nowMs);
+  const regularCount = countMenuItemsByType(items, 'PERMANENT', null, nowMs);
+  const groceryCount = countMenuItemsByType(items, 'GROCERY', null, nowMs);
 
   const weeklyMax = getMaxLimitForMenuType('WEEKLY', isPremium);
   const regularMax = getMaxLimitForMenuType('PERMANENT', isPremium);

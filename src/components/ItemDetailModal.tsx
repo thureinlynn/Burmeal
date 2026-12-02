@@ -419,8 +419,8 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
             </p>
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
               {item.menuType === 'GROCERY'
-                ? 'Orders and pickup or delivery arrangements for this grocery item are placed directly with the shop. Visit the shop profile below to connect via WhatsApp, Viber, LINE, or phone call.'
-                : 'Orders for this dish are placed directly with the culinary team. Visit the shop profile below to connect via WhatsApp, Viber, LINE, or phone call.'}
+                ? 'Orders and pickup or delivery arrangements for this grocery item are placed directly with the shop. Visit the shop profile below to connect via WhatsApp, Viber, Facebook, or phone call.'
+                : 'Orders for this dish are placed directly with the culinary team. Visit the shop profile below to connect via WhatsApp, Viber, Facebook, or phone call.'}
             </p>
           </div>
         </div>

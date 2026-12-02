@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, setDoc, deleteDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase';
 import { normalizeShopServiceBadges } from '../utils/shopServiceBadges';
 
@@ -28,6 +28,7 @@ export async function syncShopToFirestore(shop: any) {
       region: shop.region || '',
       country: shop.country || '',
       facebookUrl: shop.facebookUrl || shop.facebook_url || '',
+      website: shop.website || shop.website_url || '',
       whatsappPhone: shop.whatsappPhone || shop.whatsapp_phone || '',
       viberPhone: shop.viberPhone || shop.viber_phone || '',
       lineId: shop.lineId || shop.line_id || '',
@@ -52,6 +53,13 @@ export async function syncShopToFirestore(shop: any) {
 
 export async function syncMenuItemToFirestore(item: any, shop?: any) {
   try {
+    const menuType = item.menuType || item.menu_type || 'PERMANENT';
+    const createdAt = item.createdAt || item.created_at || new Date().toISOString();
+    const rawExpiry = item.expiresAt || item.expires_at || null;
+    const expiresAt =
+      menuType === 'WEEKLY'
+        ? rawExpiry || new Date(Date.parse(createdAt) + 48 * 60 * 60 * 1000).toISOString()
+        : null;
     const payload = {
       id: item.id,
       shopId: item.shopId || item.shop_id,
@@ -63,16 +71,18 @@ export async function syncMenuItemToFirestore(item: any, shop?: any) {
       title: item.title,
       description: item.description || '',
       image: item.image || '',
+      imageStoragePath: item.imageStoragePath || item.image_storage_path || null,
       price: Number(item.price) || 0,
       category: item.category || 'Noodles & Broth',
-      menuType: item.menuType || item.menu_type || 'PERMANENT',
+      menuType,
       isVegetarian: Boolean(item.isVegetarian ?? item.is_vegetarian),
       isHalal: Boolean(item.isHalal ?? item.is_halal),
       specialDate: item.specialDate || item.special_date || null,
       availableDays: item.availableDays || (item.available_days ? JSON.parse(item.available_days) : null),
       unitLabel: item.unitLabel || item.unit_label || null,
       stockStatus: item.stockStatus || item.stock_status || null,
-      createdAt: item.createdAt || item.created_at || new Date().toISOString(),
+      createdAt,
+      expiresAt,
     };
     await Promise.all([
       setDoc(doc(serverDb, 'menu_items', item.id), payload, { merge: true }),
@@ -80,6 +90,16 @@ export async function syncMenuItemToFirestore(item: any, shop?: any) {
     ]);
   } catch (err) {
     console.warn('syncMenuItemToFirestore error:', err);
+  }
+}
+
+export async function getMenuItemFromFirestore(itemId: string): Promise<any | null> {
+  try {
+    const snap = await getDoc(doc(serverDb, 'menu_items', itemId));
+    return snap.exists() ? snap.data() : null;
+  } catch (err) {
+    console.warn('getMenuItemFromFirestore error:', err);
+    return null;
   }
 }
 

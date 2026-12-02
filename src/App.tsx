@@ -16,7 +16,7 @@ import {
   shouldEnableFirebaseAnalytics,
 } from './utils/analyticsHelpers';
 import {
-  removeMenuItemImage,
+  deleteSupabaseStorageObjects,
   removeShopCoverImage,
   removeShopProfilePicture,
 } from './services/supabaseClient';
@@ -40,6 +40,12 @@ import {
   mergeUniqueDailySpecialPosts,
   partitionDailySpecialPosts,
 } from './utils/dailySpecialHelpers';
+import {
+  collectMenuItemMediaTargets,
+  computeWeeklyMenuExpiry,
+  partitionWeeklyMenuItems,
+  resolveMenuItemExpiryOnUpdate,
+} from './utils/weeklyMenuHelpers';
 import { parseShareTargetFromSearch } from './utils/shareHelpers';
 import { buildNewShopForOwner } from './utils/authHelpers';
 import { validateMenuItemLimit } from './utils/menuLimitHelpers';
@@ -74,11 +80,16 @@ import {
   shouldShowCookiePopup,
 } from './utils/cookieConsentHelpers';
 import {
+  getDidYouMeanSuggestion,
+} from './utils/smartSearch';
+import {
   Sparkles,
   Heart,
   Bookmark,
   Store,
   MapPin,
+  Search,
+  X,
 } from 'lucide-react';
 
 export default function App() {
@@ -127,6 +138,7 @@ export default function App() {
   // Search & Filters ('ALL' = Weekly Highlights + Regular Menu is the default view)
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [shopSearchQuery, setShopSearchQuery] = useState('');
   const [selectedMenuType, setSelectedMenuType] = useState<MenuType>('ALL');
   const [isVegetarian, setIsVegetarian] = useState(false);
   const [isHalal, setIsHalal] = useState(false);
@@ -692,7 +704,26 @@ export default function App() {
             mergedMap.set(item.id, item);
           }
         }
-        setOwnerMenuItems(Array.from(mergedMap.values()));
+        const { active: activeOwnerItems, expired: expiredOwnerItems } = partitionWeeklyMenuItems(
+          Array.from(mergedMap.values())
+        );
+        if (expiredOwnerItems.length > 0) {
+          const expiredTargets = expiredOwnerItems.flatMap((m) => collectMenuItemMediaTargets(m));
+          if (expiredTargets.length > 0) {
+            void deleteSupabaseStorageObjects(expiredTargets).catch(() => {});
+          }
+          void Promise.all(
+            expiredOwnerItems.map((m) => firestoreService.deleteMenuItem(m.id).catch(() => {}))
+          );
+          if (typeof fetch === 'function') {
+            void fetch('/api/menu-items/purge-expired', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids: expiredOwnerItems.map((m) => m.id) }),
+            }).catch(() => {});
+          }
+        }
+        setOwnerMenuItems(activeOwnerItems);
 
         const { active: activeOwnerSpecials } = partitionDailySpecialPosts(
           mergeUniqueDailySpecialPosts(apiSpecials, fsSpecials)
@@ -836,7 +867,10 @@ export default function App() {
       throw new Error('Your shop profile is not ready yet. Please finish creating your shop profile first.');
     }
 
-    const shopExistingItems = ownerMenuItems.filter((m) => m.shopId === targetShopId);
+    const shopExistingItems = partitionWeeklyMenuItems(
+      ownerMenuItems.filter((m) => m.shopId === targetShopId),
+      expiryClockMs
+    ).active;
     const limitCheck = validateMenuItemLimit(
       shopExistingItems,
       data.menuType,
@@ -850,6 +884,11 @@ export default function App() {
     try {
       const canonicalId =
         data.id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const createdAt = data.createdAt || new Date().toISOString();
+      const expiresAt =
+        data.menuType === 'WEEKLY'
+          ? data.expiresAt || computeWeeklyMenuExpiry(createdAt)
+          : undefined;
       const fullPayload: MenuItem = {
         ...data,
         id: canonicalId,
@@ -859,7 +898,8 @@ export default function App() {
         shopRegion: ownerShop?.region || data.shopRegion || '',
         shopCity: ownerShop?.city || data.shopCity || '',
         country: ownerShop?.country || data.country || '',
-        createdAt: data.createdAt || new Date().toISOString(),
+        createdAt,
+        ...(expiresAt ? { expiresAt } : {}),
       };
 
       const targetShop = ownerShop || allKnownShops.find((s) => s.id === targetShopId) || null;
@@ -892,7 +932,10 @@ export default function App() {
     const targetMenuType = data.menuType || existing?.menuType;
 
     if (targetShopId && targetMenuType) {
-      const shopExistingItems = ownerMenuItems.filter((m) => m.shopId === targetShopId);
+      const shopExistingItems = partitionWeeklyMenuItems(
+        ownerMenuItems.filter((m) => m.shopId === targetShopId),
+        expiryClockMs
+      ).active;
       const limitCheck = validateMenuItemLimit(
         shopExistingItems,
         targetMenuType,
@@ -906,10 +949,19 @@ export default function App() {
 
     try {
       const targetShop = ownerShop || allKnownShops.find((s) => s.id === targetShopId) || null;
+      const existingItem = existing || menuItems.find((m) => m.id === id) || allKnownItems.find((m) => m.id === id);
+      const nextExpiresAt = resolveMenuItemExpiryOnUpdate({
+        existingMenuType: existingItem?.menuType,
+        existingCreatedAt: existingItem?.createdAt,
+        existingExpiresAt: existingItem?.expiresAt,
+        nextMenuType: targetMenuType,
+        requestedExpiresAt: data.expiresAt,
+      });
       const payload = {
         ...data,
         ...(targetShopId ? { shopId: targetShopId } : {}),
         ...(targetShop?.name ? { shopName: targetShop.name } : {}),
+        expiresAt: nextExpiresAt || undefined,
       };
       await apiClient.updateMenuItem(id, payload, token, {
         user,
@@ -925,9 +977,11 @@ export default function App() {
       await firestoreService.updateMenuItem(id, payload).catch((fbErr) => {
         console.warn('Direct Firestore item update notice:', fbErr);
       });
-      const existingItem = existing || menuItems.find((m) => m.id === id) || allKnownItems.find((m) => m.id === id);
       if (data.image !== undefined && existingItem?.image && existingItem.image !== data.image) {
-        removeMenuItemImage(existingItem.image).catch(() => {});
+        const oldTargets = collectMenuItemMediaTargets(existingItem);
+        if (oldTargets.length > 0) {
+          deleteSupabaseStorageObjects(oldTargets).catch(() => {});
+        }
       }
       await Promise.all([loadOwnerData(), loadMenuItems()]);
     } catch (err) {
@@ -946,13 +1000,18 @@ export default function App() {
       setOwnerMenuItems((prev) => prev.filter((m) => m.id !== id));
       setMenuItems((prev) => prev.filter((m) => m.id !== id));
       setFirestoreItemsCache((prev) => prev.filter((m) => m.id !== id));
+      setAllBackendItemsCache((prev) => prev.filter((m) => m.id !== id));
+
+      const mediaTargets = collectMenuItemMediaTargets(existingItem);
 
       await Promise.all([
         apiClient.deleteMenuItem(id, token).catch(() => false),
         firestoreService.deleteMenuItem(id).catch((fbErr) => {
           console.warn('Direct Firestore item delete notice:', fbErr);
         }),
-        ...(existingItem?.image ? [removeMenuItemImage(existingItem.image).catch(() => {})] : []),
+        ...(mediaTargets.length > 0
+          ? [deleteSupabaseStorageObjects(mediaTargets).catch(() => {})]
+          : []),
       ]);
       await Promise.all([loadOwnerData(), loadMenuItems()]);
     } catch (err) {
@@ -1147,8 +1206,70 @@ export default function App() {
   );
 
   const allKnownItems = React.useMemo(
-    () => mergeUniqueMenuItems(allBackendItemsCache, menuItems, firestoreItemsCache, savedItems),
-    [allBackendItemsCache, menuItems, firestoreItemsCache, savedItems]
+    () =>
+      partitionWeeklyMenuItems(
+        mergeUniqueMenuItems(allBackendItemsCache, menuItems, firestoreItemsCache, savedItems),
+        expiryClockMs
+      ).active,
+    [allBackendItemsCache, menuItems, firestoreItemsCache, savedItems, expiryClockMs]
+  );
+
+  const activeOwnerMenuItems = React.useMemo(
+    () => partitionWeeklyMenuItems(ownerMenuItems, expiryClockMs).active,
+    [ownerMenuItems, expiryClockMs]
+  );
+
+  // Sweep expired 48h Weekly items from local state + trigger authoritative backend/storage purge when timer crosses 48h
+  useEffect(() => {
+    const expiredPool = partitionWeeklyMenuItems(
+      mergeUniqueMenuItems(
+        allBackendItemsCache,
+        menuItems,
+        firestoreItemsCache,
+        savedItems,
+        ownerMenuItems
+      ),
+      expiryClockMs
+    ).expired;
+    if (expiredPool.length === 0) return;
+
+    const expiredIds = new Set(expiredPool.map((i) => i.id));
+    setMenuItems((prev) => prev.filter((i) => !expiredIds.has(i.id)));
+    setOwnerMenuItems((prev) => prev.filter((i) => !expiredIds.has(i.id)));
+    setFirestoreItemsCache((prev) => prev.filter((i) => !expiredIds.has(i.id)));
+    setAllBackendItemsCache((prev) => prev.filter((i) => !expiredIds.has(i.id)));
+    setSavedItems((prev) => prev.filter((i) => !expiredIds.has(i.id)));
+
+    if (typeof fetch === 'function') {
+      void fetch('/api/menu-items/purge-expired', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: Array.from(expiredIds) }),
+      }).catch(() => {});
+    }
+    const mediaTargets = expiredPool.flatMap((m) => collectMenuItemMediaTargets(m));
+    if (mediaTargets.length > 0) {
+      void deleteSupabaseStorageObjects(mediaTargets).catch(() => {});
+    }
+    void Promise.all(
+      expiredPool.map((m) => firestoreService.deleteMenuItem(m.id).catch(() => {}))
+    );
+  }, [expiryClockMs]);
+
+  const unfilteredDisplayedShops = React.useMemo(
+    () =>
+      buildDisplayedShops(
+        shops,
+        firestoreShopsCache,
+        effectiveFollowedIds,
+        {
+          country: selectedCountry,
+          regionId: selectedRegionId,
+        },
+        allKnownItems,
+        expiryClockMs
+      ),
+    [shops, firestoreShopsCache, effectiveFollowedIds, selectedCountry, selectedRegionId, allKnownItems, expiryClockMs]
   );
 
   const displayedShops = React.useMemo(
@@ -1161,9 +1282,11 @@ export default function App() {
           country: selectedCountry,
           regionId: selectedRegionId,
         },
-        allKnownItems
+        allKnownItems,
+        expiryClockMs,
+        shopSearchQuery
       ),
-    [shops, firestoreShopsCache, effectiveFollowedIds, selectedCountry, selectedRegionId, allKnownItems]
+    [shops, firestoreShopsCache, effectiveFollowedIds, selectedCountry, selectedRegionId, allKnownItems, expiryClockMs, shopSearchQuery]
   );
 
   const followedShopsList = React.useMemo(
@@ -1172,8 +1295,15 @@ export default function App() {
   );
 
   const followedRowDishes = React.useMemo(
-    () => filterFollowedMenuItems(allKnownItems, effectiveFollowedIds, effectiveSavedIds, undefined, allKnownShops),
-    [allKnownItems, effectiveFollowedIds, effectiveSavedIds, allKnownShops]
+    () =>
+      filterFollowedMenuItems(
+        allKnownItems,
+        effectiveFollowedIds,
+        effectiveSavedIds,
+        { nowMs: expiryClockMs },
+        allKnownShops
+      ),
+    [allKnownItems, effectiveFollowedIds, effectiveSavedIds, allKnownShops, expiryClockMs]
   );
 
   const displayedMenuItems = React.useMemo(() => {
@@ -1188,6 +1318,7 @@ export default function App() {
           isVegetarian,
           isHalal,
           query: searchQuery,
+          nowMs: expiryClockMs,
         },
         allKnownShops
       );
@@ -1203,6 +1334,7 @@ export default function App() {
       query: searchQuery,
       followedIds: effectiveFollowedIds,
       sortSeed: !selectedShopId && currentTab === 'feed' ? feedSortSeed : undefined,
+      nowMs: expiryClockMs,
     });
   }, [
     currentTab,
@@ -1221,6 +1353,7 @@ export default function App() {
     isHalal,
     searchQuery,
     feedSortSeed,
+    expiryClockMs,
   ]);
 
   const allKnownDailySpecialPosts = React.useMemo(() => {
@@ -1246,9 +1379,41 @@ export default function App() {
     expiryClockMs,
   ]);
 
+  const regionCatalogItems = React.useMemo(
+    () =>
+      buildDisplayedMenuItems(menuItems, firestoreItemsCache, allKnownShops, effectiveSavedIds, {
+        country: selectedCountry,
+        regionId: selectedRegionId,
+        menuType: selectedMenuType,
+        category: selectedCategory,
+        isVegetarian,
+        isHalal,
+        nowMs: expiryClockMs,
+      }),
+    [
+      menuItems,
+      firestoreItemsCache,
+      allKnownShops,
+      effectiveSavedIds,
+      selectedCountry,
+      selectedRegionId,
+      selectedMenuType,
+      selectedCategory,
+      isVegetarian,
+      isHalal,
+      expiryClockMs,
+    ]
+  );
+
+  const didYouMeanQuery = React.useMemo(() => {
+    if (displayedMenuItems.length > 0 || !searchQuery.trim()) return null;
+    const pool = currentTab === 'following' ? allKnownItems : regionCatalogItems;
+    return getDidYouMeanSuggestion(searchQuery, pool, allKnownShops);
+  }, [displayedMenuItems.length, searchQuery, currentTab, allKnownItems, regionCatalogItems, allKnownShops]);
+
   const displayedSavedItems = React.useMemo(
-    () => filterSavedMenuItems(allKnownItems, effectiveSavedIds, allKnownShops),
-    [allKnownItems, effectiveSavedIds, allKnownShops]
+    () => filterSavedMenuItems(allKnownItems, effectiveSavedIds, allKnownShops, expiryClockMs),
+    [allKnownItems, effectiveSavedIds, allKnownShops, expiryClockMs]
   );
 
   // Scroll-triggered incremental pagination:
@@ -1287,7 +1452,7 @@ export default function App() {
   const paginatedShops = useInfiniteScrollLimit(
     displayedShops,
     PAGE_LIMITS.SHOPS,
-    `shops:${selectedCountry}:${selectedRegionId}`,
+    `shops:${selectedCountry}:${selectedRegionId}:${shopSearchQuery}`,
     isConsumerView && currentTab === 'shops'
   );
 
@@ -1550,7 +1715,7 @@ export default function App() {
             >
               <ShopDashboard
                 shop={ownerShop}
-                menuItems={ownerMenuItems}
+                menuItems={activeOwnerMenuItems}
                 dailySpecialPosts={ownerDailySpecialPosts}
                 activeSubTab={
                   (['shop_overview', 'shop_menus', 'shop_profile', 'shop_settings'].includes(currentTab)
@@ -1589,7 +1754,7 @@ export default function App() {
                     mergeUniqueMenuItems(firestoreItemsCache, allBackendItemsCache),
                     allKnownShops,
                     effectiveSavedIds,
-                    { shopId: activeDetailShop.id }
+                    { shopId: activeDetailShop.id, nowMs: expiryClockMs }
                   )}
                   dailySpecialPosts={allKnownDailySpecialPosts.filter((p) => p.shopId === activeDetailShop.id)}
                   onBack={() => {
@@ -1624,6 +1789,8 @@ export default function App() {
               onHalalToggle={() => setIsHalal(!isHalal)}
               selectedCategory={selectedCategory}
               onCategoryChange={setSelectedCategory}
+              items={regionCatalogItems}
+              shops={unfilteredDisplayedShops}
             />
 
             {/* Results Header with Current Region Indicator */}
@@ -1666,6 +1833,20 @@ export default function App() {
                 <p className="font-semibold text-sm text-stone-700 dark:text-stone-300">
                   {selectedRegionName} — {t.noDishesFound}
                 </p>
+                {didYouMeanQuery && (
+                  <p className="text-xs text-stone-600 dark:text-stone-300">
+                    {t.didYouMean}:{' '}
+                    <button
+                      type="button"
+                      data-testid="did-you-mean-btn"
+                      onClick={() => setSearchQuery(didYouMeanQuery)}
+                      className="font-bold text-amber-700 dark:text-amber-400 underline hover:text-amber-800 cursor-pointer"
+                    >
+                      {didYouMeanQuery}
+                    </button>
+                    ?
+                  </p>
+                )}
                 <p className="text-[11px] text-stone-500 dark:text-stone-400 max-w-sm mx-auto leading-relaxed">
                   {t.noDishesFoundDesc}
                 </p>
@@ -1702,6 +1883,7 @@ export default function App() {
                       onSelectItem={handleSelectItem}
                       onSelectShop={handleSelectShop}
                       onViewImage={setLightboxImage}
+                      searchQuery={searchQuery}
                     />
                   ))}
                 </div>
@@ -1860,6 +2042,8 @@ export default function App() {
                   onHalalToggle={() => setIsHalal(!isHalal)}
                   selectedCategory={selectedCategory}
                   onCategoryChange={setSelectedCategory}
+                  items={followedRowDishes}
+                  shops={followedShopsList}
                 />
 
                 {/* Grid of Dishes STRICTLY from followed shops */}
@@ -1899,6 +2083,7 @@ export default function App() {
                           onSelectItem={handleSelectItem}
                           onSelectShop={handleSelectShop}
                           onViewImage={setLightboxImage}
+                          searchQuery={searchQuery}
                         />
                       ))}
                     </div>
@@ -2011,16 +2196,54 @@ export default function App() {
               </button>
             </div>
 
+            <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/80 dark:border-stone-800/90 p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+              <div className="relative">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={shopSearchQuery}
+                  onChange={(e) => setShopSearchQuery(e.target.value)}
+                  placeholder={t.searchShopsPlaceholder}
+                  aria-label={t.searchShopsPlaceholder}
+                  data-testid="smart-shop-search-input"
+                  className="w-full pl-10 pr-9 py-2.5 text-xs sm:text-sm bg-stone-50/70 dark:bg-stone-800/80 border border-stone-200/80 dark:border-stone-700/80 rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-3 focus:ring-amber-500/20 focus:border-amber-500 focus:bg-white dark:focus:bg-stone-900 transition-all"
+                />
+                {shopSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setShopSearchQuery('')}
+                    aria-label="Clear shop search"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
             {displayedShops.length === 0 ? (
               <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 p-10 sm:p-12 text-center text-xs text-stone-400 space-y-3">
                 <Store className="w-10 h-10 mx-auto text-stone-300 dark:text-stone-600" />
                 <p className="font-semibold text-sm text-stone-700 dark:text-stone-300">
-                  No shops registered yet in {selectedRegionName}
+                  {shopSearchQuery.trim()
+                    ? `No kitchens found matching "${shopSearchQuery.trim()}" in ${selectedRegionName}`
+                    : `No shops registered yet in ${selectedRegionName}`}
                 </p>
                 <p className="text-[11px] text-stone-500 dark:text-stone-400 max-w-sm mx-auto leading-relaxed">
-                  Switch your location or register your own shop to be the first kitchen featured in this area.
+                  {shopSearchQuery.trim()
+                    ? 'Try a broader keyword, cuisine style, or dish name, or switch your region.'
+                    : 'Switch your location or register your own shop to be the first kitchen featured in this area.'}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  {shopSearchQuery.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setShopSearchQuery('')}
+                      className="px-4 py-2 bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 font-bold text-xs rounded-xl border border-stone-200 dark:border-stone-700 transition-transform active:scale-95 cursor-pointer"
+                    >
+                      {t.resetFilters}
+                    </button>
+                  )}
                   <button
                     onClick={openLocationModal}
                     className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-transform active:scale-95 inline-flex items-center gap-1.5 cursor-pointer"

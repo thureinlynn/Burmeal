@@ -9,10 +9,14 @@ import {
   initDb,
   getExpiredDailySpecialPostsFromDb,
   deleteDailySpecialPostFromDb,
+  getExpiredWeeklyMenuItemsFromDb,
+  deleteMenuItemCascadeFromDb,
+  isMediaTargetStillReferencedInDb,
 } from './src/server/db.js';
 import {
   syncShopToFirestore,
   syncMenuItemToFirestore,
+  getMenuItemFromFirestore,
   deleteMenuItemFromFirestore,
   syncDailySpecialToFirestore,
   deleteDailySpecialFromFirestore,
@@ -26,6 +30,13 @@ import {
   isDailySpecialExpired,
   validateDailySpecialInput,
 } from './src/utils/dailySpecialHelpers.js';
+import {
+  WEEKLY_MENU_TTL_MS,
+  collectMenuItemMediaTargets,
+  computeWeeklyMenuExpiry,
+  isWeeklyMenuItemExpired,
+  resolveMenuItemExpiryOnUpdate,
+} from './src/utils/weeklyMenuHelpers.js';
 import {
   buildSupabaseCoverPath,
   buildSupabaseMenuItemPath,
@@ -44,6 +55,7 @@ import {
   normalizeShopServiceBadges,
   serializeShopServiceBadges,
 } from './src/utils/shopServiceBadges.js';
+import { searchMenuItems } from './src/utils/smartSearch.js';
 
 initDb();
 
@@ -208,6 +220,21 @@ async function removeServerSupabaseImages(urlsOrPaths: Array<string | null | und
   }
 }
 
+async function removeUnreferencedServerSupabaseImages(
+  urlsOrPaths: Array<string | null | undefined>
+): Promise<number> {
+  const unreferenced = urlsOrPaths.filter((target): target is string => {
+    if (!target || typeof target !== 'string') return false;
+    const trimmed = target.trim();
+    if (!trimmed) return false;
+    if (isMediaTargetStillReferencedInDb(trimmed)) return false;
+    const extracted = extractDeletableSupabasePath(trimmed, SHOP_PROFILES_BUCKET);
+    if (extracted && isMediaTargetStillReferencedInDb(extracted)) return false;
+    return true;
+  });
+  return removeServerSupabaseImages(unreferenced);
+}
+
 async function cleanupExpiredDailySpecials() {
   try {
     const nowIso = new Date().toISOString();
@@ -215,23 +242,54 @@ async function cleanupExpiredDailySpecials() {
     if (expired.length === 0) return;
 
     const paths = expired.flatMap((row) => [row.image_storage_path, row.image]);
-    await removeServerSupabaseImages(paths);
-
     await Promise.all(
       expired.map(async (row) => {
         deleteDailySpecialPostFromDb(row.id);
         await deleteDailySpecialFromFirestore(row.id);
       })
     );
+    await removeUnreferencedServerSupabaseImages(paths);
   } catch (err) {
     console.warn('cleanupExpiredDailySpecials notice:', err);
   }
 }
 
-cleanupExpiredDailySpecials();
+let activeWeeklyCleanupPromise: Promise<void> | null = null;
+async function cleanupExpiredWeeklyMenuItems() {
+  if (activeWeeklyCleanupPromise) return activeWeeklyCleanupPromise;
+  activeWeeklyCleanupPromise = (async () => {
+    try {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const cutoff48hIso = new Date(nowMs - WEEKLY_MENU_TTL_MS).toISOString();
+      const expired = getExpiredWeeklyMenuItemsFromDb(nowIso, cutoff48hIso);
+      if (expired.length === 0) return;
+
+      const mediaTargets: string[] = [];
+      for (const row of expired) {
+        deleteMenuItemCascadeFromDb(row.id);
+        mediaTargets.push(...collectMenuItemMediaTargets(row));
+      }
+
+      await Promise.all([
+        removeUnreferencedServerSupabaseImages(mediaTargets),
+        ...expired.map((row) => deleteMenuItemFromFirestore(row.id)),
+      ]);
+    } catch (err) {
+      console.warn('cleanupExpiredWeeklyMenuItems notice:', err);
+    } finally {
+      activeWeeklyCleanupPromise = null;
+    }
+  })();
+  return activeWeeklyCleanupPromise;
+}
+
+void cleanupExpiredDailySpecials();
+void cleanupExpiredWeeklyMenuItems();
 setInterval(() => {
-  cleanupExpiredDailySpecials();
-}, 15 * 60 * 1000);
+  void cleanupExpiredDailySpecials();
+  void cleanupExpiredWeeklyMenuItems();
+}, 5 * 60 * 1000);
 
 const app = express();
 const PORT = 3000;
@@ -556,9 +614,9 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           INSERT INTO shops (
             id, owner_id, name, bio, cover_image, avatar_image, profile_image_url, status,
             cuisine_type, location_area, address, city, region, country, latitude, longitude,
-            facebook_url, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, service_badges, created_at
+            facebook_url, website, whatsapp_phone, viber_phone, line_id, phone_number, is_open, is_premium, operating_hours, service_badges, created_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           incomingShop.id,
           effectiveUserId,
@@ -577,6 +635,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           lat,
           lng,
           incomingShop.facebookUrl || '',
+          incomingShop.website || '',
           incomingShop.whatsappPhone || '',
           incomingShop.viberPhone || '',
           incomingShop.lineId || '',
@@ -592,7 +651,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           UPDATE shops
           SET owner_id = ?, name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
               status = ?, cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
-              latitude = ?, longitude = ?, facebook_url = ?, whatsapp_phone = ?, viber_phone = ?,
+              latitude = ?, longitude = ?, facebook_url = ?, website = ?, whatsapp_phone = ?, viber_phone = ?,
               line_id = ?, phone_number = ?, is_open = ?, is_premium = ?, operating_hours = ?, service_badges = ?
           WHERE id = ?
         `).run(
@@ -612,6 +671,7 @@ app.post('/api/auth/firebase-sync', (req: Request, res: Response) => {
           lat !== null ? lat : existingShop.latitude,
           lng !== null ? lng : existingShop.longitude,
           incomingShop.facebookUrl !== undefined ? incomingShop.facebookUrl : existingShop.facebook_url,
+          incomingShop.website !== undefined ? incomingShop.website : existingShop.website,
           incomingShop.whatsappPhone !== undefined ? incomingShop.whatsappPhone : existingShop.whatsapp_phone,
           incomingShop.viberPhone !== undefined ? incomingShop.viberPhone : existingShop.viber_phone,
           incomingShop.lineId !== undefined ? incomingShop.lineId : existingShop.line_id,
@@ -829,8 +889,9 @@ function buildRegionSqlClause(regionId?: string, country?: string): string {
 }
 
 // 5. Shops: List Approved Shops (with follow stats)
-app.get('/api/shops', (req: Request, res: Response) => {
+app.get('/api/shops', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     const statusFilter = req.query.status as string;
     const countryFilter = req.query.country as string;
@@ -890,6 +951,7 @@ app.get('/api/shops', (req: Request, res: Response) => {
       latitude: typeof s.latitude === 'number' ? s.latitude : undefined,
       longitude: typeof s.longitude === 'number' ? s.longitude : undefined,
       facebookUrl: s.facebook_url,
+      website: s.website,
       whatsappPhone: s.whatsapp_phone,
       viberPhone: s.viber_phone,
       lineId: s.line_id,
@@ -912,8 +974,9 @@ app.get('/api/shops', (req: Request, res: Response) => {
 });
 
 // 5b. Owner's Own Shop (including when closed)
-app.get('/api/owner/shop', (req: Request, res: Response) => {
+app.get('/api/owner/shop', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -950,6 +1013,7 @@ app.get('/api/owner/shop', (req: Request, res: Response) => {
       latitude: typeof shop.latitude === 'number' ? shop.latitude : undefined,
       longitude: typeof shop.longitude === 'number' ? shop.longitude : undefined,
       facebookUrl: shop.facebook_url,
+      website: shop.website,
       whatsappPhone: shop.whatsapp_phone,
       viberPhone: shop.viber_phone,
       lineId: shop.line_id,
@@ -970,8 +1034,9 @@ app.get('/api/owner/shop', (req: Request, res: Response) => {
 });
 
 // 6. Shop Detail
-app.get('/api/shops/:id', (req: Request, res: Response) => {
+app.get('/api/shops/:id', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     const shop = db.prepare(`
       SELECT s.*, u.email as owner_email,
@@ -1023,6 +1088,7 @@ app.get('/api/shops/:id', (req: Request, res: Response) => {
       latitude: typeof shop.latitude === 'number' ? shop.latitude : undefined,
       longitude: typeof shop.longitude === 'number' ? shop.longitude : undefined,
       facebookUrl: shop.facebook_url,
+      website: shop.website,
       whatsappPhone: shop.whatsapp_phone,
       viberPhone: shop.viber_phone,
       lineId: shop.line_id,
@@ -1079,6 +1145,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       latitude,
       longitude,
       facebookUrl,
+      website,
       whatsappPhone,
       viberPhone,
       lineId,
@@ -1135,7 +1202,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       SET name = ?, bio = ?, cover_image = ?, avatar_image = ?, profile_image_url = ?,
           cuisine_type = ?, location_area = ?, address = ?, city = ?, region = ?, country = ?,
           latitude = ?, longitude = ?,
-          facebook_url = ?, whatsapp_phone = ?, viber_phone = ?, line_id = ?, phone_number = ?,
+          facebook_url = ?, website = ?, whatsapp_phone = ?, viber_phone = ?, line_id = ?, phone_number = ?,
           is_open = ?, operating_hours = ?, service_badges = ?, is_premium = ?
       WHERE id = ?
     `).run(
@@ -1153,6 +1220,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
       nextLat,
       nextLng,
       facebookUrl !== undefined ? facebookUrl : shop.facebook_url,
+      website !== undefined ? website : shop.website,
       whatsappPhone !== undefined ? whatsappPhone : shop.whatsapp_phone,
       viberPhone !== undefined ? viberPhone : shop.viber_phone,
       lineId !== undefined ? lineId : shop.line_id,
@@ -1241,19 +1309,22 @@ app.patch('/api/admin/shops/:id/status', (req: Request, res: Response) => {
 });
 
 // 9. Menu Items: List with Filtering
-app.get('/api/menu-items', (req: Request, res: Response) => {
+app.get('/api/menu-items', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     const { shopId, menuType, category, isVegetarian, isHalal, query, feedType, country, regionId } = req.query;
-
     let sql = `
       SELECT m.*, s.name as shop_name, s.status as shop_status,
              s.country as shop_country, s.region as shop_region, s.city as shop_city,
+             s.location_area as shop_location_area, s.address as shop_address,
+             s.cuisine_type as shop_cuisine_type, s.service_badges as shop_service_badges,
              s.whatsapp_phone, s.viber_phone, s.line_id, s.facebook_url, s.phone_number
       FROM menu_items m
       JOIN shops s ON m.shop_id = s.id
       WHERE 1=1
     `;
+    const sqlParams: any[] = [];
 
     let isViewingOwnShop = false;
     if (shopId && user) {
@@ -1281,7 +1352,8 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
     }
 
     if (shopId) {
-      sql += ` AND m.shop_id = '${shopId}'`;
+      sql += ` AND m.shop_id = ?`;
+      sqlParams.push(String(shopId));
     }
 
     if (!shopId && feedType !== 'FOLLOWED') {
@@ -1289,13 +1361,15 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
     }
 
     if (menuType && menuType !== 'ALL') {
-      sql += ` AND m.menu_type = '${menuType}'`;
+      sql += ` AND m.menu_type = ?`;
+      sqlParams.push(String(menuType));
     } else if (menuType === 'ALL') {
       sql += ` AND m.menu_type IN ('WEEKLY', 'PERMANENT', 'GROCERY')`;
     }
 
     if (category && category !== 'ALL') {
-      sql += ` AND m.category = '${category}'`;
+      sql += ` AND m.category = ?`;
+      sqlParams.push(String(category));
     }
 
     if (isVegetarian === 'true') {
@@ -1306,14 +1380,40 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
       sql += ` AND m.is_halal = 1`;
     }
 
-    if (query) {
-      const cleanQ = (query as string).replace(/'/g, "''");
-      sql += ` AND (m.title LIKE '%${cleanQ}%' OR m.description LIKE '%${cleanQ}%' OR s.name LIKE '%${cleanQ}%' OR m.category LIKE '%${cleanQ}%' OR m.unit_label LIKE '%${cleanQ}%')`;
-    }
+    const applySmartQuery = (rawRows: any[], currentUserId?: string) => {
+      const formatted = formatMenuItems(rawRows, currentUserId);
+      const qStr = typeof query === 'string' ? query.trim() : '';
+      if (!qStr) return formatted;
+
+      const syntheticShops = Array.from(
+        new Map(
+          rawRows.map((r) => [
+            r.shop_id,
+            {
+              id: r.shop_id,
+              ownerId: '',
+              name: r.shop_name || '',
+              bio: '',
+              coverImage: '',
+              avatarImage: '',
+              status: r.shop_status || 'APPROVED',
+              cuisineType: r.shop_cuisine_type || '',
+              locationArea: r.shop_location_area || '',
+              address: r.shop_address || '',
+              city: r.shop_city || '',
+              region: r.shop_region || '',
+              country: r.shop_country || '',
+              serviceBadges: normalizeShopServiceBadges(r.shop_service_badges),
+              createdAt: '',
+            },
+          ])
+        ).values()
+      ) as any[];
+
+      return searchMenuItems(formatted as any[], qStr, syntheticShops).map((m) => m.item);
+    };
 
     // REQUIREMENT 2: Strict "Follow" Tab Feed Logic
-    // INCLUSION: Display ONLY the shops/pages that the logged-in user actively follows, along with their active menu items.
-    // EXCLUSION: Strictly block and filter out any shop or menu item that the user does NOT follow.
     if (feedType === 'FOLLOWED') {
       if (!user) {
         return res.json({
@@ -1334,12 +1434,12 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
         });
       }
 
-      const followedShopIds = followRows.map((r) => `'${r.shop_id}'`).join(',');
-      const followedSql = sql + ` AND m.shop_id IN (${followedShopIds}) ORDER BY m.created_at DESC`;
-      const items = db.prepare(followedSql).all() as any[];
+      const placeholders = followRows.map(() => '?').join(',');
+      const followedSql = sql + ` AND m.shop_id IN (${placeholders}) ORDER BY m.created_at DESC`;
+      const items = db.prepare(followedSql).all(...sqlParams, ...followRows.map((r) => r.shop_id)) as any[];
 
       return res.json({
-        items: formatMenuItems(items, user.id),
+        items: applySmartQuery(items, user.id),
         feedSource: 'FOLLOWED',
         followedCount,
       });
@@ -1347,10 +1447,10 @@ app.get('/api/menu-items', (req: Request, res: Response) => {
 
     // Standard Discover Feed
     sql += ` ORDER BY m.created_at DESC`;
-    const items = db.prepare(sql).all() as any[];
+    const items = db.prepare(sql).all(...sqlParams) as any[];
 
     return res.json({
-      items: formatMenuItems(items, user?.id),
+      items: applySmartQuery(items, user?.id),
       feedSource: 'DISCOVER',
       followedCount: 0,
     });
@@ -1378,6 +1478,7 @@ function formatMenuItems(items: any[], userId?: string) {
     title: m.title,
     description: m.description,
     image: m.image,
+    imageStoragePath: m.image_storage_path || undefined,
     price: m.price,
     category: m.category,
     menuType: m.menu_type,
@@ -1388,6 +1489,9 @@ function formatMenuItems(items: any[], userId?: string) {
     unitLabel: m.unit_label || undefined,
     stockStatus: m.stock_status || undefined,
     createdAt: m.created_at,
+    expiresAt:
+      m.expires_at ||
+      (m.menu_type === 'WEEKLY' ? computeWeeklyMenuExpiry(m.created_at) : undefined),
     contactLinks: {
       whatsappPhone: m.whatsapp_phone,
       viberPhone: m.viber_phone,
@@ -1402,6 +1506,7 @@ function formatMenuItems(items: any[], userId?: string) {
 // 10. Menu Item: Create (Shop Owner)
 app.post('/api/menu-items', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -1411,6 +1516,7 @@ app.post('/api/menu-items', async (req: Request, res: Response) => {
       title,
       description,
       image,
+      imageStoragePath,
       price,
       category,
       menuType,
@@ -1420,6 +1526,7 @@ app.post('/api/menu-items', async (req: Request, res: Response) => {
       availableDays,
       unitLabel,
       stockStatus,
+      expiresAt,
     } = req.body;
 
     if (!shopId || !title || price === undefined || !category || !menuType) {
@@ -1449,8 +1556,13 @@ app.post('/api/menu-items', async (req: Request, res: Response) => {
 
     if (isLimitedMenuType(menuType)) {
       const existingShopItems = db
-        .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
-        .all(shopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
+        .prepare('SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?')
+        .all(shopId) as Array<{
+        id: string;
+        menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY';
+        createdAt?: string;
+        expiresAt?: string;
+      }>;
       const limitCheck = validateMenuItemLimit(existingShopItems, menuType, itemId, Boolean(shop.is_premium));
       if (!limitCheck.allowed) {
         return res.status(409).json({
@@ -1464,24 +1576,39 @@ app.post('/api/menu-items', async (req: Request, res: Response) => {
     }
 
     let resolvedImage = image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+    let resolvedImageStoragePath: string | null =
+      typeof imageStoragePath === 'string' && imageStoragePath.trim()
+        ? imageStoragePath.trim()
+        : extractDeletableSupabasePath(resolvedImage, SHOP_PROFILES_BUCKET) || null;
     if (typeof image === 'string' && image.trim()) {
       const mirrored = await mirrorRemoteImageUrlToSupabase(image, 'menu-item', shopId);
       if (mirrored?.publicUrl) {
         resolvedImage = mirrored.publicUrl;
+        resolvedImageStoragePath = mirrored.storagePath;
       }
     }
 
     const now = new Date().toISOString();
+    const resolvedExpiresAt =
+      menuType === 'WEEKLY'
+        ? typeof expiresAt === 'string' && Number.isFinite(Date.parse(expiresAt))
+          ? new Date(Date.parse(expiresAt)).toISOString()
+          : computeWeeklyMenuExpiry(now)
+        : null;
 
     db.prepare(`
-      INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO menu_items (
+        id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+        is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       itemId,
       shopId,
       title,
       description || '',
       resolvedImage,
+      resolvedImageStoragePath,
       Number(price),
       category,
       menuType,
@@ -1491,7 +1618,8 @@ app.post('/api/menu-items', async (req: Request, res: Response) => {
       availableDays ? JSON.stringify(availableDays) : null,
       typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : null,
       typeof stockStatus === 'string' && stockStatus.trim() ? stockStatus.trim() : null,
-      now
+      now,
+      resolvedExpiresAt
     );
 
     const createdJoined = db.prepare(`
@@ -1515,6 +1643,7 @@ app.post('/api/menu-items', async (req: Request, res: Response) => {
 // 11. Menu Item: Update
 app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -1531,6 +1660,7 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
       title,
       description,
       image,
+      imageStoragePath,
       price,
       category,
       menuType,
@@ -1540,6 +1670,7 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
       availableDays,
       unitLabel,
       stockStatus,
+      expiresAt,
     } = req.body;
 
     if (!existing) {
@@ -1568,8 +1699,13 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
       const resolvedMenuType = menuType || 'WEEKLY';
       if (isLimitedMenuType(resolvedMenuType)) {
         const existingShopItems = db
-          .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
-          .all(targetShopId) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
+          .prepare('SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?')
+          .all(targetShopId) as Array<{
+          id: string;
+          menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY';
+          createdAt?: string;
+          expiresAt?: string;
+        }>;
         const limitCheck = validateMenuItemLimit(existingShopItems, resolvedMenuType, req.params.id, Boolean(shop.is_premium));
         if (!limitCheck.allowed) {
           return res.status(409).json({
@@ -1583,23 +1719,39 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
       }
 
       let resolvedUpsertImage = image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+      let resolvedUpsertImagePath: string | null =
+        typeof imageStoragePath === 'string' && imageStoragePath.trim()
+          ? imageStoragePath.trim()
+          : extractDeletableSupabasePath(resolvedUpsertImage, SHOP_PROFILES_BUCKET) || null;
       if (typeof image === 'string' && image.trim()) {
         const mirrored = await mirrorRemoteImageUrlToSupabase(image, 'menu-item', targetShopId);
         if (mirrored?.publicUrl) {
           resolvedUpsertImage = mirrored.publicUrl;
+          resolvedUpsertImagePath = mirrored.storagePath;
         }
       }
 
       const now = new Date().toISOString();
+      const resolvedUpsertExpiry =
+        resolvedMenuType === 'WEEKLY'
+          ? typeof expiresAt === 'string' && Number.isFinite(Date.parse(expiresAt))
+            ? new Date(Date.parse(expiresAt)).toISOString()
+            : computeWeeklyMenuExpiry(now)
+          : null;
+
       db.prepare(`
-        INSERT OR REPLACE INTO menu_items (id, shop_id, title, description, image, price, category, menu_type, is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO menu_items (
+          id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+          is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         req.params.id,
         targetShopId,
         title || 'Untitled Dish',
         description || '',
         resolvedUpsertImage,
+        resolvedUpsertImagePath,
         Number(price) || 0,
         category || 'Noodles & Broth',
         resolvedMenuType,
@@ -1609,12 +1761,18 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
         availableDays ? JSON.stringify(availableDays) : null,
         typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : null,
         typeof stockStatus === 'string' && stockStatus.trim() ? stockStatus.trim() : null,
-        now
+        now,
+        resolvedUpsertExpiry
       );
 
       const upsertedItem = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(req.params.id);
       if (upsertedItem) syncMenuItemToFirestore(upsertedItem, shop);
-      return res.json({ success: true, image: resolvedUpsertImage });
+      return res.json({
+        success: true,
+        image: resolvedUpsertImage,
+        imageStoragePath: resolvedUpsertImagePath || undefined,
+        expiresAt: resolvedUpsertExpiry || undefined,
+      });
     }
 
     const emailMatches =
@@ -1628,8 +1786,13 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
     const targetMenuType = menuType !== undefined ? menuType : existing.menu_type;
     if (isLimitedMenuType(targetMenuType)) {
       const existingShopItems = db
-        .prepare('SELECT id, menu_type as menuType FROM menu_items WHERE shop_id = ?')
-        .all(existing.shop_id) as Array<{ id: string; menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY' }>;
+        .prepare('SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?')
+        .all(existing.shop_id) as Array<{
+        id: string;
+        menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY';
+        createdAt?: string;
+        expiresAt?: string;
+      }>;
       const limitCheck = validateMenuItemLimit(existingShopItems, targetMenuType, existing.id, Boolean(existing.is_premium));
       if (!limitCheck.allowed) {
         return res.status(409).json({
@@ -1643,32 +1806,54 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
     }
 
     let resolvedUpdateImage = image;
+    let resolvedUpdateImagePath: string | null | undefined =
+      imageStoragePath !== undefined
+        ? typeof imageStoragePath === 'string' && imageStoragePath.trim()
+          ? imageStoragePath.trim()
+          : null
+        : undefined;
     if (typeof image === 'string' && image.trim()) {
       const mirrored = await mirrorRemoteImageUrlToSupabase(image, 'menu-item', existing.shop_id);
       if (mirrored?.publicUrl) {
         resolvedUpdateImage = mirrored.publicUrl;
+        resolvedUpdateImagePath = mirrored.storagePath;
+      } else if (resolvedUpdateImagePath === undefined) {
+        resolvedUpdateImagePath = extractDeletableSupabasePath(image, SHOP_PROFILES_BUCKET) || null;
       }
+    } else if (image === '' && resolvedUpdateImagePath === undefined) {
+      resolvedUpdateImagePath = null;
     }
+
+    const resolvedExpiresAt = resolveMenuItemExpiryOnUpdate({
+      existingMenuType: existing.menu_type,
+      existingCreatedAt: existing.created_at,
+      existingExpiresAt: existing.expires_at,
+      nextMenuType: targetMenuType,
+      requestedExpiresAt: expiresAt,
+      nowIso: new Date().toISOString(),
+    });
 
     db.prepare(`
       UPDATE menu_items
-      SET title = ?, description = ?, image = ?, price = ?,
+      SET title = ?, description = ?, image = ?, image_storage_path = ?, price = ?,
           category = ?, menu_type = ?, is_vegetarian = ?, is_halal = ?,
-          special_date = ?, available_days = ?, unit_label = ?, stock_status = ?
+          special_date = ?, available_days = ?, unit_label = ?, stock_status = ?, expires_at = ?
       WHERE id = ?
     `).run(
       title !== undefined ? title : existing.title,
       description !== undefined ? description : existing.description,
       resolvedUpdateImage !== undefined ? resolvedUpdateImage : existing.image,
+      resolvedUpdateImagePath !== undefined ? resolvedUpdateImagePath : existing.image_storage_path,
       price !== undefined ? Number(price) : existing.price,
       category !== undefined ? category : existing.category,
-      menuType !== undefined ? menuType : existing.menu_type,
+      targetMenuType,
       isVegetarian !== undefined ? (isVegetarian ? 1 : 0) : existing.is_vegetarian,
       isHalal !== undefined ? (isHalal ? 1 : 0) : existing.is_halal,
       specialDate !== undefined ? specialDate : existing.special_date,
       availableDays !== undefined ? JSON.stringify(availableDays) : existing.available_days,
       unitLabel !== undefined ? (typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : null) : existing.unit_label,
       stockStatus !== undefined ? (typeof stockStatus === 'string' && stockStatus.trim() ? stockStatus.trim() : null) : existing.stock_status,
+      resolvedExpiresAt,
       req.params.id
     );
 
@@ -1677,10 +1862,18 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
     if (updatedItem) syncMenuItemToFirestore(updatedItem, shop);
 
     if (resolvedUpdateImage !== undefined && existing.image && existing.image !== resolvedUpdateImage) {
-      void removeServerSupabaseImages([existing.image]);
+      await removeUnreferencedServerSupabaseImages(collectMenuItemMediaTargets(existing));
     }
 
-    return res.json({ success: true, image: resolvedUpdateImage });
+    return res.json({
+      success: true,
+      image: resolvedUpdateImage,
+      imageStoragePath:
+        resolvedUpdateImagePath !== undefined
+          ? resolvedUpdateImagePath || undefined
+          : existing.image_storage_path || undefined,
+      expiresAt: resolvedExpiresAt || undefined,
+    });
   } catch (err) {
     console.error('Error updating menu item:', err);
     return res.status(500).json({ error: 'Failed to update menu item' });
@@ -1688,7 +1881,7 @@ app.put('/api/menu-items/:id', async (req: Request, res: Response) => {
 });
 
 // 12. Menu Item: Delete
-app.delete('/api/menu-items/:id', (req: Request, res: Response) => {
+app.delete('/api/menu-items/:id', async (req: Request, res: Response) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
@@ -1701,7 +1894,10 @@ app.delete('/api/menu-items/:id', (req: Request, res: Response) => {
       WHERE m.id = ?
     `).get(req.params.id) as any;
 
-    if (!existing) return res.status(404).json({ error: 'Menu item not found' });
+    if (!existing) {
+      await deleteMenuItemFromFirestore(req.params.id);
+      return res.json({ success: true });
+    }
     const emailMatches =
       Boolean(existing.owner_email && user.email) &&
       existing.owner_email.toLowerCase() === user.email.toLowerCase();
@@ -1710,16 +1906,68 @@ app.delete('/api/menu-items/:id', (req: Request, res: Response) => {
       return res.status(403).json({ error: 'Unauthorized to delete this item.' });
     }
 
-    db.prepare('DELETE FROM menu_items WHERE id = ?').run(req.params.id);
-    deleteMenuItemFromFirestore(req.params.id);
-    if (existing.image) {
-      void removeServerSupabaseImages([existing.image]);
-    }
+    deleteMenuItemCascadeFromDb(req.params.id);
+    await Promise.all([
+      deleteMenuItemFromFirestore(req.params.id),
+      removeUnreferencedServerSupabaseImages(collectMenuItemMediaTargets(existing)),
+    ]);
 
     return res.json({ success: true });
   } catch (err) {
     console.error('Error deleting menu item:', err);
     return res.status(500).json({ error: 'Failed to delete menu item' });
+  }
+});
+
+// 12b. Menu Item: Purge Expired Weekly Items & Their Media (authoritatively verified against DB/Firestore)
+app.post('/api/menu-items/purge-expired', async (req: Request, res: Response) => {
+  try {
+    await cleanupExpiredWeeklyMenuItems();
+    const rawIds = Array.isArray(req.body?.ids)
+      ? req.body.ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 50)
+      : [];
+
+    if (rawIds.length === 0) {
+      return res.json({ success: true, purged: 0 });
+    }
+
+    const nowMs = Date.now();
+    const mediaTargets: string[] = [];
+    let purgedCount = 0;
+
+    for (const itemId of rawIds) {
+      const dbRow = db.prepare(`SELECT * FROM menu_items WHERE id = ?`).get(itemId) as any;
+      if (dbRow) {
+        const mapped = {
+          menuType: dbRow.menu_type,
+          createdAt: dbRow.created_at,
+          expiresAt: dbRow.expires_at,
+        };
+        if (isWeeklyMenuItemExpired(mapped, nowMs)) {
+          deleteMenuItemCascadeFromDb(itemId);
+          mediaTargets.push(...collectMenuItemMediaTargets(dbRow));
+          await deleteMenuItemFromFirestore(itemId);
+          purgedCount += 1;
+        }
+        continue;
+      }
+
+      const fsDoc = await getMenuItemFromFirestore(itemId);
+      if (fsDoc && isWeeklyMenuItemExpired(fsDoc, nowMs)) {
+        mediaTargets.push(...collectMenuItemMediaTargets(fsDoc));
+        await deleteMenuItemFromFirestore(itemId);
+        purgedCount += 1;
+      }
+    }
+
+    if (mediaTargets.length > 0) {
+      await removeUnreferencedServerSupabaseImages(mediaTargets);
+    }
+
+    return res.json({ success: true, purged: purgedCount });
+  } catch (err) {
+    console.error('Error purging expired weekly menu items:', err);
+    return res.status(500).json({ error: 'Failed to purge expired weekly menu items' });
   }
 });
 
@@ -1819,8 +2067,9 @@ app.post('/api/menu-items/:id/save', (req: Request, res: Response) => {
 });
 
 // 15. Saved Items List for Customer
-app.get('/api/saved-items', (req: Request, res: Response) => {
+app.get('/api/saved-items', async (req: Request, res: Response) => {
   try {
+    await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Please log in to view saved items.' });
 

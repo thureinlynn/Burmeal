@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MenuItem } from '../types';
 import { formatPrice } from '../utils/filter';
+import { buildHighlightedTextParts } from '../utils/smartSearch';
 import { useLanguage } from '../context/LanguageContext';
 import { useLocation } from '../context/LocationContext';
 import { Bookmark, Leaf, ShieldCheck, ArrowRight, Calendar, Clock, Package } from 'lucide-react';
@@ -16,6 +17,7 @@ interface MenuCardProps {
   onSelectItem: (item: MenuItem) => void;
   onSelectShop?: (shopId: string) => void;
   onViewImage?: (image: LightboxImageData) => void;
+  searchQuery?: string;
 }
 
 export const MenuCard: React.FC<MenuCardProps> = React.memo(({
@@ -24,6 +26,7 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
   onSelectItem,
   onSelectShop,
   onViewImage,
+  searchQuery,
 }) => {
   const { t } = useLanguage();
   const { selectedCountry } = useLocation();
@@ -198,11 +201,37 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
           </div>
 
           <h3 className="font-bold text-xs sm:text-sm text-stone-900 dark:text-stone-100 group-hover:text-amber-700 dark:group-hover:text-amber-400 transition-colors line-clamp-1 mb-1">
-            {item.title}
+            {searchQuery?.trim()
+              ? buildHighlightedTextParts(item.title, searchQuery).map((part, idx) =>
+                  part.highlighted ? (
+                    <mark
+                      key={idx}
+                      className="bg-amber-200/80 dark:bg-amber-500/30 text-inherit rounded-xs px-0.5 font-bold"
+                    >
+                      {part.text}
+                    </mark>
+                  ) : (
+                    <React.Fragment key={idx}>{part.text}</React.Fragment>
+                  )
+                )
+              : item.title}
           </h3>
 
           <p className="text-stone-600 dark:text-stone-400 text-[11px] sm:text-xs line-clamp-2 mb-2 leading-relaxed whitespace-pre-line">
-            {item.description}
+            {searchQuery?.trim()
+              ? buildHighlightedTextParts(item.description, searchQuery).map((part, idx) =>
+                  part.highlighted ? (
+                    <mark
+                      key={idx}
+                      className="bg-amber-200/80 dark:bg-amber-500/30 text-stone-900 dark:text-amber-100 rounded-xs px-0.5 font-semibold"
+                    >
+                      {part.text}
+                    </mark>
+                  ) : (
+                    <React.Fragment key={idx}>{part.text}</React.Fragment>
+                  )
+                )
+              : item.description}
           </p>
 
           {/* Schedule availability */}

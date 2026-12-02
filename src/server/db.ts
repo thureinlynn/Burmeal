@@ -51,6 +51,7 @@ export function initDb() {
       latitude REAL,
       longitude REAL,
       facebook_url TEXT,
+      website TEXT,
       whatsapp_phone TEXT,
       viber_phone TEXT,
       line_id TEXT,
@@ -69,6 +70,7 @@ export function initDb() {
       title TEXT NOT NULL,
       description TEXT NOT NULL,
       image TEXT NOT NULL,
+      image_storage_path TEXT,
       price REAL NOT NULL,
       category TEXT NOT NULL,
       menu_type TEXT NOT NULL CHECK(menu_type IN ('SPECIAL', 'WEEKLY', 'PERMANENT', 'GROCERY')),
@@ -79,6 +81,7 @@ export function initDb() {
       unit_label TEXT,
       stock_status TEXT,
       created_at TEXT NOT NULL,
+      expires_at TEXT,
       FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
     );
 
@@ -155,6 +158,9 @@ export function initDb() {
     if (!columnNames.includes('service_badges')) {
       db.prepare('ALTER TABLE shops ADD COLUMN service_badges TEXT').run();
     }
+    if (!columnNames.includes('website')) {
+      db.prepare('ALTER TABLE shops ADD COLUMN website TEXT').run();
+    }
   } catch (migErr) {
     console.error('Migration error:', migErr);
   }
@@ -170,6 +176,8 @@ export function initDb() {
     if (needsCheckUpgrade) {
       const hasUnitLabel = menuItemCols.includes('unit_label');
       const hasStockStatus = menuItemCols.includes('stock_status');
+      const hasImageStoragePath = menuItemCols.includes('image_storage_path');
+      const hasExpiresAt = menuItemCols.includes('expires_at');
       db.pragma('foreign_keys = OFF');
       try {
         const migrateMenuItemsTx = db.transaction(() => {
@@ -180,6 +188,7 @@ export function initDb() {
               title TEXT NOT NULL,
               description TEXT NOT NULL,
               image TEXT NOT NULL,
+              image_storage_path TEXT,
               price REAL NOT NULL,
               category TEXT NOT NULL,
               menu_type TEXT NOT NULL CHECK(menu_type IN ('SPECIAL', 'WEEKLY', 'PERMANENT', 'GROCERY')),
@@ -190,20 +199,24 @@ export function initDb() {
               unit_label TEXT,
               stock_status TEXT,
               created_at TEXT NOT NULL,
+              expires_at TEXT,
               FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
             );
           `);
           db.exec(`
             INSERT INTO menu_items_new (
-              id, shop_id, title, description, image, price, category, menu_type,
-              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at
+              id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
             )
             SELECT
-              id, shop_id, title, description, image, price, category, menu_type,
+              id, shop_id, title, description, image,
+              ${hasImageStoragePath ? 'image_storage_path' : 'NULL'},
+              price, category, menu_type,
               is_vegetarian, is_halal, special_date, available_days,
               ${hasUnitLabel ? 'unit_label' : 'NULL'},
               ${hasStockStatus ? 'stock_status' : 'NULL'},
-              created_at
+              created_at,
+              ${hasExpiresAt ? 'expires_at' : 'NULL'}
             FROM menu_items;
           `);
           db.exec(`DROP TABLE menu_items;`);
@@ -220,6 +233,31 @@ export function initDb() {
       if (!menuItemCols.includes('stock_status')) {
         db.prepare('ALTER TABLE menu_items ADD COLUMN stock_status TEXT').run();
       }
+      if (!menuItemCols.includes('image_storage_path')) {
+        db.prepare('ALTER TABLE menu_items ADD COLUMN image_storage_path TEXT').run();
+      }
+      if (!menuItemCols.includes('expires_at')) {
+        db.prepare('ALTER TABLE menu_items ADD COLUMN expires_at TEXT').run();
+      }
+    }
+
+    // Backfill expires_at for legacy WEEKLY menu items that lack it
+    const legacyWeeklyRows = db
+      .prepare(
+        `SELECT id, created_at FROM menu_items WHERE menu_type = 'WEEKLY' AND (expires_at IS NULL OR expires_at = '')`
+      )
+      .all() as Array<{ id: string; created_at: string }>;
+    if (legacyWeeklyRows.length > 0) {
+      const updateExpiryStmt = db.prepare(`UPDATE menu_items SET expires_at = ? WHERE id = ?`);
+      const backfillTx = db.transaction(() => {
+        for (const row of legacyWeeklyRows) {
+          const parsed = Date.parse(row.created_at);
+          const baseMs = Number.isFinite(parsed) ? parsed : Date.now();
+          const expIso = new Date(baseMs + 48 * 60 * 60 * 1000).toISOString();
+          updateExpiryStmt.run(expIso, row.id);
+        }
+      });
+      backfillTx();
     }
   } catch (menuMigErr) {
     console.error('menu_items migration error:', menuMigErr);
@@ -297,4 +335,68 @@ export function getExpiredDailySpecialPostsFromDb(nowIso: string): Array<{
 export function deleteDailySpecialPostFromDb(id: string): void {
   db.prepare(`DELETE FROM daily_special_posts WHERE id = ?`).run(id);
 }
+
+export function getExpiredWeeklyMenuItemsFromDb(
+  nowIso: string,
+  cutoff48hIso: string
+): Array<{
+  id: string;
+  image: string | null;
+  image_storage_path: string | null;
+}> {
+  try {
+    return db
+      .prepare(
+        `SELECT id, image, image_storage_path
+         FROM menu_items
+         WHERE menu_type = 'WEEKLY'
+           AND (
+             (expires_at IS NOT NULL AND expires_at != '' AND expires_at <= ?)
+             OR ((expires_at IS NULL OR expires_at = '') AND created_at <= ?)
+           )`
+      )
+      .all(nowIso, cutoff48hIso) as Array<{
+      id: string;
+      image: string | null;
+      image_storage_path: string | null;
+    }>;
+  } catch {
+    return [];
+  }
+}
+
+export function deleteMenuItemCascadeFromDb(id: string): void {
+  const tx = db.transaction(() => {
+    db.prepare(`DELETE FROM saved_items WHERE item_id = ?`).run(id);
+    db.prepare(`DELETE FROM menu_items WHERE id = ?`).run(id);
+  });
+  tx();
+}
+
+export function isMediaTargetStillReferencedInDb(targetUrlOrPath: string): boolean {
+  if (!targetUrlOrPath) return false;
+  try {
+    const inMenu = db
+      .prepare(
+        `SELECT 1 FROM menu_items WHERE image = ? OR image_storage_path = ? LIMIT 1`
+      )
+      .get(targetUrlOrPath, targetUrlOrPath);
+    if (inMenu) return true;
+    const inSpecials = db
+      .prepare(
+        `SELECT 1 FROM daily_special_posts WHERE image = ? OR image_storage_path = ? LIMIT 1`
+      )
+      .get(targetUrlOrPath, targetUrlOrPath);
+    if (inSpecials) return true;
+    const inShops = db
+      .prepare(
+        `SELECT 1 FROM shops WHERE cover_image = ? OR avatar_image = ? OR profile_image_url = ? LIMIT 1`
+      )
+      .get(targetUrlOrPath, targetUrlOrPath, targetUrlOrPath);
+    return Boolean(inShops);
+  } catch {
+    return false;
+  }
+}
+
 

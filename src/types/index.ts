@@ -39,6 +39,7 @@ export interface Shop {
   longitude?: number;
   // Contact & Direct ordering links
   facebookUrl?: string;
+  website?: string;
   whatsappPhone?: string; // e.g. "95912345678" -> https://wa.me/95912345678
   viberPhone?: string;    // e.g. "viber://chat?number=..."
   lineId?: string;        // e.g. "https://line.me/ti/p/~..." or LINE ID
@@ -64,6 +65,7 @@ export interface MenuItem {
   title: string;
   description: string;
   image: string;
+  imageStoragePath?: string;
   price: number;
   category: string;
   menuType: MenuType; // 'SPECIAL' | 'WEEKLY' | 'PERMANENT' | 'GROCERY'
@@ -76,6 +78,7 @@ export interface MenuItem {
   unitLabel?: string; // e.g. "500g pack", "1 bottle", "1 kg"
   stockStatus?: GroceryStockStatus;
   createdAt: string;
+  expiresAt?: string;
   isSaved?: boolean;
   contactLinks?: {
     whatsappPhone?: string;

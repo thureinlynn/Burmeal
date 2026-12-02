@@ -9,6 +9,7 @@ import {
   parseOsmNominatimResult,
   getShopProfileImage,
   normalizeExternalImageUrl,
+  normalizeWebsiteUrl,
   extractSupabaseStoragePath,
   extractDeletableSupabasePath,
   resolveImageMimeType,
@@ -118,6 +119,17 @@ test('normalizeExternalImageUrl cleans external website addresses, unwraps Googl
     'https://images.foodsite.com/hero.png'
   );
   assert.equal(normalizeExternalImageUrl('javascript:alert(1)'), '');
+});
+
+test('normalizeWebsiteUrl normalizes website domains and rejects unsafe or invalid URLs', () => {
+  assert.equal(normalizeWebsiteUrl('  "https://burmeal.com/menu"  '), 'https://burmeal.com/menu');
+  assert.equal(normalizeWebsiteUrl('mykitchen.com'), 'https://mykitchen.com/');
+  assert.equal(normalizeWebsiteUrl('http://shop.example.org/about'), 'http://shop.example.org/about');
+  assert.equal(normalizeWebsiteUrl('//partner.example.com'), 'https://partner.example.com/');
+  assert.equal(normalizeWebsiteUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeWebsiteUrl('data:text/html,hi'), null);
+  assert.equal(normalizeWebsiteUrl('   '), null);
+  assert.equal(normalizeWebsiteUrl('not a domain'), null);
 });
 
 test('extractSupabaseStoragePath extracts user-uploaded profile paths and protects regional covers', () => {

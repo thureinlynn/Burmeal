@@ -23,7 +23,10 @@ export const translations = {
     shopNavSettings: 'Settings',
 
     // Search & Filters
-    searchPlaceholder: 'Search dishes, groceries, shops...',
+    searchPlaceholder: 'Smart search dishes, descriptions, ingredients, shops...',
+    searchShopsPlaceholder: 'Search kitchens, cuisines, dishes served, or neighborhoods...',
+    didYouMean: 'Did you mean',
+    suggestedSearches: 'Smart Suggestions',
     allMenus: 'All Menu',
     allItems: 'All Item',
     dailySpecials: 'Daily Specials',
@@ -76,6 +79,7 @@ export const translations = {
     viberDirect: 'Viber Chat',
     lineDirect: 'LINE App',
     fbDirect: 'Facebook Page',
+    website: 'Website',
     phoneCall: 'Direct Call',
     noContactInfo: 'No direct contact links configured yet.',
 
@@ -137,7 +141,8 @@ export const translations = {
     saveChanges: 'Save Changes',
     createDish: 'Create Dish',
     deleteDish: 'Delete Dish',
-    menuItemLimitNotice: 'Weekly menu is limited to 6 items, Regular menu is limited to 10 items, and Grocery is limited to 20 items per shop (unlimited for Premium Shop).',
+    menuItemLimitNotice: 'Weekly menu is limited to 6 items (auto-removed with media after 48h), Regular menu is limited to 10 items, and Grocery is limited to 20 items per shop (unlimited for Premium Shop).',
+    weeklyMenu48hNotice: 'Weekly Menu items and their uploaded photos automatically expire and are removed after 48 hours.',
     menuLimitReached: 'Limit Reached',
     menuItemUploadPhoto: 'Upload Item Photo',
     menuItemEcoLimitHint: 'Eco storage limit: max 1.5 MB · JPG, PNG, WEBP (stored in Supabase)',
@@ -212,7 +217,10 @@ export const translations = {
     shopNavSettings: 'ဆက်တင်',
 
     // Search & Filters
-    searchPlaceholder: 'အစားအစာ၊ ကုန်ခြောက်နှင့် ဆိုင်အမည် ရှာဖွေပါ...',
+    searchPlaceholder: 'အစားအစာ၊ ပါဝင်ပစ္စည်း၊ ဖော်ပြချက်နှင့် ဆိုင်များ ရှာဖွေပါ...',
+    searchShopsPlaceholder: 'ဆိုင်အမည်၊ ဟင်းပွဲများ၊ အစားအစာအမျိုးအစားနှင့် မြို့နယ် ရှာဖွေပါ...',
+    didYouMean: 'ဆိုလိုသည်မှာ',
+    suggestedSearches: 'အကြံပြု ရှာဖွေမှုများ',
     allMenus: 'မီနူးအားလုံး',
     allItems: 'ပစ္စည်းအားလုံး',
     dailySpecials: 'ယနေ့အထူး',
@@ -265,6 +273,7 @@ export const translations = {
     viberDirect: 'Viber ဖြင့်ဆက်သွယ်မည်',
     lineDirect: 'LINE အကောင့်',
     fbDirect: 'Facebook စာမျက်နှာ',
+    website: 'ဝဘ်ဆိုဒ်',
     phoneCall: 'ဖုန်းခေါ်ဆိုမည်',
     noContactInfo: 'ဆက်သွယ်ရန်လင့်ခ်များ မထည့်ရသေးပါ။',
 
@@ -326,7 +335,8 @@ export const translations = {
     saveChanges: 'ပြင်ဆင်ချက်သိမ်းမည်',
     createDish: 'ဟင်းပွဲအသစ်ဖန်တီးမည်',
     deleteDish: 'ဖျက်မည်',
-    menuItemLimitNotice: 'အပတ်စဉ်မီနူးတွင် အများဆုံး ၆ ခု၊ ပုံမှန်မီနူးတွင် အများဆုံး ၁၀ ခုနှင့် ကုန်ခြောက်မီနူးတွင် အများဆုံး ၂၀ ခု ထည့်သွင်းနိုင်ပါသည် (Premium Shop တွင် အကန့်အသတ်မရှိ)။',
+    menuItemLimitNotice: 'အပတ်စဉ်မီနူးတွင် အများဆုံး ၆ ခု (၄၈ နာရီအကြာတွင် ပုံနှင့်တကွ အလိုအလျောက်ဖျက်သိမ်းသည်)၊ ပုံမှန်မီနူးတွင် အများဆုံး ၁၀ ခုနှင့် ကုန်ခြောက်မီနူးတွင် အများဆုံး ၂၀ ခု ထည့်သွင်းနိုင်ပါသည် (Premium Shop တွင် အကန့်အသတ်မရှိ)။',
+    weeklyMenu48hNotice: 'အပတ်စဉ်မီနူး ပစ္စည်းများနှင့် တင်ထားသောပုံများသည် ၄၈ နာရီအကြာတွင် အလိုအလျောက် သက်တမ်းကုန်ပြီး ဖျက်သိမ်းသွားမည်ဖြစ်ပါသည်။',
     menuLimitReached: 'အရေအတွက် ပြည့်ပါပြီ',
     menuItemUploadPhoto: 'ပစ္စည်းပုံတင်ရန် (Supabase)',
     menuItemEcoLimitHint: 'Eco ကန့်သတ်ချက် - အများဆုံး 1.5 MB · JPG, PNG, WEBP',

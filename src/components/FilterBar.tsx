@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { MenuType } from '../types';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { MenuItem, MenuType, Shop } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { FILTER_CATEGORIES } from '../utils/foodCategories';
 import { getCategoryLabel } from '../utils/i18n';
+import { getSmartSearchSuggestions, SmartSuggestion } from '../utils/smartSearch';
 import {
   Search,
   Leaf,
@@ -17,7 +18,6 @@ import {
   Coffee,
   Fish,
   Beef,
-  ChevronDown,
   ShoppingBag,
   Package,
   Sprout,
@@ -26,6 +26,9 @@ import {
   LayoutGrid,
   Sparkles,
   UtensilsCrossed,
+  Store,
+  Tag,
+  TrendingUp,
 } from 'lucide-react';
 
 interface FilterBarProps {
@@ -39,6 +42,8 @@ interface FilterBarProps {
   onHalalToggle: () => void;
   selectedCategory: string;
   onCategoryChange: (cat: string) => void;
+  items?: MenuItem[];
+  shops?: Shop[];
 }
 
 const CATEGORIES = FILTER_CATEGORIES;
@@ -97,34 +102,169 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onHalalToggle,
   selectedCategory,
   onCategoryChange,
+  items = [],
+  shops = [],
 }) => {
   const { lang, t } = useLanguage();
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+
+  const suggestions = useMemo(
+    () => (isSearchFocused ? getSmartSearchSuggestions(searchQuery, items, shops, 6) : []),
+    [isSearchFocused, searchQuery, items, shops]
+  );
+
+  useEffect(() => {
+    setActiveSuggestionIdx(-1);
+  }, [searchQuery, isSearchFocused]);
+
+  useEffect(() => {
+    const handleDocClick = (e: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+        setIsSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocClick);
+    return () => document.removeEventListener('mousedown', handleDocClick);
+  }, []);
+
+  const applySuggestion = (sug: SmartSuggestion) => {
+    onSearchChange(sug.text);
+    setIsSearchFocused(false);
+    setActiveSuggestionIdx(-1);
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isSearchFocused || suggestions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveSuggestionIdx((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveSuggestionIdx((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+    } else if (e.key === 'Enter' && activeSuggestionIdx >= 0 && suggestions[activeSuggestionIdx]) {
+      e.preventDefault();
+      applySuggestion(suggestions[activeSuggestionIdx]);
+    } else if (e.key === 'Escape') {
+      setIsSearchFocused(false);
+      setActiveSuggestionIdx(-1);
+    }
+  };
+
+  const showSuggestionsDropdown = isSearchFocused && suggestions.length > 0;
 
   return (
     <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/80 dark:border-stone-800/90 p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-colors relative z-40">
       <div className="space-y-3">
-        {/* Search Input */}
-        <div className="relative">
-          <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        {/* Smart Search Input with Instant Suggestions */}
+        <div className="relative" ref={searchContainerRef}>
+          <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
+            onFocus={() => setIsSearchFocused(true)}
+            onChange={(e) => {
+              onSearchChange(e.target.value);
+              if (!isSearchFocused) setIsSearchFocused(true);
+            }}
+            onKeyDown={handleSearchKeyDown}
             placeholder={t.searchPlaceholder}
+            aria-label={t.searchPlaceholder}
+            aria-expanded={showSuggestionsDropdown}
+            aria-autocomplete="list"
+            data-testid="smart-search-input"
             className={`w-full pl-10 pr-9 bg-stone-50/70 dark:bg-stone-800/80 border rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-3 focus:ring-amber-500/20 focus:border-amber-500 focus:bg-white dark:focus:bg-stone-900 transition-all duration-150 ${
               searchQuery.length > 0
-                ? 'py-3 sm:py-3.5 text-sm sm:text-base shadow-md border-amber-500 scale-[1.01] bg-white'
+                ? 'py-3 sm:py-3.5 text-sm sm:text-base shadow-md border-amber-500 bg-white dark:bg-stone-900'
                 : 'py-2 text-xs sm:text-sm shadow-2xs border-stone-200/80 dark:border-stone-700/80'
             }`}
           />
           {searchQuery && (
             <button
+              type="button"
               onClick={() => onSearchChange('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 p-0.5"
+              aria-label="Clear search"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 p-0.5 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          )}
+
+          {showSuggestionsDropdown && (
+            <div
+              role="listbox"
+              aria-label={t.suggestedSearches}
+              data-testid="smart-search-suggestions"
+              className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-2xl shadow-xl overflow-hidden z-50"
+            >
+              <div className="px-3.5 py-2 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3 h-3 text-amber-500" />
+                  <span>{t.suggestedSearches}</span>
+                </span>
+                <span className="hidden sm:inline text-[10px] text-stone-400">
+                  Use "exact" or -exclude
+                </span>
+              </div>
+              <div className="divide-y divide-stone-100/80 dark:divide-stone-800/80 max-h-88 overflow-y-auto">
+                {suggestions.map((sug, idx) => {
+                  const isActive = idx === activeSuggestionIdx;
+                  const kindLabel =
+                    sug.kind === 'dish'
+                      ? 'Dish'
+                      : sug.kind === 'shop'
+                      ? 'Shop'
+                      : sug.kind === 'category'
+                      ? 'Category'
+                      : sug.kind === 'keyword'
+                      ? 'Ingredient'
+                      : 'Popular';
+                  return (
+                    <button
+                      key={sug.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applySuggestion(sug);
+                      }}
+                      className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-amber-50 dark:bg-amber-950/50'
+                          : 'hover:bg-stone-50 dark:hover:bg-stone-800/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {sug.kind === 'shop' ? (
+                          <Store className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        ) : sug.kind === 'category' ? (
+                          <Tag className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        ) : sug.kind === 'trending' ? (
+                          <TrendingUp className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                        ) : (
+                          <Search className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                            {sug.text}
+                          </p>
+                          {sug.subtitle && (
+                            <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                              {sug.subtitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500 shrink-0">
+                        {kindLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
 

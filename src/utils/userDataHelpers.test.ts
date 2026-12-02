@@ -139,7 +139,7 @@ test('buildDisplayedShops and buildDisplayedMenuItems include Firestore-only sho
       menuType: 'WEEKLY',
       isVegetarian: false,
       isHalal: false,
-      createdAt: '2026-02-01T00:00:00.000Z',
+      createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
     },
   ];
 
@@ -328,4 +328,56 @@ test('hides closed shops and all of their items from public, followed, and saved
   assert.deepEqual(filterFollowedShops(reopenedShops, followedIds).map((s) => s.id), ['shop_mm_1', 'shop_jp_1']);
   assert.deepEqual(filterSavedMenuItems(items, savedIds, reopenedShops).map((i) => i.id), ['item_1', 'item_2']);
 });
+
+test('excludes expired (>48h) WEEKLY items from discover, shop count, following, and saved feeds while preserving PERMANENT/GROCERY', () => {
+  const nowMs = Date.parse('2026-12-05T12:00:00.000Z');
+  const activeWeekly: MenuItem = {
+    ...items[1],
+    id: 'w_active',
+    shopId: 'shop_jp_1',
+    menuType: 'WEEKLY',
+    createdAt: '2026-12-04T12:00:00.000Z',
+    expiresAt: '2026-12-06T12:00:00.000Z',
+  };
+  const expiredWeekly: MenuItem = {
+    ...items[1],
+    id: 'w_expired',
+    shopId: 'shop_jp_1',
+    menuType: 'WEEKLY',
+    createdAt: '2026-12-02T00:00:00.000Z',
+    expiresAt: '2026-12-04T00:00:00.000Z',
+  };
+  const oldRegular: MenuItem = {
+    ...items[1],
+    id: 'reg_old',
+    shopId: 'shop_jp_1',
+    menuType: 'PERMANENT',
+    createdAt: '2025-01-01T00:00:00.000Z',
+  };
+
+  const pool = [activeWeekly, expiredWeekly, oldRegular];
+  const openShops = [shops[0], { ...shops[1], isOpen: true }];
+  const savedSet = new Set(['w_active', 'w_expired', 'reg_old']);
+  const followedSet = new Set(['shop_jp_1']);
+
+  const displayed = buildDisplayedMenuItems(pool, [], openShops, savedSet, { nowMs });
+  assert.deepEqual(displayed.map((i) => i.id), ['w_active', 'reg_old']);
+
+  const shopList = buildDisplayedShops(
+    [openShops[1]],
+    [],
+    followedSet,
+    { country: 'Japan', regionId: 'JP-ALL' },
+    pool,
+    nowMs
+  );
+  assert.equal(shopList[0].itemCount, 2);
+
+  const followedFeed = filterFollowedMenuItems(pool, followedSet, savedSet, { menuType: 'ALL', nowMs }, openShops);
+  assert.deepEqual(followedFeed.map((i) => i.id), ['w_active', 'reg_old']);
+
+  const savedFeed = filterSavedMenuItems(pool, savedSet, openShops, nowMs);
+  assert.deepEqual(savedFeed.map((i) => i.id), ['w_active', 'reg_old']);
+});
+
 

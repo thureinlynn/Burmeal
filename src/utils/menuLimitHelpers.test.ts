@@ -192,3 +192,27 @@ test('allows editing existing items in-place when shop already has >6 legacy ite
   assert.equal(switchOutOfWeekly.allowed, true);
 });
 
+test('ignores expired WEEKLY (>48h) items when counting slots so owners get freed slots automatically', () => {
+  const nowMs = Date.parse('2026-12-05T12:00:00.000Z');
+  const activeTime = '2026-12-04T12:00:00.000Z';
+  const expiredTime = '2026-12-01T00:00:00.000Z';
+
+  const items = [
+    { id: 'w1', menuType: 'WEEKLY' as const, createdAt: activeTime },
+    { id: 'w2', menuType: 'WEEKLY' as const, createdAt: activeTime },
+    { id: 'w3', menuType: 'WEEKLY' as const, createdAt: activeTime },
+    { id: 'w4', menuType: 'WEEKLY' as const, createdAt: activeTime },
+    { id: 'w5', menuType: 'WEEKLY' as const, createdAt: activeTime },
+    { id: 'w6_expired', menuType: 'WEEKLY' as const, createdAt: expiredTime },
+  ];
+
+  // With one expired weekly item, active weekly count is 5 (not 6)
+  const summary = getMenuSlotSummary(items, false, nowMs);
+  assert.equal(summary.weeklyCount, 5);
+  assert.equal(summary.isWeeklyFull, false);
+
+  const countActive = countMenuItemsByType(items, 'WEEKLY', null, nowMs);
+  assert.equal(countActive, 5);
+});
+
+

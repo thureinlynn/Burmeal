@@ -172,6 +172,7 @@ export function buildNewShopForOwner(
     region: formData.region?.trim() || `${city} Region`,
     country,
     facebookUrl: '',
+    website: '',
     whatsappPhone: '',
     viberPhone: '',
     lineId: '',

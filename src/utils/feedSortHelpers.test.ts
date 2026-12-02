@@ -77,6 +77,7 @@ const sampleItems: MenuItem[] = [
     isVegetarian: false,
     isHalal: false,
     createdAt: '2026-01-01T01:00:00.000Z',
+    expiresAt: '2099-01-01T00:00:00.000Z',
   },
   {
     id: 'a3',
@@ -147,6 +148,7 @@ const sampleItems: MenuItem[] = [
     isVegetarian: true,
     isHalal: true,
     createdAt: '2026-01-03T01:00:00.000Z',
+    expiresAt: '2099-01-01T00:00:00.000Z',
   },
 ];
 

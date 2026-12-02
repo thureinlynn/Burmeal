@@ -2,6 +2,8 @@ import { MenuItem, MenuType, Shop } from '../types';
 import { filterMenuItems, matchesRegionFilter } from './filter';
 import { filterOutSeededMockMenuItems, filterOutSeededMockShops } from './mockCleanup';
 import { sortHomeFeedMenuItems } from './feedSortHelpers';
+import { isWeeklyMenuItemExpired } from './weeklyMenuHelpers';
+import { searchShops } from './smartSearch';
 
 export function mergeUniqueIds(...lists: Array<Iterable<string> | undefined | null>): string[] {
   const seen = new Set<string>();
@@ -74,7 +76,9 @@ export function buildDisplayedShops(
   firestoreShops: Shop[],
   followedIds: Set<string>,
   regionFilter?: { country?: string; regionId?: string },
-  allItems: MenuItem[] = []
+  allItems: MenuItem[] = [],
+  nowMs: number = Date.now(),
+  query?: string
 ): Shop[] {
   // Firestore overrides matching SQLite shop records so online edits (including closing a shop) always take precedence
   const merged = filterOutSeededMockShops(mergeUniqueShops(backendShops, firestoreShops)).filter((s) => {
@@ -84,16 +88,22 @@ export function buildDisplayedShops(
     return matchesRegionFilter(s, regionFilter?.regionId, regionFilter?.country);
   });
   const itemCounts = new Map<string, number>();
+  const activeItems: MenuItem[] = [];
   for (const item of allItems) {
-    if (item?.shopId) {
+    if (item?.shopId && !isWeeklyMenuItemExpired(item, nowMs)) {
       itemCounts.set(item.shopId, (itemCounts.get(item.shopId) || 0) + 1);
+      activeItems.push(item);
     }
   }
   const withCounts = merged.map((s) => {
     const dynamicCount = itemCounts.get(s.id);
     return dynamicCount !== undefined ? { ...s, itemCount: dynamicCount } : s;
   });
-  return applyFollowStateToShops(withCounts, followedIds);
+  const withFollow = applyFollowStateToShops(withCounts, followedIds);
+  if (query && query.trim()) {
+    return searchShops(withFollow, query, activeItems).map((m) => m.item);
+  }
+  return withFollow;
 }
 
 export function buildDisplayedMenuItems(
@@ -113,9 +123,11 @@ export function buildDisplayedMenuItems(
     includeClosed?: boolean;
     followedIds?: Set<string>;
     sortSeed?: string;
+    nowMs?: number;
   }
 ): MenuItem[] {
   const shopMap = new Map(allShops.map((s) => [s.id, s]));
+  const nowMs = filters.nowMs ?? Date.now();
 
   // Merge backend and Firestore items first (Firestore overrides matching IDs) and enrich shop metadata
   const mergedRaw = mergeUniqueMenuItems(backendItems, firestoreItems).map((item) => {
@@ -146,6 +158,9 @@ export function buildDisplayedMenuItems(
   });
 
   const shopFiltered = mergedRaw.filter((item) => {
+    if (isWeeklyMenuItemExpired(item, nowMs)) {
+      return false;
+    }
     const shop = shopMap.get(item.shopId);
     if (shop && !filters.includeClosed && !isShopOpenForPublic(shop)) {
       return false;
@@ -169,18 +184,23 @@ export function buildDisplayedMenuItems(
     return true;
   });
 
-  const filtered = filterMenuItems(shopFiltered, {
-    shopId: filters.shopId || undefined,
-    menuType: filters.menuType,
-    category: filters.category,
-    isVegetarian: filters.isVegetarian,
-    isHalal: filters.isHalal,
-    query: filters.query,
-  });
+  const cleanCandidates = filterOutSeededMockMenuItems(shopFiltered);
+  const filtered = filterMenuItems(
+    cleanCandidates,
+    {
+      shopId: filters.shopId || undefined,
+      menuType: filters.menuType,
+      category: filters.category,
+      isVegetarian: filters.isVegetarian,
+      isHalal: filters.isHalal,
+      query: filters.query,
+    },
+    allShops
+  );
 
-  const cleaned = filterOutSeededMockMenuItems(filtered);
-  const savedApplied = applySaveStateToMenuItems(cleaned, savedIds);
-  if (!filters.shopId && filters.sortSeed) {
+  const savedApplied = applySaveStateToMenuItems(filtered, savedIds);
+  // Only apply discovery seed shuffle when no active search query is ranking relevance
+  if (!filters.shopId && filters.sortSeed && (!filters.query || !filters.query.trim())) {
     return sortHomeFeedMenuItems(savedApplied, {
       followedIds: filters.followedIds ?? new Set<string>(),
       shopsLookup: allShops,
@@ -210,50 +230,52 @@ export function filterFollowedMenuItems(
     isVegetarian?: boolean;
     isHalal?: boolean;
     query?: string;
+    nowMs?: number;
   },
   shopsLookup: Shop[] = []
 ): MenuItem[] {
-  const q = filters?.query?.trim().toLowerCase() || '';
+  const nowMs = filters?.nowMs ?? Date.now();
   const shopMap = new Map(shopsLookup.map((s) => [s.id, s]));
-  return allItems
-    .filter((item) => {
-      if (!followedIds.has(item.shopId)) return false;
-      const shop = shopMap.get(item.shopId);
-      if (shop && !isShopOpenForPublic(shop)) return false;
-      if (filters?.menuType === 'ALL') {
-        if (item.menuType !== 'WEEKLY' && item.menuType !== 'PERMANENT' && item.menuType !== 'GROCERY') {
-          return false;
-        }
-      } else if (filters?.menuType && item.menuType !== filters.menuType) {
-        return false;
-      }
-      if (filters?.category && filters.category !== 'ALL' && item.category !== filters.category) {
-        return false;
-      }
-      if (filters?.isVegetarian && !item.isVegetarian) return false;
-      if (filters?.isHalal && !item.isHalal) return false;
-      if (q) {
-        const hay = `${item.title} ${item.description || ''} ${item.shopName || ''} ${item.category || ''} ${item.unitLabel || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    })
-    .map((item) => ({
-      ...item,
-      isSaved: savedIds.has(item.id),
-    }));
+  const followedPool = allItems.filter((item) => {
+    if (isWeeklyMenuItemExpired(item, nowMs)) return false;
+    if (!followedIds.has(item.shopId)) return false;
+    const shop = shopMap.get(item.shopId);
+    if (shop && !isShopOpenForPublic(shop)) return false;
+    return true;
+  });
+
+  const filtered = filterMenuItems(
+    followedPool,
+    {
+      menuType: filters?.menuType as MenuType | 'ALL' | undefined,
+      category: filters?.category,
+      isVegetarian: filters?.isVegetarian,
+      isHalal: filters?.isHalal,
+      query: filters?.query,
+    },
+    shopsLookup
+  );
+
+  return filtered.map((item) => ({
+    ...item,
+    isSaved: savedIds.has(item.id),
+  }));
 }
 
 export function filterSavedMenuItems(
   allItems: MenuItem[],
   savedIds: Set<string>,
-  shopsLookup: Shop[] = []
+  shopsLookup: Shop[] = [],
+  nowMs: number = Date.now()
 ): MenuItem[] {
   const shopMap = new Map(shopsLookup.map((s) => [s.id, s]));
   const result = new Map<string, MenuItem>();
 
   for (const item of allItems) {
     if (savedIds.has(item.id)) {
+      if (isWeeklyMenuItemExpired(item, nowMs)) {
+        continue;
+      }
       const shop = shopMap.get(item.shopId);
       if (shop && !isShopOpenForPublic(shop)) {
         continue;

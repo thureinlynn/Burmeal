@@ -19,7 +19,48 @@ import {
   computeDailySpecialExpiry,
   partitionDailySpecialPosts,
 } from '../utils/dailySpecialHelpers';
-import { removeDailySpecialImage } from './supabaseClient';
+import {
+  collectMenuItemMediaTargets,
+  computeWeeklyMenuExpiry,
+  partitionWeeklyMenuItems,
+} from '../utils/weeklyMenuHelpers';
+import { deleteSupabaseStorageObjects, removeDailySpecialImage } from './supabaseClient';
+
+const recentlyPurgedWeeklyIds = new Set<string>();
+
+function purgeExpiredWeeklyItemsInBackground(expired: MenuItem[]): void {
+  const candidates = expired.filter((item) => item?.id && !recentlyPurgedWeeklyIds.has(item.id));
+  if (candidates.length === 0) return;
+  candidates.forEach((item) => recentlyPurgedWeeklyIds.add(item.id));
+
+  void (async () => {
+    const ids = candidates.map((c) => c.id);
+    if (typeof fetch === 'function') {
+      try {
+        await fetch('/api/menu-items/purge-expired', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids }),
+        });
+      } catch {
+        // Fallback cleanup continues below
+      }
+    }
+
+    await Promise.all(
+      candidates.map(async (exp) => {
+        const mediaTargets = collectMenuItemMediaTargets(exp);
+        if (mediaTargets.length > 0) {
+          await deleteSupabaseStorageObjects(mediaTargets).catch(() => {});
+        }
+        await Promise.all([
+          deleteDoc(doc(db, 'menu_items', exp.id)).catch(() => {}),
+          deleteDoc(doc(db, 'items', exp.id)).catch(() => {}),
+        ]);
+      })
+    );
+  })();
+}
 
 function normalizeEmail(email?: string | null): string {
   return email ? email.trim().toLowerCase() : '';
@@ -101,17 +142,21 @@ export const firestoreService = {
     };
   },
 
-  // 2. Subscribe to menu items with realtime updates
+  // 2. Subscribe to menu items with realtime updates (auto-excludes & purges expired 48h WEEKLY items)
   subscribeMenuItems(onUpdate: (items: MenuItem[]) => void): () => void {
     const colRef = collection(db, 'menu_items');
     return onSnapshot(
       colRef,
       (snapshot) => {
-        const items: MenuItem[] = [];
+        const rawItems: MenuItem[] = [];
         snapshot.forEach((docSnap) => {
-          items.push(docSnap.data() as MenuItem);
+          rawItems.push(docSnap.data() as MenuItem);
         });
-        onUpdate(items);
+        const { active, expired } = partitionWeeklyMenuItems(rawItems);
+        if (expired.length > 0) {
+          purgeExpiredWeeklyItemsInBackground(expired);
+        }
+        onUpdate(active);
       },
       (error) => {
         handleFirestoreError(error, OperationType.GET, 'menu_items');
@@ -410,10 +455,16 @@ export const firestoreService = {
   // 7. Create Menu Item in Firestore (both /menu_items and /items)
   async createMenuItem(item: MenuItem): Promise<MenuItem> {
     const itemId = item.id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const createdAt = item.createdAt || new Date().toISOString();
+    const expiresAt =
+      item.menuType === 'WEEKLY'
+        ? item.expiresAt || computeWeeklyMenuExpiry(createdAt)
+        : undefined;
     const fullItem = stripUndefined({
       ...item,
       id: itemId,
-      createdAt: item.createdAt || new Date().toISOString(),
+      createdAt,
+      ...(expiresAt ? { expiresAt } : {}),
     }) as MenuItem;
     try {
       await Promise.all([
@@ -429,7 +480,13 @@ export const firestoreService = {
 
   // 8. Update Menu Item in Firestore (both /menu_items and /items)
   async updateMenuItem(itemId: string, data: Partial<MenuItem>): Promise<void> {
-    const cleanData = stripUndefined(data);
+    const normalizedPayload: Record<string, any> = { ...data };
+    if (data.menuType && data.menuType !== 'WEEKLY') {
+      normalizedPayload.expiresAt = null;
+    } else if (data.menuType === 'WEEKLY' && !data.expiresAt) {
+      normalizedPayload.expiresAt = computeWeeklyMenuExpiry(data.createdAt);
+    }
+    const cleanData = stripUndefined(normalizedPayload);
     try {
       await Promise.all([
         setDoc(doc(db, 'menu_items', itemId), cleanData, { merge: true }),
@@ -605,11 +662,15 @@ export const firestoreService = {
     const q = query(collection(db, 'menu_items'), where('shopId', '==', shopId));
     try {
       const snap = await getDocs(q);
-      const list: MenuItem[] = [];
+      const rawList: MenuItem[] = [];
       snap.forEach((docSnap) => {
-        list.push(docSnap.data() as MenuItem);
+        rawList.push(docSnap.data() as MenuItem);
       });
-      return list;
+      const { active, expired } = partitionWeeklyMenuItems(rawList);
+      if (expired.length > 0) {
+        purgeExpiredWeeklyItemsInBackground(expired);
+      }
+      return active;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, 'menu_items');
       return [];
@@ -633,11 +694,15 @@ export const firestoreService = {
   async getAllMenuItems(): Promise<MenuItem[]> {
     try {
       const snap = await getDocs(collection(db, 'menu_items'));
-      const list: MenuItem[] = [];
+      const rawList: MenuItem[] = [];
       snap.forEach((docSnap) => {
-        list.push(docSnap.data() as MenuItem);
+        rawList.push(docSnap.data() as MenuItem);
       });
-      return list;
+      const { active, expired } = partitionWeeklyMenuItems(rawList);
+      if (expired.length > 0) {
+        purgeExpiredWeeklyItemsInBackground(expired);
+      }
+      return active;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, 'menu_items');
       return [];

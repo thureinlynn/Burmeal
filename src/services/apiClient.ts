@@ -1,5 +1,5 @@
 import { User, Shop, MenuItem, MenuType, DailySpecialPost } from '../types/index';
-import { matchesRegionFilter } from '../utils/filter';
+import { filterMenuItems, matchesRegionFilter } from '../utils/filter';
 import {
   applyDailySpecialPostUpdate,
   canCreateDailySpecialPost,
@@ -10,6 +10,13 @@ import {
   shouldRetryWithBackendSync,
 } from '../utils/dailySpecialHelpers';
 import { validateMenuItemLimit } from '../utils/menuLimitHelpers';
+import {
+  collectMenuItemMediaTargets,
+  computeWeeklyMenuExpiry,
+  partitionWeeklyMenuItems,
+  resolveMenuItemExpiryOnUpdate,
+} from '../utils/weeklyMenuHelpers';
+import { deleteSupabaseStorageObjects } from './supabaseClient';
 
 export interface BackendSyncContext {
   user?: User | null;
@@ -101,10 +108,26 @@ function getLocalDb(): DbState {
     return delta.updatedShops[s.id] ? { ...s, ...delta.updatedShops[s.id] } : s;
   }).concat(delta.customShops || []);
 
+  const { active: activeCustomMenuItems, expired: expiredCustomMenuItems } =
+    partitionWeeklyMenuItems(delta.customMenuItems || []);
+
+  if (expiredCustomMenuItems.length > 0) {
+    const expiredIds = new Set(expiredCustomMenuItems.map((m) => m.id));
+    saveLocalDelta({
+      ...delta,
+      customMenuItems: activeCustomMenuItems,
+      savedItems: (delta.savedItems || []).filter((s) => !expiredIds.has(s.itemId)),
+    });
+    const mediaTargets = expiredCustomMenuItems.flatMap((m) => collectMenuItemMediaTargets(m));
+    if (mediaTargets.length > 0) {
+      void deleteSupabaseStorageObjects(mediaTargets).catch(() => {});
+    }
+  }
+
   const deletedIds = new Set(delta.deletedMenuItemIds || []);
   const menuItems = BASE_MOCK_MENU_ITEMS.filter((m) => !deletedIds.has(m.id))
     .map((m) => (delta.updatedMenuItems[m.id] ? { ...m, ...delta.updatedMenuItems[m.id] } : m))
-    .concat(delta.customMenuItems || []);
+    .concat(activeCustomMenuItems);
 
   const users = [...BASE_MOCK_USERS, ...(delta.customUsers || [])];
 
@@ -113,7 +136,9 @@ function getLocalDb(): DbState {
     shops,
     menuItems,
     follows: delta.follows || DEFAULT_DELTA.follows,
-    savedItems: delta.savedItems || DEFAULT_DELTA.savedItems,
+    savedItems: (delta.savedItems || DEFAULT_DELTA.savedItems).filter((s) =>
+      menuItems.some((m) => m.id === s.itemId)
+    ),
   };
   return cachedState;
 }
@@ -140,6 +165,7 @@ function saveLocalDb(state: DbState) {
         s.longitude !== base.longitude ||
         s.phoneNumber !== base.phoneNumber ||
         s.facebookUrl !== base.facebookUrl ||
+        s.website !== base.website ||
         s.whatsappPhone !== base.whatsappPhone ||
         s.status !== base.status
       ) {
@@ -422,6 +448,7 @@ export const apiClient = {
     } catch {}
 
     // Client fallback
+    cachedState = null;
     const db = getLocalDb();
     const userId = getUserIdFromToken(token);
     const activeUser = userId ? db.users.find((u) => u.id === userId) : undefined;
@@ -437,7 +464,7 @@ export const apiClient = {
     );
     const closedShopIds = new Set(db.shops.filter((s) => s.isOpen === false).map((s) => s.id));
 
-    let items = [...db.menuItems];
+    let items = partitionWeeklyMenuItems([...db.menuItems]).active;
 
     if (!isAdminOrOwnerOfRequestedShop) {
       items = items.filter((i) => !closedShopIds.has(i.shopId));
@@ -474,14 +501,7 @@ export const apiClient = {
       items = items.filter((i) => i.isHalal);
     }
     if (params.query) {
-      const q = params.query.toLowerCase();
-      items = items.filter(
-        (i) =>
-          i.title.toLowerCase().includes(q) ||
-          i.description.toLowerCase().includes(q) ||
-          (i.shopName && i.shopName.toLowerCase().includes(q)) ||
-          (i.unitLabel && i.unitLabel.toLowerCase().includes(q))
-      );
+      items = filterMenuItems(items, { query: params.query }, db.shops);
     }
 
     const followedShopIds = userId
@@ -607,6 +627,12 @@ export const apiClient = {
       throw new Error(limitCheck.error);
     }
 
+    const createdAt = data.createdAt || new Date().toISOString();
+    const expiresAt =
+      resolvedMenuType === 'WEEKLY'
+        ? data.expiresAt || computeWeeklyMenuExpiry(createdAt)
+        : undefined;
+
     const newItem: MenuItem = {
       id: newId,
       shopId: resolvedShopId,
@@ -614,6 +640,7 @@ export const apiClient = {
       title: data.title || 'Untitled Dish',
       description: data.description || '',
       image: data.image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg',
+      imageStoragePath: data.imageStoragePath,
       price: typeof data.price === 'number' ? data.price : parseFloat(data.price as any) || 5.0,
       category: data.category || (resolvedMenuType === 'GROCERY' ? 'Dry Pantry & Spices' : 'Noodles & Broth'),
       menuType: resolvedMenuType,
@@ -623,7 +650,8 @@ export const apiClient = {
       availableDays: data.availableDays || (resolvedMenuType === 'WEEKLY' ? ['Mon', 'Wed', 'Fri'] : undefined),
       unitLabel: data.unitLabel,
       stockStatus: data.stockStatus,
-      createdAt: new Date().toISOString(),
+      createdAt,
+      ...(expiresAt ? { expiresAt } : {}),
       isSaved: false,
     };
 
@@ -671,10 +699,27 @@ export const apiClient = {
         }
 
         if (res.ok) {
+          const updatedRes = await res.json().catch(() => null);
           const db = getLocalDb();
           const idx = db.menuItems.findIndex((m) => m.id === id);
           if (idx !== -1) {
-            db.menuItems[idx] = { ...db.menuItems[idx], ...data };
+            const existing = db.menuItems[idx];
+            const nextExpiresAt = resolveMenuItemExpiryOnUpdate({
+              existingMenuType: existing.menuType,
+              existingCreatedAt: existing.createdAt,
+              existingExpiresAt: existing.expiresAt,
+              nextMenuType: data.menuType || existing.menuType,
+              requestedExpiresAt: updatedRes?.expiresAt ?? data.expiresAt,
+            });
+            db.menuItems[idx] = {
+              ...existing,
+              ...data,
+              ...(updatedRes?.image ? { image: updatedRes.image } : {}),
+              ...(updatedRes?.imageStoragePath !== undefined
+                ? { imageStoragePath: updatedRes.imageStoragePath }
+                : {}),
+              expiresAt: nextExpiresAt || undefined,
+            };
             saveLocalDb(db);
           }
           return true;
@@ -704,13 +749,29 @@ export const apiClient = {
       if (!limitCheck.allowed) {
         throw new Error(limitCheck.error);
       }
-      db.menuItems[idx] = { ...existing, ...data };
+      const nextExpiresAt = resolveMenuItemExpiryOnUpdate({
+        existingMenuType: existing.menuType,
+        existingCreatedAt: existing.createdAt,
+        existingExpiresAt: existing.expiresAt,
+        nextMenuType,
+        requestedExpiresAt: data.expiresAt,
+      });
+      if (data.image !== undefined && existing.image && existing.image !== data.image) {
+        void deleteSupabaseStorageObjects(collectMenuItemMediaTargets(existing)).catch(() => {});
+      }
+      db.menuItems[idx] = {
+        ...existing,
+        ...data,
+        expiresAt: nextExpiresAt || undefined,
+      };
       saveLocalDb(db);
       return true;
     }
 
     if (data.shopId) {
       const targetShop = db.shops.find((s) => s.id === data.shopId);
+      const nextMenuType = data.menuType || 'WEEKLY';
+      const createdAt = data.createdAt || new Date().toISOString();
       const upsertedItem: MenuItem = {
         id,
         shopId: data.shopId,
@@ -718,16 +779,21 @@ export const apiClient = {
         title: data.title || 'Untitled Dish',
         description: data.description || '',
         image: data.image || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg',
+        imageStoragePath: data.imageStoragePath,
         price: typeof data.price === 'number' ? data.price : parseFloat(data.price as any) || 0,
-        category: data.category || (data.menuType === 'GROCERY' ? 'Dry Pantry & Spices' : 'Noodles & Broth'),
-        menuType: data.menuType || 'WEEKLY',
+        category: data.category || (nextMenuType === 'GROCERY' ? 'Dry Pantry & Spices' : 'Noodles & Broth'),
+        menuType: nextMenuType,
         isVegetarian: Boolean(data.isVegetarian),
         isHalal: Boolean(data.isHalal),
         specialDate: data.specialDate,
         availableDays: data.availableDays,
         unitLabel: data.unitLabel,
         stockStatus: data.stockStatus,
-        createdAt: data.createdAt || new Date().toISOString(),
+        createdAt,
+        expiresAt:
+          nextMenuType === 'WEEKLY'
+            ? data.expiresAt || computeWeeklyMenuExpiry(createdAt)
+            : undefined,
         isSaved: false,
       };
       db.menuItems.unshift(upsertedItem);
@@ -738,6 +804,9 @@ export const apiClient = {
 
   // Delete menu item
   async deleteMenuItem(id: string, token?: string | null): Promise<boolean> {
+    const db = getLocalDb();
+    const existing = db.menuItems.find((m) => m.id === id);
+
     try {
       if (token) {
         await fetch(`/api/menu-items/${id}`, {
@@ -747,7 +816,13 @@ export const apiClient = {
       }
     } catch {}
 
-    const db = getLocalDb();
+    if (existing) {
+      const targets = collectMenuItemMediaTargets(existing);
+      if (targets.length > 0) {
+        void deleteSupabaseStorageObjects(targets).catch(() => {});
+      }
+    }
+
     db.menuItems = db.menuItems.filter((m) => m.id !== id);
     db.savedItems = db.savedItems.filter((s) => s.itemId !== id);
     saveLocalDb(db);
@@ -770,13 +845,14 @@ export const apiClient = {
       }
     } catch {}
 
+    cachedState = null;
     const db = getLocalDb();
     const userId = getUserIdFromToken(token);
     if (!userId) return [];
 
     const savedIds = db.savedItems.filter((s) => s.customerId === userId).map((s) => s.itemId);
     const closedShopIds = new Set(db.shops.filter((s) => s.isOpen === false).map((s) => s.id));
-    return db.menuItems
+    return partitionWeeklyMenuItems(db.menuItems).active
       .filter((m) => savedIds.includes(m.id) && !closedShopIds.has(m.shopId))
       .map((m) => {
         const s = db.shops.find((shp) => shp.id === m.shopId);
