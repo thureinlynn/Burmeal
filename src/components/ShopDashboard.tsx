@@ -1225,21 +1225,32 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         const hasPhone = Boolean(phoneNumber || shop.phoneNumber);
         const activeChannelsCount = [hasWa, hasViber, hasPhone, hasFb, hasWebsite].filter(Boolean).length;
 
+        const activeCoverSrc = resolveCoverDesign(shop.coverImage, shop.country, shop.region);
+
         return (
           <div className="space-y-6">
-            {/* 1. Warm Orange Welcome Banner with Verified Storefront Badge & Watermark */}
-            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#EA580C] via-[#E05306] to-[#C2410C] p-6 sm:p-8 text-white shadow-sm">
+            {/* 1. Light Orange Blurry Background Welcome Banner with Shop Cover Image */}
+            <div className="relative overflow-hidden rounded-3xl p-6 sm:p-8 text-stone-900 dark:text-stone-100 shadow-sm bg-orange-100/90 dark:bg-orange-950/40 border border-orange-200/60 dark:border-orange-800/50">
+              <div className="absolute inset-0">
+                <img
+                  src={activeCoverSrc}
+                  alt={shop.name}
+                  className="w-full h-full object-cover filter blur-lg scale-110 opacity-30"
+                  referrerPolicy="no-referrer"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-orange-100/95 via-amber-100/90 to-orange-200/95 dark:from-orange-950/85 dark:via-stone-950/85 dark:to-orange-950/85 backdrop-blur-md" />
+              </div>
               <div className="relative z-10 max-w-3xl">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-xs text-white text-xs font-semibold border border-white/20">
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-600/20 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-xs font-semibold border border-amber-600/30">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                   <span>Verified Storefront</span>
                 </div>
 
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white mt-3.5 font-display">
+                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-stone-900 dark:text-stone-100 mt-3.5 font-display">
                   Welcome to {shop.name}
                 </h1>
 
-                <p className="text-white/95 text-xs sm:text-sm mt-2 leading-relaxed max-w-2xl font-medium">
+                <p className="text-stone-700 dark:text-stone-300 text-xs sm:text-sm mt-2 leading-relaxed max-w-2xl font-medium">
                   Post 1 active 48-hour Daily Special update, manage Weekly Menu, Regular Menu dishes, and Grocery marketplace items, and connect directly with customers in your region.
                 </p>
 
@@ -1249,10 +1260,10 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     onClick={openDailySpecialModal}
                     disabled={!canPostDailySpecial}
                     title={canPostDailySpecial ? t.dailySpecialButton : t.dailySpecialLimitReached}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors shadow-xs whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-sm whitespace-nowrap shrink-0 ${
                       canPostDailySpecial
-                        ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800 dark:border dark:border-stone-700 active:scale-98 cursor-pointer'
-                        : 'bg-stone-200/80 dark:bg-stone-900/70 text-stone-500 dark:text-stone-400 dark:border dark:border-stone-700 opacity-75 cursor-not-allowed'
+                        ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800 active:scale-98 cursor-pointer'
+                        : 'bg-stone-200/90 dark:bg-stone-900/80 text-stone-500 dark:text-stone-400 border border-stone-300 dark:border-stone-700 opacity-75 cursor-not-allowed'
                     }`}
                   >
                     <Megaphone className="w-4 h-4 text-rose-600 dark:text-rose-400" />
@@ -1269,16 +1280,16 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                         ? `${t.menuLimitReached} — Upgrade to Premium Shop`
                         : t.addNewDish
                     }
-                    className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors backdrop-blur-xs border whitespace-nowrap shrink-0 cursor-pointer active:scale-98 ${
+                    className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all shadow-md border whitespace-nowrap shrink-0 cursor-pointer active:scale-98 ${
                       slotSummary.areAllFull
-                        ? 'bg-stone-950/60 hover:bg-stone-950/80 text-amber-200 border-amber-300/40'
-                        : 'bg-white/20 dark:bg-stone-950/35 hover:bg-white/30 dark:hover:bg-stone-950/55 text-white border-white/20 dark:border-stone-300/20'
+                        ? 'bg-stone-950 text-amber-200 border-amber-400'
+                        : 'bg-amber-600 hover:bg-amber-700 text-white border-amber-500'
                     }`}
                   >
                     {slotSummary.areAllFull ? (
                       <Crown className="w-4 h-4 text-amber-300" />
                     ) : (
-                      <Plus className="w-4 h-4 text-current" />
+                      <Plus className="w-4 h-4 text-white" />
                     )}
                     <span>
                       {slotSummary.areAllFull ? `${t.addNewDish} (Limit Full)` : `+${t.addNewDish}`}
@@ -1288,7 +1299,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => openCreateModal('GROCERY', true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-green-700/95 hover:bg-green-800 text-white font-semibold text-xs sm:text-sm transition-colors border border-green-400/40 active:scale-98 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-xs sm:text-sm transition-all border border-green-600 active:scale-98 cursor-pointer whitespace-nowrap shrink-0 shadow-md"
                   >
                     <ShoppingBag className="w-4 h-4 text-white" />
                     <span>+Grocery Item ({groceryItems.length}/{slotSummary.groceryMax === Infinity ? '∞' : slotSummary.groceryMax})</span>
@@ -1297,7 +1308,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => onVisitShop && onVisitShop(shop.id)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/20 dark:bg-stone-950/35 hover:bg-white/30 dark:hover:bg-stone-950/55 text-white font-semibold text-xs sm:text-sm transition-colors backdrop-blur-xs border border-white/20 dark:border-stone-300/20 active:scale-98 cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-stone-900 dark:bg-stone-800 hover:bg-stone-800 dark:hover:bg-stone-700 text-white font-bold text-xs sm:text-sm transition-all border border-stone-700 dark:border-stone-600 active:scale-98 cursor-pointer whitespace-nowrap shrink-0 shadow-md"
                   >
                     <Eye className="w-4 h-4 text-white" />
                     <span>View Public Storefront</span>

@@ -50,11 +50,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/85 dark:bg-stone-950/90 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800 shadow-[0_4px_16px_rgba(0,0,0,0.03)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.4)] transition-colors">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative">
+    <header className="sticky top-0 z-40 bg-gradient-to-r from-orange-400/50 via-yellow-300/40 to-red-400/45 dark:from-orange-950/75 dark:via-amber-950/65 dark:to-red-950/80 backdrop-blur-xl backdrop-saturate-150 border-b border-white/55 dark:border-red-400/20 shadow-[0_6px_24px_rgba(234,88,12,0.12)] dark:shadow-[0_6px_24px_rgba(0,0,0,0.45)] transition-colors">
+      {/* Iridescent Orange-Yellow-Red Frosted Glass Mix Overlay */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 overflow-hidden pointer-events-none bg-[radial-gradient(ellipse_at_12%_20%,rgba(250,204,21,0.34),transparent_52%),radial-gradient(ellipse_at_50%_65%,rgba(249,115,22,0.28),transparent_58%),radial-gradient(ellipse_at_90%_25%,rgba(239,68,68,0.32),transparent_54%)] dark:bg-[radial-gradient(ellipse_at_12%_20%,rgba(245,158,11,0.18),transparent_52%),radial-gradient(ellipse_at_50%_65%,rgba(234,88,12,0.24),transparent_58%),radial-gradient(ellipse_at_90%_25%,rgba(239,68,68,0.30),transparent_54%)]"
+      >
+        <div className="absolute inset-0 bg-gradient-to-b from-white/40 via-white/10 to-transparent dark:from-white/10 dark:via-transparent dark:to-transparent" />
+      </div>
+
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
         {/* Liquid Glass Prismatic Specular Top Sheen */}
-        <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/90 dark:via-amber-500/20 to-transparent pointer-events-none" />
-        <div className="absolute inset-x-8 -bottom-px h-px bg-gradient-to-r from-transparent via-amber-500/20 dark:via-amber-400/10 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/90 dark:via-red-400/30 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-8 -bottom-px h-px bg-gradient-to-r from-transparent via-orange-500/25 dark:via-red-400/20 to-transparent pointer-events-none" />
 
         <div className="flex items-center justify-between gap-1.5 sm:gap-3 h-16 min-w-0">
           {/* Zone 1: Brand Wordmark + Location Selector */}
@@ -65,7 +73,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <div className="w-7 h-7 sm:w-9 sm:h-9 flex items-center justify-center group-hover:scale-105 transition-transform shrink-0">
                 <img
-                  src="/assets/aistudio/Gemini_Generated_Image_seoyymseoyymseoy_d7564f40.png"
+                  src={
+                    theme === 'dark'
+                      ? '/assets/aistudio/Gemini_Generated_Image_tilhbdtilhbdtilh_33ec15b2.png'
+                      : '/assets/aistudio/Gemini_Generated_Image_seoyymseoyymseoy_d7564f40.png'
+                  }
                   alt="BurMeal Sacred Lacquer Hsun-ok Stupa Logo"
                   className="w-full h-full object-contain filter drop-shadow-xs"
                 />
@@ -90,82 +102,21 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Zone 2: Navigation Links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-5 text-xs sm:text-sm font-medium text-stone-600 dark:text-stone-300">
+          <nav className="hidden md:flex items-center gap-5 text-xs sm:text-sm font-medium text-stone-800 dark:text-stone-100">
             {user?.role !== 'SHOP_OWNER' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('feed')}
-                  className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                    currentTab === 'feed' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
-                  }`}
-                >
-                  {t.navFeed}
-                  <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
-                      currentTab === 'feed' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
-                    }`}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('following')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                    currentTab === 'following' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
-                  }`}
-                >
-                  <Heart className="w-3.5 h-3.5 text-rose-500" />
-                  <span>{t.navFollowing}</span>
-                  {hasFollowedShops && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5"></span>
-                  )}
-                  <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
-                      currentTab === 'following' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
-                    }`}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('shops')}
-                  className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                    currentTab === 'shops' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
-                  }`}
-                >
-                  {t.navShops}
-                  <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
-                      currentTab === 'shops' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
-                    }`}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('saved')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                    currentTab === 'saved' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
-                  }`}
-                >
-                  <Bookmark className="w-3.5 h-3.5" />
-                  <span>{t.navSaved}</span>
-                  <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
-                      currentTab === 'saved' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
-                    }`}
-                  />
-                </button>
                 {user && (
                   <button
                     type="button"
                     onClick={() => onSelectTab('profile')}
-                    className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                      currentTab === 'profile' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
+                    className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                      currentTab === 'profile' ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
                     }`}
                   >
                     <User className="w-3.5 h-3.5" />
                     <span>{t.navProfile}</span>
                     <span
-                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
+                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
                         currentTab === 'profile' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                       }`}
                     />
@@ -174,14 +125,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTab('settings')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                    currentTab === 'settings' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
+                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                    currentTab === 'settings' ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
                   }`}
                 >
                   <SettingsIcon className="w-3.5 h-3.5" />
                   <span>{t.navSettings}</span>
                   <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
+                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
                       currentTab === 'settings' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                     }`}
                   />
@@ -201,13 +152,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => onSelectTab(tab.id)}
-                    className={`relative pb-1.5 hover:text-stone-900 dark:hover:text-stone-100 transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                      currentTab === tab.id ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
+                    className={`relative pb-1.5 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                      currentTab === tab.id ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
                     }`}
                   >
                     {tab.label}
                     <span
-                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-amber-600 dark:bg-amber-400 origin-center transition-all duration-150 ${
+                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
                         currentTab === tab.id ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                       }`}
                     />
@@ -223,14 +174,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={toggleTheme}
-              className="hidden md:flex p-1.5 sm:p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
+              className="hidden md:flex p-1.5 sm:p-2 rounded-lg text-stone-800 dark:text-stone-200 hover:bg-white/45 dark:hover:bg-white/10 transition-colors cursor-pointer"
               title={theme === 'dark' ? t.lightMode : t.darkMode}
               aria-label="Toggle dark mode"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <Moon className="w-4 h-4 text-stone-600" />
+                <Moon className="w-4 h-4 text-stone-800" />
               )}
             </button>
 

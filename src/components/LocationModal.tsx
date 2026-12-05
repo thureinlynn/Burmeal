@@ -265,20 +265,20 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     >
       <div className="bg-white/95 dark:bg-stone-900/95 backdrop-blur-2xl rounded-3xl max-w-2xl w-full border border-stone-200 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] relative">
         {/* Header */}
-        <div className="shrink-0 p-4 sm:p-6 bg-gradient-to-br from-amber-700 via-orange-600 to-amber-700 text-white relative overflow-hidden border-b border-amber-500/30">
+        <div className="shrink-0 p-4 sm:p-6 bg-orange-100/90 dark:bg-orange-950/70 backdrop-blur-md text-stone-900 dark:text-stone-100 relative overflow-hidden border-b border-orange-200/80 dark:border-orange-800/60">
           <div className="flex items-center justify-between gap-3 mb-1.5 sm:mb-2">
             <div className="flex items-center gap-2">
               {isFirstTime && (
                 <button
                   type="button"
                   onClick={() => setStep('intro')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 dark:bg-stone-950/35 hover:bg-white/25 dark:hover:bg-stone-950/55 text-xs font-semibold text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-orange-200/70 dark:bg-orange-900/50 hover:bg-orange-200 dark:hover:bg-orange-900 text-xs font-semibold text-stone-800 dark:text-stone-200 transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
                 </button>
               )}
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-100">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
                 <Globe className="w-3.5 h-3.5" />
                 <span>{isFirstTime ? 'Step 2 of 2 · Location Setup' : 'Regional Food Community'}</span>
               </span>
@@ -288,7 +288,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 text-white/90 hover:text-white bg-white/15 dark:bg-stone-950/35 hover:bg-white/25 dark:hover:bg-stone-950/55 rounded-full transition-colors cursor-pointer"
+                className="p-2 text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white bg-orange-200/70 dark:bg-orange-900/50 hover:bg-orange-200 dark:hover:bg-orange-900 rounded-full transition-colors cursor-pointer"
                 aria-label="Close location modal"
                 title="Close location modal"
               >
@@ -297,10 +297,10 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             )}
           </div>
 
-          <h2 id="location-picker-title" className="text-lg sm:text-2xl font-extrabold font-display leading-tight">
+          <h2 id="location-picker-title" className="text-lg sm:text-2xl font-extrabold font-display leading-tight text-stone-900 dark:text-stone-100">
             Select Country & Region
           </h2>
-          <p className="text-xs sm:text-sm text-amber-50/95 mt-1 leading-relaxed max-w-lg">
+          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 mt-1 leading-relaxed max-w-lg">
             Choose your country first, then pick your city or region to see local dishes and kitchens.
           </p>
         </div>
