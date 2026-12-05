@@ -49,45 +49,46 @@ interface FilterBarProps {
 const CATEGORIES = FILTER_CATEGORIES;
 
 const getCategoryIcon = (cat: string) => {
+  const sizeClass = 'w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0';
   switch (cat) {
     case 'ALL':
-      return <Utensils className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />;
+      return <Utensils className={`${sizeClass} text-amber-600 dark:text-amber-400`} />;
     case 'Noodles & Broth':
-      return <Soup className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />;
+      return <Soup className={`${sizeClass} text-amber-600 dark:text-amber-400`} />;
     case 'Shan & Regional Noodles':
-      return <Utensils className="w-4 h-4 text-orange-600 shrink-0" />;
+      return <Utensils className={`${sizeClass} text-orange-600`} />;
     case 'Burmese Curries & Stews':
-      return <Flame className="w-4 h-4 text-red-600 shrink-0" />;
+      return <Flame className={`${sizeClass} text-red-600`} />;
     case 'Rice & Biryani':
     case 'Rice & Main Dishes':
-      return <ChefHat className="w-4 h-4 text-amber-700 shrink-0" />;
+      return <ChefHat className={`${sizeClass} text-amber-700`} />;
     case 'Salads & Let-Thoke':
     case 'Salads & Snacks':
-      return <Salad className="w-4 h-4 text-emerald-600 shrink-0" />;
+      return <Salad className={`${sizeClass} text-emerald-600`} />;
     case 'Desserts & Traditional Sweets':
-      return <Cake className="w-4 h-4 text-pink-600 shrink-0" />;
+      return <Cake className={`${sizeClass} text-pink-600`} />;
     case 'Tea, Coffee & Beverages':
     case 'Tea, Coffee & Mixes':
-      return <Coffee className="w-4 h-4 text-amber-800 dark:text-amber-400 shrink-0" />;
+      return <Coffee className={`${sizeClass} text-amber-800 dark:text-amber-400`} />;
     case 'Seafood':
-      return <Fish className="w-4 h-4 text-blue-600 shrink-0" />;
+      return <Fish className={`${sizeClass} text-blue-600`} />;
     case 'Grilled, BBQ & Roasted':
     case 'Stir-Fry & Wok Dishes':
-      return <Beef className="w-4 h-4 text-rose-600 shrink-0" />;
+      return <Beef className={`${sizeClass} text-rose-600`} />;
     case 'Dry Pantry & Spices':
     case 'Rice, Grains & Pulses':
     case 'Sauces, Pastes & Oils':
-      return <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+      return <Package className={`${sizeClass} text-emerald-600 dark:text-emerald-400`} />;
     case 'Fresh Produce & Herbs':
-      return <Sprout className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />;
+      return <Sprout className={`${sizeClass} text-emerald-600 dark:text-emerald-400`} />;
     case 'Snacks & Dried Goods':
-      return <Cookie className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />;
+      return <Cookie className={`${sizeClass} text-amber-600 dark:text-amber-400`} />;
     case 'Frozen & Meal Kits':
-      return <Snowflake className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />;
+      return <Snowflake className={`${sizeClass} text-sky-600 dark:text-sky-400`} />;
     case 'Asian Mart & Essentials':
-      return <ShoppingBag className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />;
+      return <ShoppingBag className={`${sizeClass} text-emerald-700 dark:text-emerald-400`} />;
     default:
-      return <Utensils className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />;
+      return <Utensils className={`${sizeClass} text-amber-600 dark:text-amber-400`} />;
   }
 };
 
@@ -268,58 +269,136 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           )}
         </div>
 
-        {/* Exposed Category Buttons + Vegetarian & Halal */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 w-full pt-1">
-          {/* Exposed Category Pills (Horizontal Scrollable on Mobile for Focus Layout) */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none flex-1 min-w-0 max-w-full">
-            {CATEGORIES.map((cat) => {
-              const isActive = selectedCategory === cat;
+        {/* Menu Type Filters + Exposed Category Buttons & Dietary Toggles */}
+        <div className="rounded-xl border border-stone-200/80 dark:border-stone-800/90 bg-stone-50/50 dark:bg-stone-950/35 p-2 space-y-2">
+          {/* Menu Type Tablist */}
+          <div
+            role="tablist"
+            aria-label="Menu type filters"
+            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
+          >
+            {(
+              [
+                {
+                  id: 'ALL' as MenuType,
+                  label: t.allMenus || 'All Menu',
+                  icon: LayoutGrid,
+                  activeClass:
+                    'bg-white dark:bg-stone-950 border-stone-900/50 dark:border-stone-500 text-stone-900 dark:text-stone-100 shadow-xs font-bold',
+                  inactiveClass:
+                    'bg-white/80 dark:bg-stone-900/80 border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-200 hover:border-stone-300 dark:hover:border-stone-600',
+                  iconClass: 'text-stone-700 dark:text-stone-300',
+                },
+                {
+                  id: 'WEEKLY' as MenuType,
+                  label: t.weeklyMenus || 'Weekly Menu',
+                  icon: Sparkles,
+                  activeClass:
+                    'bg-orange-600 border-orange-600 text-white shadow-xs font-bold',
+                  inactiveClass:
+                    'bg-orange-50/80 dark:bg-orange-950/35 border-orange-200/90 dark:border-orange-800/70 text-orange-800 dark:text-orange-300 hover:bg-orange-100/70 dark:hover:bg-orange-950/55',
+                  iconClass: 'text-orange-500 dark:text-orange-400',
+                },
+                {
+                  id: 'PERMANENT' as MenuType,
+                  label: t.regularMaster || 'Regular Menu',
+                  icon: UtensilsCrossed,
+                  activeClass:
+                    'bg-amber-600 border-amber-600 text-white shadow-xs font-bold',
+                  inactiveClass:
+                    'bg-amber-50/80 dark:bg-amber-950/35 border-amber-200/90 dark:border-amber-800/70 text-amber-900 dark:text-amber-300 hover:bg-amber-100/70 dark:hover:bg-amber-950/55',
+                  iconClass: 'text-amber-700 dark:text-amber-400',
+                },
+                {
+                  id: 'GROCERY' as MenuType,
+                  label: t.groceryMenu || 'Grocery',
+                  icon: ShoppingBag,
+                  activeClass:
+                    'bg-emerald-600 border-emerald-600 text-white shadow-xs font-bold',
+                  inactiveClass:
+                    'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200/90 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/55',
+                  iconClass: 'text-emerald-600 dark:text-emerald-400',
+                },
+              ]
+            ).map((mt) => {
+              const Icon = mt.icon;
+              const isSelected = selectedMenuType === mt.id;
               return (
                 <button
-                  key={cat}
+                  key={mt.id}
                   type="button"
-                  onClick={() => onCategoryChange(cat)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer shadow-2xs shrink-0 ${
-                    isActive
-                      ? 'bg-amber-600 text-white shadow-xs ring-2 ring-amber-600/30 font-bold'
-                      : 'bg-stone-50 dark:bg-stone-800/80 hover:bg-amber-50 dark:hover:bg-amber-950/40 border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-300'
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`menu-type-filter-${mt.id.toLowerCase()}`}
+                  onClick={() => onMenuTypeChange(mt.id)}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer active:scale-98 ${
+                    isSelected ? mt.activeClass : mt.inactiveClass
                   }`}
                 >
-                  {getCategoryIcon(cat)}
-                  <span>{cat === 'ALL' ? (t.allCategories || 'All Categories') : getCategoryLabel(cat, lang)}</span>
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isSelected ? 'text-current' : mt.iconClass
+                    }`}
+                  />
+                  <span className="truncate">{mt.label}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-stone-200/60 dark:border-stone-700/60">
-            {/* Vegetarian Badge */}
-            <button
-              type="button"
-              onClick={onVegetarianToggle}
-              className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isVegetarian
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold'
-                  : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-emerald-300'
-              }`}
-            >
-              <Leaf className={`w-3 h-3 ${isVegetarian ? 'text-emerald-600' : 'text-stone-400'}`} />
-              <span>{t.vegetarian}</span>
-            </button>
+          {/* Exposed Category Buttons + Vegetarian & Halal */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 w-full pt-0.5">
+            {/* Exposed Category Pills (Horizontal Scrollable on Mobile for Focus Layout) */}
+            <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none flex-1 min-w-0 max-w-full">
+              {CATEGORIES.map((cat) => {
+                const isActive = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => onCategoryChange(cat)}
+                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all cursor-pointer shadow-2xs shrink-0 ${
+                      isActive
+                        ? 'bg-amber-600 text-white shadow-xs ring-2 ring-amber-600/30 font-bold'
+                        : 'bg-white dark:bg-stone-800/80 hover:bg-amber-50 dark:hover:bg-amber-950/40 border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-300'
+                    }`}
+                  >
+                    {getCategoryIcon(cat)}
+                    <span>{cat === 'ALL' ? (t.allCategories || 'All Categories') : getCategoryLabel(cat, lang)}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* Halal Badge */}
-            <button
-              type="button"
-              onClick={onHalalToggle}
-              className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isHalal
-                  ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-300 dark:border-sky-800 text-sky-800 dark:text-sky-300 font-bold'
-                  : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-sky-300'
-              }`}
-            >
-              <ShieldCheck className={`w-3 h-3 ${isHalal ? 'text-sky-600' : 'text-stone-400'}`} />
-              <span>{t.halal}</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-stone-200/60 dark:border-stone-700/60">
+              {/* Vegetarian Badge */}
+              <button
+                type="button"
+                onClick={onVegetarianToggle}
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isVegetarian
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold'
+                    : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-emerald-300'
+                }`}
+              >
+                <Leaf className={`w-3 h-3 ${isVegetarian ? 'text-emerald-600' : 'text-stone-400'}`} />
+                <span>{t.vegetarian}</span>
+              </button>
+
+              {/* Halal Badge */}
+              <button
+                type="button"
+                onClick={onHalalToggle}
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isHalal
+                    ? 'bg-sky-50 dark:bg-sky-950/60 border-sky-300 dark:border-sky-800 text-sky-800 dark:text-sky-300 font-bold'
+                    : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-sky-300'
+                }`}
+              >
+                <ShieldCheck className={`w-3 h-3 ${isHalal ? 'text-sky-600' : 'text-stone-400'}`} />
+                <span>{t.halal}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
