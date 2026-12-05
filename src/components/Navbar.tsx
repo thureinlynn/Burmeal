@@ -3,7 +3,9 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
+  Home,
   Heart,
+  Store,
   Bookmark,
   User,
   Settings as SettingsIcon,
@@ -64,9 +66,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/90 dark:via-red-400/30 to-transparent pointer-events-none" />
         <div className="absolute inset-x-8 -bottom-px h-px bg-gradient-to-r from-transparent via-orange-500/25 dark:via-red-400/20 to-transparent pointer-events-none" />
 
-        <div className="flex items-center justify-between gap-1.5 sm:gap-3 h-16 min-w-0">
+        <div className="flex items-center justify-between gap-2 sm:gap-3 h-16 min-w-0">
           {/* Zone 1: Brand Wordmark + Location Selector */}
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
             <button
               onClick={() => onSelectTab(user?.role === 'SHOP_OWNER' ? 'shop_overview' : 'feed')}
               className="flex items-center gap-1.5 sm:gap-2 text-stone-900 dark:text-stone-100 group focus:outline-none shrink-0"
@@ -91,52 +93,58 @@ export const Navbar: React.FC<NavbarProps> = ({
             {user?.role !== 'SHOP_OWNER' && (
               <button
                 onClick={openLocationModal}
-                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-white/60 dark:bg-stone-800/60 backdrop-blur-md hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/60 dark:border-stone-700/60 text-stone-800 dark:text-stone-200 text-xs font-semibold transition-all shadow-2xs active:scale-95 hover:border-amber-400/50 min-w-0 max-w-[116px] sm:max-w-none"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-white/60 dark:bg-stone-800/60 backdrop-blur-md hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/60 dark:border-stone-700/60 text-stone-800 dark:text-stone-200 text-xs font-semibold transition-all shadow-2xs active:scale-95 hover:border-amber-400/50 min-w-0 max-w-[116px] sm:max-w-none shrink-0"
                 title="Change your dining country and region"
               >
                 <span className="text-sm shrink-0">{selectedFlag}</span>
-                <span className="hidden sm:inline max-w-[130px] truncate">{selectedRegionName}</span>
+                <span className="hidden lg:inline max-w-[130px] truncate">{selectedRegionName}</span>
                 <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
               </button>
             )}
           </div>
 
           {/* Zone 2: Navigation Links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-5 text-xs sm:text-sm font-medium text-stone-800 dark:text-stone-100">
+          <nav className="hidden md:flex items-center md:gap-2.5 lg:gap-4 xl:gap-5 text-xs lg:text-sm font-medium text-stone-800 dark:text-stone-100 min-w-0 overflow-x-auto no-scrollbar">
             {user?.role !== 'SHOP_OWNER' && (
               <>
-                {user && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab('profile')}
-                    className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                      currentTab === 'profile' ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
-                    }`}
-                  >
-                    <User className="w-3.5 h-3.5" />
-                    <span>{t.navProfile}</span>
-                    <span
-                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
-                        currentTab === 'profile' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
+                {[
+                  { id: 'feed', label: t.navFeed, icon: Home, badge: false },
+                  {
+                    id: 'following',
+                    label: t.navFollowing,
+                    icon: Heart,
+                    badge: Boolean(hasFollowedShops),
+                  },
+                  { id: 'shops', label: t.navShops, icon: Store, badge: false },
+                  { id: 'saved', label: t.navSaved, icon: Bookmark, badge: false },
+                  ...(user ? [{ id: 'profile', label: t.navProfile, icon: User, badge: false }] : []),
+                  { id: 'settings', label: t.navSettings, icon: SettingsIcon, badge: false },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = currentTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      data-testid={`desktop-nav-${tab.id}`}
+                      onClick={() => onSelectTab(tab.id)}
+                      className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
                       }`}
-                    />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('settings')}
-                  className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
-                    currentTab === 'settings' ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
-                  }`}
-                >
-                  <SettingsIcon className="w-3.5 h-3.5" />
-                  <span>{t.navSettings}</span>
-                  <span
-                    className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
-                      currentTab === 'settings' ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
-                    }`}
-                  />
-                </button>
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{tab.label}</span>
+                      {tab.badge && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" />
+                      )}
+                      <span
+                        className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
+                          isActive ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
               </>
             )}
 
@@ -252,10 +260,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 onClick={() => onOpenAuth('CUSTOMER')}
                 aria-label={t.signIn}
                 title={t.signIn}
-                className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 md:px-3 md:py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
+                className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 lg:px-3 lg:py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
               >
-                <LogIn className="w-4 h-4 md:w-3.5 md:h-3.5" />
-                <span className="hidden md:inline">{t.signIn}</span>
+                <LogIn className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
+                <span className="hidden lg:inline">{t.signIn}</span>
               </button>
             )}
           </div>
