@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState } from 'react';
 import { COUNTRIES, REGIONS, RegionOption } from '../utils/countries';
 import { shouldForceRegionOnboarding } from '../utils/locationOnboardingHelpers';
-import { parseShareTargetFromSearch } from '../utils/shareHelpers';
+import { parseShareTargetFromLocation } from '../utils/shareHelpers';
 
 export type { RegionOption };
 export { REGIONS };
@@ -22,11 +22,12 @@ const LocationContext = createContext<LocationContextType | undefined>(undefined
 
 const hasInitialDeepLink = () => {
   if (typeof window === 'undefined') return false;
-  const target = parseShareTargetFromSearch(window.location.search);
-  return Boolean(target.itemId || target.shopId);
+  const target = parseShareTargetFromLocation(window.location.search, window.location.pathname);
+  return Boolean(target.itemId || target.shopId || target.shopSlug);
 };
 
 const getInitialSearch = () => (typeof window !== 'undefined' ? window.location.search : '');
+const getInitialPathname = () => (typeof window !== 'undefined' ? window.location.pathname : '');
 
 export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [selectedCountry, setSelectedCountry] = useState<string>(() => {
@@ -48,7 +49,8 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return shouldForceRegionOnboarding(
       localStorage.getItem('burmeal_country'),
       localStorage.getItem('burmeal_region_id'),
-      getInitialSearch()
+      getInitialSearch(),
+      getInitialPathname()
     );
   });
 

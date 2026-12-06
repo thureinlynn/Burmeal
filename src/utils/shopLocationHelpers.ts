@@ -140,6 +140,86 @@ export function buildGoogleMapsDirectionsUrl(shop: {
   return null;
 }
 
+export interface ShopLocationLinks {
+  hasCoordinates: boolean;
+  coordinates: Coordinates | null;
+  formattedAddress: string;
+  queryLabel: string;
+  googleMapsUrl: string | null;
+  appleMapsUrl: string | null;
+  openStreetMapUrl: string | null;
+}
+
+export function buildShopLocationLinks(shop: {
+  latitude?: number | null;
+  longitude?: number | null;
+  address?: string;
+  locationArea?: string;
+  city?: string;
+  region?: string;
+  country?: string;
+  name?: string;
+}): ShopLocationLinks {
+  const hasCoordinates = hasValidCoordinates(shop.latitude, shop.longitude);
+  const coordinates = hasCoordinates
+    ? {
+        lat: formatCoordinateValue(Number(shop.latitude)),
+        lng: formatCoordinateValue(Number(shop.longitude)),
+      }
+    : null;
+
+  const formattedAddress = [
+    shop.address,
+    shop.locationArea,
+    shop.city,
+    shop.region,
+    shop.country,
+  ]
+    .map((p) => (typeof p === 'string' ? p.trim() : ''))
+    .filter(Boolean)
+    .join(', ');
+
+  const queryLabel = formattedAddress || (shop.name || '').trim();
+
+  if (coordinates) {
+    const lat = coordinates.lat.toFixed(6);
+    const lng = coordinates.lng.toFixed(6);
+    const pinLabel = (shop.name || '').trim() || formattedAddress || `${lat},${lng}`;
+    return {
+      hasCoordinates: true,
+      coordinates,
+      formattedAddress,
+      queryLabel,
+      googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+      appleMapsUrl: `https://maps.apple.com/?ll=${lat},${lng}&q=${encodeURIComponent(pinLabel)}`,
+      openStreetMapUrl: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`,
+    };
+  }
+
+  if (queryLabel) {
+    const encodedQuery = encodeURIComponent(queryLabel);
+    return {
+      hasCoordinates: false,
+      coordinates: null,
+      formattedAddress,
+      queryLabel,
+      googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodedQuery}`,
+      appleMapsUrl: `https://maps.apple.com/?q=${encodedQuery}`,
+      openStreetMapUrl: `https://www.openstreetmap.org/search?query=${encodedQuery}`,
+    };
+  }
+
+  return {
+    hasCoordinates: false,
+    coordinates: null,
+    formattedAddress: '',
+    queryLabel: '',
+    googleMapsUrl: null,
+    appleMapsUrl: null,
+    openStreetMapUrl: null,
+  };
+}
+
 export function getShopProfileImage(shop: {
   profileImageUrl?: string | null;
   avatarImage?: string | null;

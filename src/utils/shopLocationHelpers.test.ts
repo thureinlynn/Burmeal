@@ -5,6 +5,7 @@ import {
   parseCoordinateInput,
   getDefaultCenterForCountry,
   buildGoogleMapsDirectionsUrl,
+  buildShopLocationLinks,
   buildOsmNominatimSearchUrl,
   parseOsmNominatimResult,
   getShopProfileImage,
@@ -69,6 +70,55 @@ test('buildGoogleMapsDirectionsUrl prefers exact coordinates and falls back to a
   );
 
   assert.equal(buildGoogleMapsDirectionsUrl({}), null);
+});
+
+test('buildShopLocationLinks generates Google Maps, Apple Maps, and OpenStreetMap search/pin URLs without directions routing', () => {
+  const withCoords = buildShopLocationLinks({
+    name: 'Shwe Yee Win',
+    latitude: 16.8409,
+    longitude: 96.1735,
+    address: 'No. 12 Inya Road',
+    city: 'Yangon',
+    country: 'Myanmar',
+  });
+  assert.equal(withCoords.hasCoordinates, true);
+  assert.equal(
+    withCoords.googleMapsUrl,
+    'https://www.google.com/maps/search/?api=1&query=16.840900,96.173500'
+  );
+  assert.equal(
+    withCoords.appleMapsUrl,
+    'https://maps.apple.com/?ll=16.840900,96.173500&q=Shwe%20Yee%20Win'
+  );
+  assert.equal(
+    withCoords.openStreetMapUrl,
+    'https://www.openstreetmap.org/?mlat=16.840900&mlon=96.173500#map=16/16.840900/96.173500'
+  );
+
+  const addressOnly = buildShopLocationLinks({
+    name: 'Golden Taste',
+    address: '111 North Bridge Road',
+    city: 'Singapore',
+    country: 'Singapore',
+  });
+  assert.equal(addressOnly.hasCoordinates, false);
+  assert.equal(
+    addressOnly.googleMapsUrl,
+    'https://www.google.com/maps/search/?api=1&query=111%20North%20Bridge%20Road%2C%20Singapore%2C%20Singapore'
+  );
+  assert.equal(
+    addressOnly.appleMapsUrl,
+    'https://maps.apple.com/?q=111%20North%20Bridge%20Road%2C%20Singapore%2C%20Singapore'
+  );
+  assert.equal(
+    addressOnly.openStreetMapUrl,
+    'https://www.openstreetmap.org/search?query=111%20North%20Bridge%20Road%2C%20Singapore%2C%20Singapore'
+  );
+
+  const empty = buildShopLocationLinks({});
+  assert.equal(empty.googleMapsUrl, null);
+  assert.equal(empty.appleMapsUrl, null);
+  assert.equal(empty.openStreetMapUrl, null);
 });
 
 test('getShopProfileImage prefers Supabase profileImageUrl over avatarImage', () => {

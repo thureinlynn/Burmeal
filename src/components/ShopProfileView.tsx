@@ -5,7 +5,7 @@ import { buildContactLinks } from '../utils/filter';
 import { getCountryFlag } from '../utils/countries';
 import { resolveCoverDesign, getLocalCountryCoverDesign } from '../utils/coverDesigns';
 import {
-  buildGoogleMapsDirectionsUrl,
+  buildShopLocationLinks,
   getShopProfileImage,
   hasValidCoordinates,
   normalizeWebsiteUrl,
@@ -24,6 +24,7 @@ import { ShareButton } from './ShareButton';
 import { MenuCard } from './MenuCard';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
+import { ShopLocationModal } from './ShopLocationModal';
 import {
   MapPin,
   Clock,
@@ -33,7 +34,6 @@ import {
   Store,
   ArrowLeft,
   Sparkles,
-  Navigation,
   Megaphone,
   LayoutGrid,
   UtensilsCrossed,
@@ -43,6 +43,7 @@ import {
 
 interface ShopProfileViewProps {
   shop: Shop;
+  knownShops?: Array<{ id: string; name: string }>;
   menuItems: MenuItem[];
   dailySpecialPosts?: DailySpecialPost[];
   onBack: () => void;
@@ -54,6 +55,7 @@ interface ShopProfileViewProps {
 
 export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
   shop,
+  knownShops,
   menuItems,
   dailySpecialPosts = [],
   onBack,
@@ -68,6 +70,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
     resolveCoverDesign(shop.coverImage, shop.country, shop.region)
   );
   const [profileImgFailed, setProfileImgFailed] = useState(false);
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
 
   const profileImageSrc = getShopProfileImage(shop);
 
@@ -140,7 +143,10 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
 
   const countryFlag = getCountryFlag(shop.country);
   const websiteUrl = normalizeWebsiteUrl(shop.website);
-  const directionsUrl = buildGoogleMapsDirectionsUrl(shop);
+  const locationLinks = buildShopLocationLinks(shop);
+  const hasLocationTarget = Boolean(
+    locationLinks.googleMapsUrl || locationLinks.appleMapsUrl || locationLinks.openStreetMapUrl
+  );
   const hasPinnedCoords = hasValidCoordinates(shop.latitude, shop.longitude);
   const enabledServiceBadges = React.useMemo(
     () => normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges),
@@ -187,7 +193,8 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
               getPayload={() =>
                 buildShopSharePayload(
                   { id: shop.id, name: shop.name, city: shop.city, country: shop.country },
-                  typeof window !== 'undefined' ? window.location.href : 'https://burmeal.app/'
+                  typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/',
+                  knownShops
                 )
               }
             />
@@ -284,19 +291,25 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 </a>
               )}
 
-              {directionsUrl && (
-                <a
-                  href={directionsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-colors shadow-xs"
+              {hasLocationTarget && (
+                <button
+                  type="button"
+                  onClick={() => setIsLocationModalOpen(true)}
+                  data-testid="shop-location-button"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
                 >
-                  <Navigation className="w-3.5 h-3.5" />
-                  <span>Direction</span>
-                </a>
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>Location</span>
+                </button>
               )}
             </div>
           </div>
+
+          <ShopLocationModal
+            shop={shop}
+            isOpen={isLocationModalOpen}
+            onClose={() => setIsLocationModalOpen(false)}
+          />
 
           {/* Operating Hours & Shop Service Badges */}
           <div

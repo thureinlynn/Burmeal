@@ -1,14 +1,15 @@
-import { parseShareTargetFromSearch } from './shareHelpers';
+import { parseShareTargetFromLocation } from './shareHelpers';
 
 export type LocationOnboardingStep = 'intro' | 'select';
 
 export function shouldForceRegionOnboarding(
   storedCountry: string | null | undefined,
   storedRegionId: string | null | undefined,
-  search: string
+  search: string,
+  pathname = ''
 ): boolean {
-  const target = parseShareTargetFromSearch(search);
-  if (target.itemId || target.shopId) {
+  const target = parseShareTargetFromLocation(search, pathname);
+  if (target.itemId || target.shopId || target.shopSlug) {
     return false;
   }
   const hasCountry = Boolean(storedCountry && storedCountry.trim().length > 0);

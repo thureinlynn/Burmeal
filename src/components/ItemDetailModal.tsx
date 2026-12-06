@@ -446,7 +446,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
             getPayload={() =>
               buildItemSharePayload(
                 { id: item.id, title: item.title, shopName: item.shopName },
-                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.app/'
+                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/'
               )
             }
           />

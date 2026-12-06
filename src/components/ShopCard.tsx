@@ -18,11 +18,12 @@ import { ShopServiceBadgeIcon, BADGE_ACCENT_MAP } from './ShopServiceBadgeIcon';
 
 interface ShopCardProps {
   shop: Shop;
+  knownShops?: Array<{ id: string; name: string }>;
   onFollowToggle?: (shopId: string) => void;
   onSelectShop: (shopId: string) => void;
 }
 
-export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, onFollowToggle, onSelectShop }) => {
+export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, knownShops, onFollowToggle, onSelectShop }) => {
   const { t, lang } = useLanguage();
   const enabledServiceBadges = React.useMemo(
     () => normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges),
@@ -120,7 +121,8 @@ export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, onFollowTog
                 getPayload={() =>
                   buildShopSharePayload(
                     { id: shop.id, name: shop.name, city: shop.city, country: shop.country },
-                    typeof window !== 'undefined' ? window.location.href : 'https://burmeal.app/'
+                    typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/',
+                    knownShops
                   )
                 }
               />

@@ -146,7 +146,7 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = React.m
             getPayload={() =>
               buildDailySpecialSharePayload(
                 { shopId: post.shopId, shopName: post.shopName, title: post.title },
-                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.app/'
+                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/'
               )
             }
           />

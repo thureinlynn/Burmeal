@@ -1,25 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDailySpecialSharePayload,
   buildItemSharePayload,
   buildShareUrl,
   buildShopSharePayload,
+  buildShopSlug,
   executeShare,
+  findShopBySlug,
+  parseShareTargetFromLocation,
   parseShareTargetFromSearch,
+  parseShopSlugFromPathname,
+  slugifyShopName,
 } from './shareHelpers.ts';
 
-test('buildShareUrl constructs clean item and shop links replacing previous share params', () => {
+test('slugifyShopName and buildShopSlug format clean URLs and resolve collisions safely', () => {
+  assert.equal(slugifyShopName('Siam Burmese Kitchen'), 'siam-burmese-kitchen');
+  assert.equal(slugifyShopName("Daw Mya's Kitchen & Tea"), 'daw-myas-kitchen-tea');
+  assert.equal(slugifyShopName('ရွှေရည်ဝင်း Kitchen'), 'ရွှေရည်ဝင်း-kitchen');
+  assert.equal(slugifyShopName('!!!'), '');
+
+  const uniqueShops = [
+    { id: 'shp_1', name: 'Shwe Yee Win' },
+    { id: 'shp_2', name: 'Siam Burmese Kitchen' },
+  ];
+  assert.equal(buildShopSlug(uniqueShops[0], uniqueShops), 'shwe-yee-win');
+
+  const duplicateShops = [
+    { id: 'shop_aaa111', name: 'Golden Kitchen' },
+    { id: 'shop_bbb222', name: 'Golden Kitchen' },
+  ];
+  assert.equal(buildShopSlug(duplicateShops[0], duplicateShops), 'golden-kitchen-aaa111');
+  assert.equal(buildShopSlug(duplicateShops[1], duplicateShops), 'golden-kitchen-bbb222');
+
+  // Reserved system routes get suffixed so they do not collide with static/tab names
+  assert.equal(buildShopSlug({ id: 'shop_abc123', name: 'Shops' }), 'shops-abc123');
+});
+
+test('buildShareUrl constructs clean item links and /{shopSlug} shop links', () => {
   assert.equal(
-    buildShareUrl('https://burmeal.app/?shop=old_shop&foo=1', { type: 'item', id: 'item_42' }),
-    'https://burmeal.app/?foo=1&item=item_42'
+    buildShareUrl('https://burmeal.astronerd.me/some-shop?shop=old_shop&foo=1', {
+      type: 'item',
+      id: 'item_42',
+    }),
+    'https://burmeal.astronerd.me/?foo=1&item=item_42'
   );
   assert.equal(
-    buildShareUrl('https://burmeal.app/?item=item_42', { type: 'shop', id: 'shop_7' }),
-    'https://burmeal.app/?shop=shop_7'
+    buildShareUrl('https://burmeal.astronerd.me/?item=item_42', {
+      type: 'shop',
+      id: 'shop_7',
+    }),
+    'https://burmeal.astronerd.me/?shop=shop_7'
+  );
+  assert.equal(
+    buildShareUrl('https://burmeal.astronerd.me/?item=item_42', {
+      type: 'shop',
+      id: 'shop_7',
+      name: 'Shwe Yee Win',
+    }),
+    'https://burmeal.astronerd.me/shwe-yee-win'
   );
 });
 
-test('parseShareTargetFromSearch extracts itemId and shopId cleanly', () => {
+test('parseShareTargetFromSearch, parseShopSlugFromPathname, and parseShareTargetFromLocation extract targets accurately', () => {
   assert.deepEqual(parseShareTargetFromSearch('?item=item_99'), {
     itemId: 'item_99',
     shopId: undefined,
@@ -29,24 +72,61 @@ test('parseShareTargetFromSearch extracts itemId and shopId cleanly', () => {
     shopId: 'shop_12',
   });
   assert.deepEqual(parseShareTargetFromSearch(''), {});
+
+  assert.equal(parseShopSlugFromPathname('/'), undefined);
+  assert.equal(parseShopSlugFromPathname('/shwe-yee-win'), 'shwe-yee-win');
+  assert.equal(parseShopSlugFromPathname('/shwe-yee-win/'), 'shwe-yee-win');
+  assert.equal(
+    parseShopSlugFromPathname('/%E1%80%9B%E1%80%BD%E1%80%BE%E1%80%B1%E1%80%9B%E1%80%8A%E1%80%BA%E1%80%9D%E1%80%84%E1%80%BA%E1%80%B8'),
+    'ရွှေရည်ဝင်း'
+  );
+  assert.equal(parseShopSlugFromPathname('/api/shops'), undefined);
+  assert.equal(parseShopSlugFromPathname('/robots.txt'), undefined);
+  assert.equal(parseShopSlugFromPathname('/shops'), undefined);
+  assert.equal(parseShopSlugFromPathname('/pwa-192x192.png'), undefined);
+
+  assert.deepEqual(parseShareTargetFromLocation('', '/siam-burmese-kitchen'), {
+    shopSlug: 'siam-burmese-kitchen',
+  });
 });
 
-test('buildItemSharePayload and buildShopSharePayload format descriptive share metadata', () => {
+test('findShopBySlug resolves shops by canonical slug, base slug, duplicate suffix, and ID', () => {
+  const catalog = [
+    { id: 'shp_1', name: 'Shwe Yee Win' },
+    { id: 'shp_aaa111', name: 'Golden Kitchen' },
+    { id: 'shp_bbb222', name: 'Golden Kitchen' },
+    { id: 'shp_mm', name: 'မေမေ့လက်ရာ' },
+  ];
+  assert.equal(findShopBySlug('shwe-yee-win', catalog)?.id, 'shp_1');
+  assert.equal(findShopBySlug('SHWE-YEE-WIN', catalog)?.id, 'shp_1');
+  assert.equal(findShopBySlug('golden-kitchen-bbb222', catalog)?.id, 'shp_bbb222');
+  assert.equal(findShopBySlug('မေမေ့လက်ရာ', catalog)?.id, 'shp_mm');
+  assert.equal(findShopBySlug('shp_1', catalog)?.id, 'shp_1');
+  assert.equal(findShopBySlug('unknown-shop', catalog), undefined);
+});
+
+test('buildItemSharePayload, buildShopSharePayload, and buildDailySpecialSharePayload format descriptive share metadata', () => {
   const itemPayload = buildItemSharePayload(
     { id: 'itm_1', title: 'Royal Fish Mohinga', shopName: 'Golden Rangoon' },
-    'https://burmeal.app/'
+    'https://burmeal.astronerd.me/'
   );
-  assert.equal(itemPayload.url, 'https://burmeal.app/?item=itm_1');
+  assert.equal(itemPayload.url, 'https://burmeal.astronerd.me/?item=itm_1');
   assert.ok(itemPayload.title.includes('Royal Fish Mohinga'));
   assert.ok(itemPayload.text.includes('Golden Rangoon'));
 
   const shopPayload = buildShopSharePayload(
     { id: 'shp_1', name: 'Siam Burmese Kitchen', city: 'Bangkok', country: 'Thailand' },
-    'https://burmeal.app/'
+    'https://burmeal.astronerd.me/'
   );
-  assert.equal(shopPayload.url, 'https://burmeal.app/?shop=shp_1');
+  assert.equal(shopPayload.url, 'https://burmeal.astronerd.me/siam-burmese-kitchen');
   assert.ok(shopPayload.title.includes('Siam Burmese Kitchen'));
   assert.ok(shopPayload.text.includes('Bangkok, Thailand'));
+
+  const specialPayload = buildDailySpecialSharePayload(
+    { shopId: 'shp_1', shopName: 'Siam Burmese Kitchen', title: 'Weekend Mohinga' },
+    'https://burmeal.astronerd.me/'
+  );
+  assert.equal(specialPayload.url, 'https://burmeal.astronerd.me/siam-burmese-kitchen');
 });
 
 test('executeShare handles native share, AbortError cancellation, and clipboard fallback', async () => {

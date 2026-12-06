@@ -4,20 +4,120 @@ export interface SharePayload {
   url: string;
 }
 
+const DEFAULT_PUBLIC_ORIGIN = 'https://burmeal.astronerd.me';
+
+const RESERVED_PATH_SLUGS = new Set([
+  'api',
+  'assets',
+  'src',
+  'public',
+  'feed',
+  'following',
+  'shops',
+  'saved',
+  'profile',
+  'settings',
+  'admin',
+  'shop',
+  'menu',
+  'login',
+  'register',
+  'robots.txt',
+  'sitemap.xml',
+  'sw.js',
+  'registersw.js',
+  'manifest.webmanifest',
+  'manifest.json',
+  'index.html',
+  'favicon.ico',
+]);
+
+const STATIC_EXT_RE =
+  /\.(?:html?|js|mjs|cjs|css|json|xml|txt|png|jpe?g|gif|webp|avif|svg|ico|webmanifest|map|woff2?|ttf|eot)$/i;
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function shortShopSuffix(shopId: string): string {
+  const cleaned = (shopId || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  if (!cleaned) return 'shop';
+  return cleaned.length > 6 ? cleaned.slice(-6) : cleaned;
+}
+
+export function slugifyShopName(name: string): string {
+  if (!name || typeof name !== 'string') return '';
+  return name
+    .normalize('NFC')
+    .trim()
+    .replace(/['’`]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function buildShopSlug(
+  shop: { id: string; name: string },
+  knownShops?: Array<{ id: string; name: string }>
+): string {
+  const base = slugifyShopName(shop.name);
+  if (!base) {
+    return (shop.id || '').trim() || 'shop';
+  }
+  const suffix = shortShopSuffix(shop.id);
+  if (RESERVED_PATH_SLUGS.has(base.toLowerCase())) {
+    return `${base}-${suffix}`;
+  }
+  if (knownShops && knownShops.length > 1) {
+    const lowerBase = base.toLowerCase();
+    const collidingIds = new Set(
+      knownShops
+        .filter((s) => slugifyShopName(s.name).toLowerCase() === lowerBase)
+        .map((s) => s.id)
+    );
+    if (collidingIds.size > 1) {
+      return `${base}-${suffix}`;
+    }
+  }
+  return base;
+}
+
 export function buildShareUrl(
   currentHref: string,
-  target: { type: 'item' | 'shop'; id: string }
+  target: { type: 'item' | 'shop'; id: string; name?: string; slug?: string }
 ): string {
   const cleanId = (target.id || '').trim();
+  const explicitShopSlug =
+    target.type === 'shop' && (target.slug || target.name)
+      ? (target.slug || buildShopSlug({ id: cleanId, name: target.name || '' })).trim()
+      : '';
+
   try {
-    const parsed = new URL(currentHref);
+    const parsed = new URL(currentHref || DEFAULT_PUBLIC_ORIGIN);
+    parsed.hash = '';
+    if (explicitShopSlug) {
+      parsed.search = '';
+      parsed.pathname = `/${encodeURIComponent(explicitShopSlug)}`;
+      return parsed.toString();
+    }
     parsed.searchParams.delete('item');
     parsed.searchParams.delete('shop');
+    if (target.type === 'item') {
+      parsed.pathname = '/';
+    }
     if (cleanId) {
       parsed.searchParams.set(target.type, cleanId);
     }
     return parsed.toString();
   } catch {
+    if (explicitShopSlug) {
+      return `${DEFAULT_PUBLIC_ORIGIN}/${encodeURIComponent(explicitShopSlug)}`;
+    }
     const base = (currentHref || '/').split('?')[0].split('#')[0] || '/';
     return cleanId ? `${base}?${target.type}=${encodeURIComponent(cleanId)}` : base;
   }
@@ -34,6 +134,62 @@ export function parseShareTargetFromSearch(search: string): {
   return { itemId, shopId };
 }
 
+export function parseShopSlugFromPathname(pathname: string): string | undefined {
+  if (!pathname || typeof pathname !== 'string') return undefined;
+  const trimmed = pathname.split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '');
+  if (!trimmed || trimmed.includes('/')) return undefined;
+  const decoded = safeDecodeURIComponent(trimmed).trim();
+  if (!decoded) return undefined;
+  if (RESERVED_PATH_SLUGS.has(decoded.toLowerCase())) return undefined;
+  if (STATIC_EXT_RE.test(decoded)) return undefined;
+  return decoded;
+}
+
+export function parseShareTargetFromLocation(
+  search: string,
+  pathname = ''
+): {
+  itemId?: string;
+  shopId?: string;
+  shopSlug?: string;
+} {
+  const fromSearch = parseShareTargetFromSearch(search);
+  const shopSlug = parseShopSlugFromPathname(pathname);
+  return {
+    ...fromSearch,
+    ...(shopSlug ? { shopSlug } : {}),
+  };
+}
+
+export function findShopBySlug<T extends { id: string; name: string }>(
+  slug: string,
+  shops: T[]
+): T | undefined {
+  if (!slug || !Array.isArray(shops) || shops.length === 0) return undefined;
+  const clean = safeDecodeURIComponent(slug).trim().replace(/^\/+|\/+$/g, '');
+  if (!clean) return undefined;
+  const lowerClean = clean.toLowerCase();
+
+  const byId = shops.find((s) => s.id === clean);
+  if (byId) return byId;
+
+  const byCanonicalSlug = shops.find(
+    (s) => buildShopSlug(s, shops).toLowerCase() === lowerClean
+  );
+  if (byCanonicalSlug) return byCanonicalSlug;
+
+  const byBaseSlug = shops.find(
+    (s) => slugifyShopName(s.name).toLowerCase() === lowerClean
+  );
+  if (byBaseSlug) return byBaseSlug;
+
+  const bySuffixedSlug = shops.find((s) => {
+    const base = slugifyShopName(s.name).toLowerCase();
+    return base ? `${base}-${shortShopSuffix(s.id)}` === lowerClean : false;
+  });
+  return bySuffixedSlug;
+}
+
 export function buildItemSharePayload(
   item: { id: string; title: string; shopName?: string },
   currentHref: string
@@ -48,9 +204,16 @@ export function buildItemSharePayload(
 
 export function buildShopSharePayload(
   shop: { id: string; name: string; city?: string; country?: string },
-  currentHref: string
+  currentHref: string,
+  knownShops?: Array<{ id: string; name: string }>
 ): SharePayload {
-  const url = buildShareUrl(currentHref, { type: 'shop', id: shop.id });
+  const slug = buildShopSlug({ id: shop.id, name: shop.name }, knownShops);
+  const url = buildShareUrl(currentHref, {
+    type: 'shop',
+    id: shop.id,
+    name: shop.name,
+    slug,
+  });
   const place = [shop.city, shop.country].filter(Boolean).join(', ');
   const title = `${shop.name} | BurMeal`;
   const text = place
@@ -61,9 +224,16 @@ export function buildShopSharePayload(
 
 export function buildDailySpecialSharePayload(
   post: { shopId: string; shopName: string; title: string },
-  currentHref: string
+  currentHref: string,
+  knownShops?: Array<{ id: string; name: string }>
 ): SharePayload {
-  const url = buildShareUrl(currentHref, { type: 'shop', id: post.shopId });
+  const slug = buildShopSlug({ id: post.shopId, name: post.shopName }, knownShops);
+  const url = buildShareUrl(currentHref, {
+    type: 'shop',
+    id: post.shopId,
+    name: post.shopName,
+    slug,
+  });
   const title = `${post.title} — ${post.shopName} | BurMeal`;
   const text = `Daily Special from ${post.shopName}: "${post.title}" on BurMeal!`;
   return { title, text, url };

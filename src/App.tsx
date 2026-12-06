@@ -46,7 +46,12 @@ import {
   partitionWeeklyMenuItems,
   resolveMenuItemExpiryOnUpdate,
 } from './utils/weeklyMenuHelpers';
-import { parseShareTargetFromSearch } from './utils/shareHelpers';
+import {
+  buildShopSlug,
+  findShopBySlug,
+  parseShareTargetFromLocation,
+  parseShopSlugFromPathname,
+} from './utils/shareHelpers';
 import { buildNewShopForOwner } from './utils/authHelpers';
 import { validateMenuItemLimit } from './utils/menuLimitHelpers';
 import { COUNTRIES, getDefaultRegionNameForCountry } from './utils/countries';
@@ -228,17 +233,39 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Resolve shared deep links (?item=<id> or ?shop=<id>) across all regions
-  const pendingShareRef = React.useRef<{ itemId?: string; shopId?: string }>(
-    typeof window !== 'undefined' ? parseShareTargetFromSearch(window.location.search) : {}
+  // Resolve shared deep links (/{shopSlug}, ?shop=<id>, or ?item=<id>) across all regions
+  const pendingShareRef = React.useRef<{
+    itemId?: string;
+    shopId?: string;
+    shopSlug?: string;
+  }>(
+    typeof window !== 'undefined'
+      ? parseShareTargetFromLocation(window.location.search, window.location.pathname)
+      : {}
   );
   const fetchedShareCatalogRef = React.useRef(false);
+  const lastReturnTabRef = React.useRef<string>('feed');
 
   useEffect(() => {
     const target = pendingShareRef.current;
-    if (!target.shopId && !target.itemId) return;
+    if (!target.shopId && !target.shopSlug && !target.itemId) return;
 
-    const clearShareParams = () => {
+    const finalizeResolvedShopUrl = (matchedShop: Shop, pool: Shop[]) => {
+      pendingShareRef.current = {};
+      if (typeof window !== 'undefined') {
+        try {
+          const slug = buildShopSlug(matchedShop, pool);
+          const targetPath = `/${encodeURIComponent(slug)}`;
+          if (window.location.pathname !== targetPath || window.location.search) {
+            window.history.replaceState({ shopId: matchedShop.id, shopSlug: slug }, '', targetPath);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const clearItemShareParams = () => {
       pendingShareRef.current = {};
       if (typeof window !== 'undefined') {
         try {
@@ -255,14 +282,20 @@ export default function App() {
     const allShopsPool = mergeUniqueShops(shops, allBackendShopsCache, firestoreShopsCache);
     const allItemsPool = mergeUniqueMenuItems(menuItems, allBackendItemsCache, firestoreItemsCache);
 
-    if (target.shopId) {
-      const matchedShop = allShopsPool.find((s) => s.id === target.shopId);
+    if (target.shopId || target.shopSlug) {
+      const matchedShop = target.shopId
+        ? allShopsPool.find((s) => s.id === target.shopId)
+        : target.shopSlug
+        ? findShopBySlug(target.shopSlug, allShopsPool)
+        : undefined;
       if (matchedShop) {
         if (isShopOpenForPublic(matchedShop) || user?.role === 'ADMIN' || matchedShop.ownerId === user?.id) {
           setSelectedShopId(matchedShop.id);
           setCurrentTab('shop_detail');
+          finalizeResolvedShopUrl(matchedShop, allShopsPool);
+        } else {
+          pendingShareRef.current = {};
         }
-        clearShareParams();
         return;
       }
     }
@@ -274,7 +307,7 @@ export default function App() {
         if (!parentShop || isShopOpenForPublic(parentShop) || user?.role === 'ADMIN' || parentShop.ownerId === user?.id) {
           setSelectedItemForDetail(matchedItem);
         }
-        clearShareParams();
+        clearItemShareParams();
         return;
       }
     }
@@ -286,13 +319,38 @@ export default function App() {
           if (target.shopId) {
             const fetchedShop = await apiClient.getShop(target.shopId, token).catch(() => null);
             if (fetchedShop) {
+              const updatedPool = mergeUniqueShops(allShopsPool, [fetchedShop]);
               setAllBackendShopsCache((prev) => mergeUniqueShops(prev, [fetchedShop]));
               if (isShopOpenForPublic(fetchedShop) || user?.role === 'ADMIN' || fetchedShop.ownerId === user?.id) {
                 setSelectedShopId(fetchedShop.id);
                 setCurrentTab('shop_detail');
+                finalizeResolvedShopUrl(fetchedShop, updatedPool);
+              } else {
+                pendingShareRef.current = {};
               }
-              clearShareParams();
               return;
+            }
+          }
+          if (target.shopSlug) {
+            const globalShops = await apiClient.getShops(null, token).catch(() => []);
+            if (globalShops.length > 0) {
+              setAllBackendShopsCache((prev) => mergeUniqueShops(prev, globalShops));
+              const updatedPool = mergeUniqueShops(allShopsPool, globalShops);
+              const matchedBySlug = findShopBySlug(target.shopSlug, updatedPool);
+              if (matchedBySlug) {
+                if (
+                  isShopOpenForPublic(matchedBySlug) ||
+                  user?.role === 'ADMIN' ||
+                  matchedBySlug.ownerId === user?.id
+                ) {
+                  setSelectedShopId(matchedBySlug.id);
+                  setCurrentTab('shop_detail');
+                  finalizeResolvedShopUrl(matchedBySlug, updatedPool);
+                } else {
+                  pendingShareRef.current = {};
+                }
+                return;
+              }
             }
           }
           if (target.itemId) {
@@ -302,7 +360,7 @@ export default function App() {
               const hit = res.items.find((i) => i.id === target.itemId);
               if (hit) {
                 setSelectedItemForDetail(hit);
-                clearShareParams();
+                clearItemShareParams();
               }
             }
           }
@@ -592,11 +650,16 @@ export default function App() {
   }, []);
 
   const handleSelectShop = useCallback((sId: string) => {
+    pendingShareRef.current = {};
+    if (currentTabRef.current !== 'shop_detail') {
+      lastReturnTabRef.current = currentTabRef.current;
+    }
     setSelectedShopId(sId);
     setCurrentTab('shop_detail');
   }, []);
 
   const handleSelectTab = useCallback((tab: string) => {
+    pendingShareRef.current = {};
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     if (tab === 'feed') {
       setFeedSortSeed(createFeedSortSeed());
@@ -1520,6 +1583,84 @@ export default function App() {
     }
   }, [user?.id]);
 
+  const allKnownShopsRef = useRef(allKnownShops);
+  allKnownShopsRef.current = allKnownShops;
+  const userRoleRef = useRef(user?.role);
+  userRoleRef.current = user?.role;
+  const userIdRef = useRef(user?.id);
+  userIdRef.current = user?.id;
+
+  // Sync browser URL (/theshopname) and document title with the currently viewed shop page
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (pendingShareRef.current.shopSlug || pendingShareRef.current.shopId) return;
+
+    const currentSlug = parseShopSlugFromPathname(window.location.pathname);
+    const viewedShop =
+      activeDetailShop ||
+      (user?.role === 'SHOP_OWNER' && currentTab === 'shop_detail' ? ownerShop : undefined);
+
+    if (viewedShop && (currentTab === 'shop_detail' || selectedShopId)) {
+      const targetSlug = buildShopSlug(viewedShop, allKnownShops);
+      const targetPath = `/${encodeURIComponent(targetSlug)}`;
+      if ((currentSlug || '').toLowerCase() !== targetSlug.toLowerCase()) {
+        window.history.pushState(
+          { shopId: viewedShop.id, shopSlug: targetSlug },
+          '',
+          targetPath
+        );
+      }
+      document.title = `${viewedShop.name} | BurMeal`;
+      return;
+    }
+
+    if (currentSlug && currentTab !== 'shop_detail' && !selectedShopId) {
+      window.history.pushState({}, '', '/');
+    }
+    document.title = 'BurMeal – Authentic Burmese Home Cooking & Motherland Food';
+  }, [activeDetailShop, ownerShop, currentTab, selectedShopId, allKnownShops, user?.role]);
+
+  // Handle browser Back/Forward buttons between / and /{shopSlug}
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const target = parseShareTargetFromLocation(
+        window.location.search,
+        window.location.pathname
+      );
+      if (target.shopId || target.shopSlug) {
+        const pool = allKnownShopsRef.current;
+        const matched = target.shopId
+          ? pool.find((s) => s.id === target.shopId)
+          : target.shopSlug
+          ? findShopBySlug(target.shopSlug, pool)
+          : undefined;
+        if (
+          matched &&
+          (isShopOpenForPublic(matched) ||
+            userRoleRef.current === 'ADMIN' ||
+            matched.ownerId === userIdRef.current)
+        ) {
+          setSelectedShopId(matched.id);
+          setCurrentTab('shop_detail');
+          return;
+        }
+      }
+      setSelectedShopId(null);
+      if (currentTabRef.current === 'shop_detail') {
+        const fallbackTab =
+          userRoleRef.current === 'SHOP_OWNER'
+            ? 'shop_overview'
+            : lastReturnTabRef.current && lastReturnTabRef.current !== 'shop_detail'
+            ? lastReturnTabRef.current
+            : 'feed';
+        setCurrentTab(fallbackTab);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     if (!hasNavigatedRef.current) {
       hasNavigatedRef.current = true;
@@ -1693,6 +1834,7 @@ export default function App() {
             >
               <ShopProfileView
                 shop={ownerShop}
+                knownShops={allKnownShops}
                 menuItems={ownerMenuItems}
                 dailySpecialPosts={ownerDailySpecialPosts}
                 onBack={() => {
@@ -1749,6 +1891,7 @@ export default function App() {
               >
                 <ShopProfileView
                   shop={activeDetailShop}
+                  knownShops={allKnownShops}
                   menuItems={buildDisplayedMenuItems(
                     menuItems,
                     mergeUniqueMenuItems(firestoreItemsCache, allBackendItemsCache),
@@ -1758,9 +1901,14 @@ export default function App() {
                   )}
                   dailySpecialPosts={allKnownDailySpecialPosts.filter((p) => p.shopId === activeDetailShop.id)}
                   onBack={() => {
+                    pendingShareRef.current = {};
                     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
                     setSelectedShopId(null);
-                    setCurrentTab('feed');
+                    setCurrentTab(
+                      lastReturnTabRef.current && lastReturnTabRef.current !== 'shop_detail'
+                        ? lastReturnTabRef.current
+                        : 'feed'
+                    );
                   }}
                   onFollowToggle={handleToggleFollow}
                   onToggleSave={handleToggleSave}
@@ -2272,6 +2420,7 @@ export default function App() {
                     <ShopCard
                       key={shop.id}
                       shop={shop}
+                      knownShops={allKnownShops}
                       onFollowToggle={handleToggleFollow}
                       onSelectShop={handleSelectShop}
                     />
@@ -2344,6 +2493,10 @@ export default function App() {
             onClose={handleCloseItemModal}
             onToggleSave={handleToggleSave}
             onVisitShop={(targetShopId) => {
+              pendingShareRef.current = {};
+              if (currentTabRef.current !== 'shop_detail') {
+                lastReturnTabRef.current = currentTabRef.current;
+              }
               window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
               setSelectedShopId(targetShopId);
               setCurrentTab('shop_detail');
