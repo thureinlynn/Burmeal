@@ -15,6 +15,7 @@ import { ArrowRight, Clock, Edit2, Store, Trash2 } from 'lucide-react';
 
 interface DailySpecialFeedCardProps {
   post: DailySpecialPost;
+  knownShops?: Array<{ id: string; name: string }>;
   onSelectShop?: (shopId: string) => void;
   onEdit?: (post: DailySpecialPost) => void;
   onDelete?: (post: DailySpecialPost) => void;
@@ -25,6 +26,7 @@ interface DailySpecialFeedCardProps {
 
 export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = React.memo(({
   post,
+  knownShops,
   onSelectShop,
   onEdit,
   onDelete,
@@ -146,7 +148,8 @@ export const DailySpecialFeedCard: React.FC<DailySpecialFeedCardProps> = React.m
             getPayload={() =>
               buildDailySpecialSharePayload(
                 { shopId: post.shopId, shopName: post.shopName, title: post.title },
-                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/'
+                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/',
+                knownShops
               )
             }
           />

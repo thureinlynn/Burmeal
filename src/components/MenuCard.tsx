@@ -13,6 +13,7 @@ import { ShareButton } from './ShareButton';
 
 interface MenuCardProps {
   item: MenuItem;
+  knownShops?: Array<{ id: string; name: string }>;
   onToggleSave: (item: MenuItem) => void;
   onSelectItem: (item: MenuItem) => void;
   onSelectShop?: (shopId: string) => void;
@@ -22,6 +23,7 @@ interface MenuCardProps {
 
 export const MenuCard: React.FC<MenuCardProps> = React.memo(({
   item,
+  knownShops,
   onToggleSave,
   onSelectItem,
   onSelectShop,
@@ -130,8 +132,14 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
             ariaLabel={`Share ${item.title}`}
             getPayload={() =>
               buildItemSharePayload(
-                { id: item.id, title: item.title, shopName: item.shopName },
-                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/'
+                {
+                  id: item.id,
+                  title: item.title,
+                  shopId: item.shopId,
+                  shopName: item.shopName,
+                },
+                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/',
+                knownShops
               )
             }
           />

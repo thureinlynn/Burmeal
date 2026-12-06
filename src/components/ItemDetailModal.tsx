@@ -12,6 +12,7 @@ import { X, Bookmark, Store, Leaf, ShieldCheck, Calendar, Clock, ArrowRight } fr
 interface ItemDetailModalProps {
   item: MenuItem | null;
   items?: MenuItem[];
+  knownShops?: Array<{ id: string; name: string }>;
   onClose: () => void;
   onToggleSave: (item: MenuItem) => void;
   onVisitShop: (shopId: string) => void;
@@ -25,6 +26,7 @@ const CLOSE_ANIMATION_MS = 140;
 export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
   item,
   items,
+  knownShops,
   onClose,
   onToggleSave,
   onVisitShop,
@@ -445,8 +447,14 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
             ariaLabel={`Share ${item.title}`}
             getPayload={() =>
               buildItemSharePayload(
-                { id: item.id, title: item.title, shopName: item.shopName },
-                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/'
+                {
+                  id: item.id,
+                  title: item.title,
+                  shopId: item.shopId,
+                  shopName: item.shopName,
+                },
+                typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/',
+                knownShops
               )
             }
           />

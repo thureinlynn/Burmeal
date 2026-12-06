@@ -37,13 +37,22 @@ test('slugifyShopName and buildShopSlug format clean URLs and resolve collisions
   assert.equal(buildShopSlug({ id: 'shop_abc123', name: 'Shops' }), 'shops-abc123');
 });
 
-test('buildShareUrl constructs clean item links and /{shopSlug} shop links', () => {
+test('buildShareUrl constructs clean shop-scoped item links and /{shopSlug} shop links', () => {
   assert.equal(
     buildShareUrl('https://burmeal.astronerd.me/some-shop?shop=old_shop&foo=1', {
       type: 'item',
       id: 'item_42',
     }),
-    'https://burmeal.astronerd.me/?foo=1&item=item_42'
+    'https://burmeal.astronerd.me/some-shop?foo=1&item=item_42'
+  );
+  assert.equal(
+    buildShareUrl('https://burmeal.astronerd.me/?foo=1', {
+      type: 'item',
+      id: 'item_42',
+      shopId: 'shop_7',
+      shopName: 'Shwe Yee Win',
+    }),
+    'https://burmeal.astronerd.me/shwe-yee-win?foo=1&item=item_42'
   );
   assert.equal(
     buildShareUrl('https://burmeal.astronerd.me/?item=item_42', {
@@ -88,6 +97,11 @@ test('parseShareTargetFromSearch, parseShopSlugFromPathname, and parseShareTarge
   assert.deepEqual(parseShareTargetFromLocation('', '/siam-burmese-kitchen'), {
     shopSlug: 'siam-burmese-kitchen',
   });
+  assert.deepEqual(parseShareTargetFromLocation('?item=item_5', '/siam-burmese-kitchen'), {
+    itemId: 'item_5',
+    shopId: undefined,
+    shopSlug: 'siam-burmese-kitchen',
+  });
 });
 
 test('findShopBySlug resolves shops by canonical slug, base slug, duplicate suffix, and ID', () => {
@@ -110,9 +124,23 @@ test('buildItemSharePayload, buildShopSharePayload, and buildDailySpecialSharePa
     { id: 'itm_1', title: 'Royal Fish Mohinga', shopName: 'Golden Rangoon' },
     'https://burmeal.astronerd.me/'
   );
-  assert.equal(itemPayload.url, 'https://burmeal.astronerd.me/?item=itm_1');
+  assert.equal(itemPayload.url, 'https://burmeal.astronerd.me/golden-rangoon?item=itm_1');
   assert.ok(itemPayload.title.includes('Royal Fish Mohinga'));
   assert.ok(itemPayload.text.includes('Golden Rangoon'));
+
+  const duplicateCatalog = [
+    { id: 'shp_aaa111', name: 'May Thu Artisan Kitchen' },
+    { id: 'shp_bbb222', name: 'May Thu Artisan Kitchen' },
+  ];
+  const collidingItemPayload = buildItemSharePayload(
+    { id: 'itm_2', title: 'Ohn No Khao Swe', shopId: 'shp_bbb222', shopName: 'May Thu Artisan Kitchen' },
+    'https://burmeal.astronerd.me/',
+    duplicateCatalog
+  );
+  assert.equal(
+    collidingItemPayload.url,
+    'https://burmeal.astronerd.me/may-thu-artisan-kitchen-bbb222?item=itm_2'
+  );
 
   const shopPayload = buildShopSharePayload(
     { id: 'shp_1', name: 'Siam Burmese Kitchen', city: 'Bangkok', country: 'Thailand' },

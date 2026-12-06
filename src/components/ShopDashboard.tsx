@@ -112,6 +112,7 @@ import {
 
 interface ShopDashboardProps {
   shop: Shop;
+  knownShops?: Array<{ id: string; name: string }>;
   menuItems: MenuItem[];
   dailySpecialPosts?: DailySpecialPost[];
   activeSubTab?: 'shop_overview' | 'shop_menus' | 'shop_profile' | 'shop_settings';
@@ -146,6 +147,7 @@ const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   shop,
+  knownShops,
   menuItems,
   dailySpecialPosts = [],
   activeSubTab = 'shop_overview',
@@ -1991,6 +1993,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               <DailySpecialFeedCard
                 key={singleActiveSpecial.id}
                 post={singleActiveSpecial}
+                knownShops={knownShops}
                 onEdit={onUpdateDailySpecialPost ? openEditDailySpecialModal : undefined}
                 onDelete={handleDeleteSpecialPostRequest}
                 onViewImage={onViewImage}

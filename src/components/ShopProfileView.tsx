@@ -190,13 +190,19 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             <ShareButton
               variant="banner-button"
               ariaLabel={`Share ${shop.name}`}
-              getPayload={() =>
-                buildShopSharePayload(
+              getPayload={() => {
+                const catalog =
+                  knownShops && knownShops.length > 0
+                    ? knownShops.some((s) => s.id === shop.id)
+                      ? knownShops
+                      : [...knownShops, { id: shop.id, name: shop.name }]
+                    : [{ id: shop.id, name: shop.name }];
+                return buildShopSharePayload(
                   { id: shop.id, name: shop.name, city: shop.city, country: shop.country },
                   typeof window !== 'undefined' ? window.location.href : 'https://burmeal.astronerd.me/',
-                  knownShops
-                )
-              }
+                  catalog
+                );
+              }}
             />
             <button
               onClick={() => onFollowToggle(shop.id)}
@@ -461,6 +467,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
           </div>
           <DailySpecialFeedCard
             post={singleActiveSpecialPost}
+            knownShops={knownShops}
             onViewImage={onViewImage}
             hideVisitShopAction
           />
@@ -596,6 +603,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                     shopCountry: item.shopCountry || shop.country,
                     shopName: item.shopName || shop.name,
                   }}
+                  knownShops={knownShops}
                   onToggleSave={onToggleSave}
                   onSelectItem={onSelectItem}
                   onViewImage={onViewImage}

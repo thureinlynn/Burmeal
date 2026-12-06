@@ -74,7 +74,7 @@ export default defineConfig(({ mode }) => {
           prefer_related_applications: false,
           categories: ['food', 'shopping', 'lifestyle'],
           launch_handler: {
-            client_mode: 'focus-existing',
+            client_mode: ['navigate-existing', 'auto'],
           },
           shortcuts: [
             {
@@ -129,6 +129,7 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
