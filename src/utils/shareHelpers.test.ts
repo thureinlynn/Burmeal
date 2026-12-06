@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import {
   buildDailySpecialSharePayload,
   buildItemSharePayload,
+  buildShareTargets,
   buildShareUrl,
   buildShopSharePayload,
   buildShopSlug,
+  copyTextToClipboard,
+  executePopupShare,
   executeShare,
   findShopBySlug,
   parseShareTargetFromLocation,
@@ -99,7 +102,10 @@ test('parseShareTargetFromSearch, parseShopSlugFromPathname, and parseShareTarge
   });
   assert.deepEqual(parseShareTargetFromLocation('?item=item_5', '/siam-burmese-kitchen'), {
     itemId: 'item_5',
-    shopId: undefined,
+    shopSlug: 'siam-burmese-kitchen',
+  });
+  assert.deepEqual(parseShareTargetFromLocation('', '/', '#/siam-burmese-kitchen?item=item_8'), {
+    itemId: 'item_8',
     shopSlug: 'siam-burmese-kitchen',
   });
 });
@@ -157,14 +163,15 @@ test('buildItemSharePayload, buildShopSharePayload, and buildDailySpecialSharePa
   assert.equal(specialPayload.url, 'https://burmeal.astronerd.me/siam-burmese-kitchen');
 });
 
-test('executeShare handles native share, AbortError cancellation, and clipboard fallback', async () => {
-  const sample = { title: 'Test', text: 'Test dish', url: 'https://burmeal.app/?item=1' };
+test('executeShare handles native share, AbortError cancellation, iframe synchronous copy, and clipboard fallback', async () => {
+  const sample = { title: 'Test', text: 'Test dish', url: 'https://burmeal.astronerd.me/shwe-yee-win' };
 
   let sharedUrl = '';
   const nativeOutcome = await executeShare(sample, {
     share: async (d) => {
       sharedUrl = d.url;
     },
+    isInIframe: false,
   });
   assert.equal(nativeOutcome, 'shared');
   assert.equal(sharedUrl, sample.url);
@@ -178,6 +185,7 @@ test('executeShare handles native share, AbortError cancellation, and clipboard 
     writeText: async () => {
       throw new Error('Should not copy on user cancellation');
     },
+    isInIframe: false,
   });
   assert.equal(cancelledOutcome, 'cancelled');
 
@@ -189,7 +197,117 @@ test('executeShare handles native share, AbortError cancellation, and clipboard 
     writeText: async (text) => {
       copiedText = text;
     },
+    isInIframe: false,
   });
   assert.equal(fallbackOutcome, 'copied');
   assert.equal(copiedText, sample.url);
+
+  // Inside restricted iframe: execCopyFallback runs synchronously BEFORE awaiting writeText
+  // so NotAllowedError from writeText or share does not drop user activation or fail copy.
+  const events: string[] = [];
+  const iframeOutcome = await executeShare(sample, {
+    isInIframe: true,
+    execCopyFallback: (text) => {
+      events.push(`exec:${text}`);
+      return true;
+    },
+    writeText: async () => {
+      events.push('writeText:reject');
+      throw new Error('NotAllowedError');
+    },
+  });
+  assert.equal(iframeOutcome, 'copied');
+  assert.deepEqual(events, [`exec:${sample.url}`, 'writeText:reject']);
+
+  const failedOutcome = await executeShare(sample, {
+    isInIframe: true,
+    execCopyFallback: () => false,
+    writeText: async () => {
+      throw new Error('NotAllowedError');
+    },
+  });
+  assert.equal(failedOutcome, 'failed');
+});
+
+test('buildShareTargets generates encoded WhatsApp, Viber, LINE, Telegram, Facebook, Messages, and Email share links', () => {
+  const targets = buildShareTargets({
+    title: 'Shwe Yee Win | BurMeal',
+    text: 'Discover Shwe Yee Win on BurMeal!',
+    url: 'https://burmeal.astronerd.me/shwe-yee-win',
+  });
+  const byId = Object.fromEntries(targets.map((t) => [t.id, t]));
+  assert.equal(targets.length, 7);
+  assert.ok(byId.whatsapp.href.startsWith('https://wa.me/?text='));
+  assert.ok(byId.whatsapp.href.includes(encodeURIComponent('https://burmeal.astronerd.me/shwe-yee-win')));
+  assert.ok(byId.viber.href.startsWith('viber://forward?text='));
+  assert.ok(byId.line.href.startsWith('https://social-plugins.line.me/lineit/share?url='));
+  assert.ok(byId.telegram.href.startsWith('https://t.me/share/url?url='));
+  assert.ok(byId.facebook.href.startsWith('https://www.facebook.com/sharer/sharer.php?u='));
+  assert.ok(byId.sms.href.startsWith('sms:?&body='));
+  assert.ok(byId.email.href.startsWith('mailto:?subject='));
+});
+
+test('copyTextToClipboard runs synchronous fallback before async writeText', async () => {
+  const order: string[] = [];
+  const ok = await copyTextToClipboard('https://burmeal.astronerd.me/test-shop', {
+    execCopyFallback: () => {
+      order.push('sync');
+      return true;
+    },
+    writeText: async () => {
+      order.push('async-fail');
+      throw new Error('NotAllowedError');
+    },
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(order, ['sync', 'async-fail']);
+});
+
+test('executePopupShare uses native share when available outside iframe and falls back to copy + popup cleanly', async () => {
+  const sample = {
+    title: 'Mohinga — Shwe Yee Win | BurMeal',
+    text: 'Check out "Mohinga" from Shwe Yee Win on BurMeal!',
+    url: 'https://burmeal.astronerd.me/shwe-yee-win?item=itm_1',
+  };
+
+  let sharedUrl = '';
+  const nativeRes = await executePopupShare(sample, {
+    isInIframe: false,
+    share: async (d) => {
+      sharedUrl = d.url;
+    },
+  });
+  assert.deepEqual(nativeRes, { mode: 'native', copied: false });
+  assert.equal(sharedUrl, sample.url);
+
+  const cancelledRes = await executePopupShare(sample, {
+    isInIframe: false,
+    share: async () => {
+      const err = new Error('Cancelled');
+      err.name = 'AbortError';
+      throw err;
+    },
+  });
+  assert.deepEqual(cancelledRes, { mode: 'cancelled', copied: false });
+
+  const iframeRes = await executePopupShare(sample, {
+    isInIframe: true,
+    share: async () => {
+      throw new Error('Should not run native share inside iframe');
+    },
+    execCopyFallback: () => true,
+  });
+  assert.deepEqual(iframeRes, { mode: 'popup', copied: true });
+
+  const blockedNativeRes = await executePopupShare(sample, {
+    isInIframe: false,
+    share: async () => {
+      throw new Error('NotAllowedError');
+    },
+    execCopyFallback: () => false,
+    writeText: async () => {
+      throw new Error('NotAllowedError');
+    },
+  });
+  assert.deepEqual(blockedNativeRes, { mode: 'popup', copied: false });
 });

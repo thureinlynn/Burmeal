@@ -444,6 +444,8 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
 
           <ShareButton
             variant="button"
+            showOptionsPopup
+            popupTitle={item.title}
             ariaLabel={`Share ${item.title}`}
             getPayload={() =>
               buildItemSharePayload(

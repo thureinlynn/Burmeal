@@ -22,12 +22,17 @@ const LocationContext = createContext<LocationContextType | undefined>(undefined
 
 const hasInitialDeepLink = () => {
   if (typeof window === 'undefined') return false;
-  const target = parseShareTargetFromLocation(window.location.search, window.location.pathname);
+  const target = parseShareTargetFromLocation(
+    window.location.search,
+    window.location.pathname,
+    window.location.hash
+  );
   return Boolean(target.itemId || target.shopId || target.shopSlug);
 };
 
 const getInitialSearch = () => (typeof window !== 'undefined' ? window.location.search : '');
 const getInitialPathname = () => (typeof window !== 'undefined' ? window.location.pathname : '');
+const getInitialHash = () => (typeof window !== 'undefined' ? window.location.hash : '');
 
 export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [selectedCountry, setSelectedCountry] = useState<string>(() => {
@@ -50,7 +55,8 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.getItem('burmeal_country'),
       localStorage.getItem('burmeal_region_id'),
       getInitialSearch(),
-      getInitialPathname()
+      getInitialPathname(),
+      getInitialHash()
     );
   });
 

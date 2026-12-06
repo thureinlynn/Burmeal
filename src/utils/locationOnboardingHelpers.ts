@@ -6,9 +6,10 @@ export function shouldForceRegionOnboarding(
   storedCountry: string | null | undefined,
   storedRegionId: string | null | undefined,
   search: string,
-  pathname = ''
+  pathname = '',
+  hash = ''
 ): boolean {
-  const target = parseShareTargetFromLocation(search, pathname);
+  const target = parseShareTargetFromLocation(search, pathname, hash);
   if (target.itemId || target.shopId || target.shopSlug) {
     return false;
   }

@@ -16,10 +16,11 @@ test('shouldForceRegionOnboarding enforces selection on first visit and skips wh
   // Returning user with stored country and region
   assert.equal(shouldForceRegionOnboarding('Myanmar', 'MM-YGN', ''), false);
 
-  // First-time user arriving via shared item, shop query, or /{shopSlug} deep link is not blocked
+  // First-time user arriving via shared item, shop query, /{shopSlug}, or #/{shopSlug} deep link is not blocked
   assert.equal(shouldForceRegionOnboarding(null, null, '?item=item_01'), false);
   assert.equal(shouldForceRegionOnboarding(null, null, '?shop=shop_02'), false);
   assert.equal(shouldForceRegionOnboarding(null, null, '', '/siam-burmese-kitchen'), false);
+  assert.equal(shouldForceRegionOnboarding(null, null, '', '/', '#/siam-burmese-kitchen'), false);
   assert.equal(shouldForceRegionOnboarding(null, null, '', '/'), true);
 });
 

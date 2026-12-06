@@ -8,9 +8,31 @@ import { LocationProvider } from './context/LocationContext.tsx';
 import { applyOneTimeClientReset } from './utils/resetHelpers.ts';
 import './index.css';
 
-// Register service worker for standalone PWA installation & offline caching
+// Register service worker in production & clear stale dev SWs in development
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  if (import.meta.env.DEV) {
+    navigator.serviceWorker.getRegistrations?.().then((registrations) => {
+      registrations.forEach((registration) => {
+        void registration.unregister();
+      });
+    });
+  } else {
+    let hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
+      try {
+        if (window.sessionStorage.getItem('burmeal_sw_reloaded') === '1') return;
+        window.sessionStorage.setItem('burmeal_sw_reloaded', '1');
+      } catch {
+        // ignore storage errors
+      }
+      window.location.reload();
+    });
+    registerSW({ immediate: true });
+  }
 }
 
 // Lock viewport pinch-zoom on mobile Safari/iOS outside interactive map containers

@@ -175,16 +175,34 @@ export function parseShopSlugFromPathname(pathname: string): string | undefined 
 
 export function parseShareTargetFromLocation(
   search: string,
-  pathname = ''
+  pathname = '',
+  hash = ''
 ): {
   itemId?: string;
   shopId?: string;
   shopSlug?: string;
 } {
   const fromSearch = parseShareTargetFromSearch(search);
-  const shopSlug = parseShopSlugFromPathname(pathname);
+  let shopSlug = parseShopSlugFromPathname(pathname);
+  let hashSearchTargets: { itemId?: string; shopId?: string } = {};
+
+  if (!shopSlug && hash && typeof hash === 'string') {
+    const cleanHash = hash.replace(/^#/, '');
+    if (cleanHash.startsWith('/')) {
+      const [hashPath, hashQuery] = cleanHash.split('?');
+      shopSlug = parseShopSlugFromPathname(hashPath);
+      if (hashQuery) {
+        hashSearchTargets = parseShareTargetFromSearch(`?${hashQuery}`);
+      }
+    }
+  }
+
+  const resolvedItemId = fromSearch.itemId || hashSearchTargets.itemId;
+  const resolvedShopId = fromSearch.shopId || hashSearchTargets.shopId;
+
   return {
-    ...fromSearch,
+    ...(resolvedItemId ? { itemId: resolvedItemId } : {}),
+    ...(resolvedShopId ? { shopId: resolvedShopId } : {}),
     ...(shopSlug ? { shopSlug } : {}),
   };
 }
@@ -301,17 +319,148 @@ export function buildDailySpecialSharePayload(
 
 export type ShareOutcome = 'shared' | 'copied' | 'cancelled' | 'failed';
 
+function runSyncExecCopy(text: string, execCopyFallback?: (value: string) => boolean): boolean {
+  if (execCopyFallback) {
+    try {
+      return Boolean(execCopyFallback(text));
+    } catch {
+      return false;
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const prevActive = document.activeElement as HTMLElement | null;
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '0';
+    textarea.style.left = '0';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    textarea.style.fontSize = '16px';
+    document.body.appendChild(textarea);
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    if (prevActive && typeof prevActive.focus === 'function') {
+      try {
+        prevActive.focus({ preventScroll: true });
+      } catch {
+        // ignore
+      }
+    }
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function copyTextToClipboard(
+  text: string,
+  deps?: {
+    writeText?: (value: string) => Promise<void>;
+    execCopyFallback?: (value: string) => boolean;
+  }
+): Promise<boolean> {
+  // Run synchronous copy BEFORE awaiting async clipboard so iframes keep user activation
+  const syncCopied = runSyncExecCopy(text, deps?.execCopyFallback);
+
+  const writeTextFn =
+    deps?.writeText ??
+    (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function'
+      ? (value: string) => navigator.clipboard.writeText(value)
+      : undefined);
+
+  if (writeTextFn) {
+    try {
+      await writeTextFn(text);
+      return true;
+    } catch {
+      // Fall through to synchronous copy outcome
+    }
+  }
+
+  return syncCopied;
+}
+
+export interface SocialShareTarget {
+  id: 'whatsapp' | 'viber' | 'line' | 'telegram' | 'facebook' | 'sms' | 'email';
+  label: string;
+  href: string;
+}
+
+export function buildShareTargets(payload: SharePayload): SocialShareTarget[] {
+  const url = (payload.url || '').trim();
+  const title = (payload.title || '').trim();
+  const text = (payload.text || '').trim();
+  const combined = text ? `${text} ${url}` : url;
+  const emailBody = text ? `${text}\n\n${url}` : url;
+
+  return [
+    {
+      id: 'whatsapp',
+      label: 'WhatsApp',
+      href: `https://wa.me/?text=${encodeURIComponent(combined)}`,
+    },
+    {
+      id: 'viber',
+      label: 'Viber',
+      href: `viber://forward?text=${encodeURIComponent(combined)}`,
+    },
+    {
+      id: 'line',
+      label: 'LINE',
+      href: `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`,
+    },
+    {
+      id: 'telegram',
+      label: 'Telegram',
+      href: `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`,
+    },
+    {
+      id: 'facebook',
+      label: 'Facebook',
+      href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}&quote=${encodeURIComponent(text)}`,
+    },
+    {
+      id: 'sms',
+      label: 'Messages',
+      href: `sms:?&body=${encodeURIComponent(combined)}`,
+    },
+    {
+      id: 'email',
+      label: 'Email',
+      href: `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(emailBody)}`,
+    },
+  ];
+}
+
 export async function executeShare(
   payload: SharePayload,
   deps?: {
     share?: (data: SharePayload) => Promise<void>;
     writeText?: (text: string) => Promise<void>;
     execCopyFallback?: (text: string) => boolean;
+    isInIframe?: boolean;
   }
 ): Promise<ShareOutcome> {
+  const inIframe =
+    deps?.isInIframe ??
+    (typeof window !== 'undefined' &&
+      (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })());
+
   const shareFn =
     deps?.share ??
-    (typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+    (!inIframe && typeof navigator !== 'undefined' && typeof navigator.share === 'function'
       ? (data: SharePayload) => navigator.share(data)
       : undefined);
 
@@ -323,45 +472,65 @@ export async function executeShare(
       if (err?.name === 'AbortError') {
         return 'cancelled';
       }
-      // Fall through to clipboard copy when Web Share fails or is unsupported in iframe
+      // Fall through to clipboard copy when Web Share fails or is unsupported
     }
   }
 
-  const writeTextFn =
-    deps?.writeText ??
-    (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function'
-      ? (text: string) => navigator.clipboard.writeText(text)
+  const copied = await copyTextToClipboard(payload.url, {
+    writeText: deps?.writeText,
+    execCopyFallback: deps?.execCopyFallback,
+  });
+
+  return copied ? 'copied' : 'failed';
+}
+
+export type PopupShareResult =
+  | { mode: 'native'; copied: false }
+  | { mode: 'cancelled'; copied: false }
+  | { mode: 'popup'; copied: boolean };
+
+export async function executePopupShare(
+  payload: SharePayload,
+  deps?: {
+    share?: (data: SharePayload) => Promise<void>;
+    writeText?: (text: string) => Promise<void>;
+    execCopyFallback?: (text: string) => boolean;
+    isInIframe?: boolean;
+  }
+): Promise<PopupShareResult> {
+  const inIframe =
+    deps?.isInIframe ??
+    (typeof window !== 'undefined' &&
+      (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })());
+
+  const shareFn =
+    deps?.share ??
+    (!inIframe && typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+      ? (data: SharePayload) => navigator.share(data)
       : undefined);
 
-  if (writeTextFn) {
+  if (shareFn) {
     try {
-      await writeTextFn(payload.url);
-      return 'copied';
-    } catch {
-      // Fall through to execCommand fallback
+      await shareFn(payload);
+      return { mode: 'native', copied: false };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return { mode: 'cancelled', copied: false };
+      }
+      // Fall through to copy + multi-channel popup when native share is blocked or unsupported
     }
   }
 
-  if (deps?.execCopyFallback) {
-    return deps.execCopyFallback(payload.url) ? 'copied' : 'failed';
-  }
+  const copied = await copyTextToClipboard(payload.url, {
+    writeText: deps?.writeText,
+    execCopyFallback: deps?.execCopyFallback,
+  });
 
-  if (typeof document !== 'undefined') {
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = payload.url;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return ok ? 'copied' : 'failed';
-    } catch {
-      return 'failed';
-    }
-  }
-
-  return 'failed';
+  return { mode: 'popup', copied };
 }

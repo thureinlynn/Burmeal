@@ -98,7 +98,7 @@ import {
 } from 'lucide-react';
 
 export default function App() {
-  const { user, token, shopId, syncBackendSession } = useAuth();
+  const { user, token, shopId, isLoading: isAuthLoading, syncBackendSession } = useAuth();
   const { t } = useLanguage();
   const {
     selectedCountry,
@@ -246,11 +246,16 @@ export default function App() {
     shopSlug?: string;
   }>(
     typeof window !== 'undefined'
-      ? parseShareTargetFromLocation(window.location.search, window.location.pathname)
+      ? parseShareTargetFromLocation(
+          window.location.search,
+          window.location.pathname,
+          window.location.hash
+        )
       : {}
   );
   const fetchedShareCatalogRef = React.useRef(false);
   const hasHydratedFirestoreShopsRef = React.useRef(false);
+  const hasHydratedFirestoreItemsRef = React.useRef(false);
   const lastReturnTabRef = React.useRef<string>('feed');
   const [shareResolutionTick, setShareResolutionTick] = useState(0);
 
@@ -267,10 +272,15 @@ export default function App() {
         const currentPathSlug = parseShopSlugFromPathname(window.location.pathname);
         const computedSlug = buildShopSlug(matchedShop, pool);
         const slug =
-          !hasHydratedFirestoreShopsRef.current && currentPathSlug
+          !hasHydratedFirestoreShopsRef.current &&
+          currentPathSlug &&
+          findShopBySlug(currentPathSlug, [matchedShop])?.id === matchedShop.id
             ? currentPathSlug
             : computedSlug;
         const url = new URL(window.location.href);
+        if (url.hash.startsWith('#/')) {
+          url.hash = '';
+        }
         url.pathname = `/${encodeURIComponent(slug)}`;
         url.searchParams.delete('shop');
         if (resolvedItemId) {
@@ -313,6 +323,7 @@ export default function App() {
 
     if (matchedShop) {
       if (!canAccessShop(matchedShop)) {
+        if (isAuthLoading) return;
         pendingShareRef.current = {};
         setShareResolutionTick((n) => n + 1);
         return;
@@ -344,12 +355,16 @@ export default function App() {
       if (matchedItem) {
         const parentShop = allShopsPool.find((s) => s.id === matchedItem.shopId);
         if (parentShop) {
-          if (canAccessShop(parentShop)) {
-            setSelectedShopId(parentShop.id);
-            setCurrentTab('shop_detail');
-            setSelectedItemForDetail(matchedItem);
-            syncResolvedDeepLinkUrl(parentShop, allShopsPool, matchedItem.id);
+          if (!canAccessShop(parentShop)) {
+            if (isAuthLoading) return;
+            pendingShareRef.current = {};
+            setShareResolutionTick((n) => n + 1);
+            return;
           }
+          setSelectedShopId(parentShop.id);
+          setCurrentTab('shop_detail');
+          setSelectedItemForDetail(matchedItem);
+          syncResolvedDeepLinkUrl(parentShop, allShopsPool, matchedItem.id);
           pendingShareRef.current = {};
           setShareResolutionTick((n) => n + 1);
           return;
@@ -418,10 +433,11 @@ export default function App() {
             setAllBackendItemsCache((prev) => mergeUniqueMenuItems(prev, fetchedBackendItems));
           }
           if (fetchedFsItems.length > 0) {
+            hasHydratedFirestoreItemsRef.current = true;
             setFirestoreItemsCache((prev) => mergeUniqueMenuItems(prev, fetchedFsItems));
           }
 
-          // Check whether anything actually matched; if not, release pending lock cleanly
+          // Check whether anything actually matched; only release pending lock once Firestore hydrated
           const combinedShops = mergeUniqueShops(
             allShopsPool,
             fetchedBackendShops,
@@ -443,13 +459,23 @@ export default function App() {
             ? findShopBySlug(finalTarget.shopSlug, combinedShops)
             : undefined;
 
-          if (!foundShop || (finalTarget.itemId && !foundItem)) {
+          if (foundShop && canAccessShop(foundShop)) {
+            setSelectedShopId(foundShop.id);
+            setCurrentTab('shop_detail');
+          }
+
+          const shopsSettled = hasHydratedFirestoreShopsRef.current || fetchedFsShops.length > 0;
+          const itemsSettled = hasHydratedFirestoreItemsRef.current || fetchedFsItems.length > 0;
+
+          if ((shopsSettled && !foundShop) || (foundShop && finalTarget.itemId && itemsSettled && !foundItem)) {
             pendingShareRef.current = {};
             setShareResolutionTick((n) => n + 1);
           }
         } catch {
-          pendingShareRef.current = {};
-          setShareResolutionTick((n) => n + 1);
+          if (hasHydratedFirestoreShopsRef.current) {
+            pendingShareRef.current = {};
+            setShareResolutionTick((n) => n + 1);
+          }
         }
       })();
     }
@@ -466,6 +492,7 @@ export default function App() {
     token,
     user?.role,
     user?.id,
+    isAuthLoading,
   ]);
 
   // Effective cross-device IDs (Firestore real-time UID/email source of truth + backend session fallback)
@@ -493,6 +520,7 @@ export default function App() {
       setFirestoreShopsCache(fsShops);
     });
     const unsubItems = firestoreService.subscribeMenuItems((fsItems) => {
+      hasHydratedFirestoreItemsRef.current = true;
       setFirestoreItemsCache(fsItems);
     });
     const unsubSpecials = firestoreService.subscribeDailySpecialPosts((fsPosts) => {
@@ -1723,9 +1751,18 @@ export default function App() {
         : undefined);
 
     if (viewedShop && (currentTab === 'shop_detail' || selectedShopId)) {
-      const targetSlug = buildShopSlug(viewedShop, allKnownShops);
+      const computedSlug = buildShopSlug(viewedShop, allKnownShops);
+      const targetSlug =
+        !hasHydratedFirestoreShopsRef.current &&
+        currentSlug &&
+        findShopBySlug(currentSlug, [viewedShop])?.id === viewedShop.id
+          ? currentSlug
+          : computedSlug;
       const targetBasePath = `/${encodeURIComponent(targetSlug)}`;
       const url = new URL(window.location.href);
+      if (url.hash.startsWith('#/')) {
+        url.hash = '';
+      }
       const currentItemParam = url.searchParams.get('item') || '';
       const nextItemParam = selectedItemForDetail?.id || '';
       const shopChanged = (currentSlug || '').toLowerCase() !== targetSlug.toLowerCase();
@@ -1805,7 +1842,8 @@ export default function App() {
     const onPopState = () => {
       const target = parseShareTargetFromLocation(
         window.location.search,
-        window.location.pathname
+        window.location.pathname,
+        window.location.hash
       );
       if (target.itemId) {
         const matchedItem = allKnownItemsRef.current.find((i) => i.id === target.itemId);

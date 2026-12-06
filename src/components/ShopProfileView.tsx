@@ -189,6 +189,8 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
           <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
             <ShareButton
               variant="banner-button"
+              showOptionsPopup
+              popupTitle={shop.name}
               ariaLabel={`Share ${shop.name}`}
               getPayload={() => {
                 const catalog =
