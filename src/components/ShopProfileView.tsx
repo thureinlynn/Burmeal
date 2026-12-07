@@ -263,10 +263,16 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             {shop.bio}
           </p>
 
-          {/* Location & Address Display with Country, Flag, and Direction Button */}
-          <div className="p-3.5 bg-white dark:bg-stone-800 rounded-xl border border-stone-200 dark:border-stone-700 text-xs text-stone-600 dark:text-stone-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+          {/* Location & Address Display with Country, Flag, and Location Button */}
+          <div className="relative overflow-hidden p-3.5 map-glass-surface rounded-xl border border-stone-300/70 dark:border-stone-700/80 shadow-xs text-xs text-stone-700 dark:text-stone-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            {/* Frosted Glass Blur Layer */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 backdrop-blur-[3.5px] bg-white/55 dark:bg-stone-900/58 bg-gradient-to-br from-white/50 via-white/20 to-amber-50/25 dark:from-white/[0.08] dark:via-stone-900/20 dark:to-amber-950/20 ring-1 ring-inset ring-white/70 dark:ring-white/10 rounded-[inherit]"
+            />
+
+            <div className="relative z-10 flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-50/90 dark:bg-amber-950/75 border border-amber-200/70 dark:border-amber-700/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 backdrop-blur-xs shadow-2xs">
                 <MapPin className="w-4 h-4" />
               </div>
               <div>
@@ -274,7 +280,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                   <span>{shop.address || shop.locationArea}</span>
                   <span className="text-sm">{countryFlag}</span>
                 </p>
-                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                <p className="text-[11px] text-stone-600 dark:text-stone-300 mt-0.5">
                   {[shop.city, shop.region, shop.country].filter(Boolean).join(', ')}
                 </p>
                 {hasPinnedCoords && (
@@ -285,7 +291,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
+            <div className="relative z-10 flex items-center gap-2 self-end sm:self-auto flex-wrap">
               {websiteUrl && (
                 <a
                   href={websiteUrl}

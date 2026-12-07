@@ -61,6 +61,7 @@ import { FilterBar } from './components/FilterBar';
 import { MenuCard } from './components/MenuCard';
 import { ScrollLoadMoreSentinel } from './components/ScrollLoadMoreSentinel';
 import { PAGE_LIMITS } from './utils/paginationHelpers';
+import { formatShopRegionSummary } from './utils/shopRegionSummary';
 import { useInfiniteScrollLimit } from './hooks/useInfiniteScrollLimit';
 import { ShopCard } from './components/ShopCard';
 import { FollowedShopRow } from './components/FollowedShopRow';
@@ -1647,7 +1648,7 @@ export default function App() {
   const paginatedShops = useInfiniteScrollLimit(
     displayedShops,
     PAGE_LIMITS.SHOPS,
-    `shops:${selectedCountry}:${selectedRegionId}:${shopSearchQuery}`,
+    `shops:${currentTab === 'shops'}:${selectedCountry}:${selectedRegionId}:${shopSearchQuery}`,
     isConsumerView && currentTab === 'shops'
   );
 
@@ -1893,7 +1894,7 @@ export default function App() {
   }, [selectedShopId, currentTab]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FCFCFB] dark:bg-stone-950 text-stone-900 dark:text-stone-100 transition-colors pb-20 md:pb-8">
+    <div className="min-h-screen flex flex-col bg-[#FCF8F2] dark:bg-[#13100E] bg-[image:radial-gradient(ellipse_68%_46%_at_10%_0%,rgba(251,191,36,0.16),transparent_68%),radial-gradient(ellipse_60%_44%_at_92%_4%,rgba(249,115,22,0.13),transparent_70%),radial-gradient(ellipse_52%_42%_at_84%_52%,rgba(239,68,68,0.06),transparent_72%),radial-gradient(ellipse_58%_45%_at_14%_88%,rgba(245,158,11,0.09),transparent_72%)] dark:bg-[image:radial-gradient(ellipse_68%_46%_at_12%_0%,rgba(217,119,6,0.16),transparent_70%),radial-gradient(ellipse_58%_44%_at_90%_6%,rgba(185,28,28,0.12),transparent_72%),radial-gradient(ellipse_60%_45%_at_22%_92%,rgba(180,83,9,0.10),transparent_74%)] bg-fixed text-stone-900 dark:text-stone-100 transition-colors pb-20 md:pb-8">
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 dark:bg-amber-950/90 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -2579,9 +2580,30 @@ export default function App() {
                 <h1 className="text-xl sm:text-2xl font-bold font-display text-stone-900 dark:text-stone-100">
                   {t.navShops} in {selectedCountry} {selectedFlag}
                 </h1>
-                <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                  Explore approved culinary artisans in {selectedRegionName}, read shop stories, and follow your favorites.
-                </p>
+                {(() => {
+                  const regionSummary = formatShopRegionSummary(
+                    unfilteredDisplayedShops.length,
+                    displayedShops.length,
+                    selectedRegionName,
+                    shopSearchQuery
+                  );
+                  return (
+                    <p
+                      data-testid="shops-region-summary"
+                      className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 leading-relaxed"
+                    >
+                      {regionSummary.prefix}
+                      <span className="font-semibold text-stone-700 dark:text-stone-200 tabular-nums">
+                        {regionSummary.countLabel}
+                      </span>{' '}
+                      in{' '}
+                      <span className="font-medium text-stone-700 dark:text-stone-300">
+                        {regionSummary.regionName}
+                      </span>
+                      {regionSummary.suffix}
+                    </p>
+                  );
+                })()}
               </div>
               <button
                 onClick={openLocationModal}

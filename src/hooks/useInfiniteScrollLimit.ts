@@ -54,13 +54,20 @@ export function useInfiniteScrollLimit<T>(
       }
     };
 
-    const markScrolled = () => {
+    const handleWheel = (e: WheelEvent) => {
       hasUserScrolledRef.current = true;
+      if (e.deltaY > 0) {
+        markScrolledAndCheck();
+      }
+    };
+
+    const handleTouchMove = () => {
+      markScrolledAndCheck();
     };
 
     window.addEventListener('scroll', markScrolledAndCheck, { passive: true });
-    window.addEventListener('wheel', markScrolled, { passive: true });
-    window.addEventListener('touchmove', markScrolled, { passive: true });
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('touchmove', handleTouchMove, { passive: true });
 
     let observer: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined' && sentinelRef.current) {
@@ -79,8 +86,8 @@ export function useInfiniteScrollLimit<T>(
 
     return () => {
       window.removeEventListener('scroll', markScrolledAndCheck);
-      window.removeEventListener('wheel', markScrolled);
-      window.removeEventListener('touchmove', markScrolled);
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('touchmove', handleTouchMove);
       observer?.disconnect();
     };
   }, [enabled, hasMore, loadMore, visibleLimit]);

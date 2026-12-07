@@ -275,7 +275,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <div
             role="tablist"
             aria-label="Menu type filters"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
+            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-stone-100/90 dark:bg-stone-900/95 border border-stone-200/75 dark:border-stone-800/90 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]"
           >
             {(
               [
@@ -284,40 +284,49 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   label: t.allMenus || 'All Menu',
                   icon: LayoutGrid,
                   activeClass:
-                    'bg-white dark:bg-stone-950 border-stone-900/50 dark:border-stone-500 text-stone-900 dark:text-stone-100 shadow-xs font-bold',
+                    'bg-white dark:bg-stone-800 text-stone-950 dark:text-white border-stone-200/90 dark:border-stone-600/80 shadow-[0_4px_14px_-3px_rgba(28,25,23,0.12)] dark:shadow-[0_4px_14px_-3px_rgba(0,0,0,0.45)] font-bold',
                   inactiveClass:
-                    'bg-white/80 dark:bg-stone-900/80 border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-200 hover:border-stone-300 dark:hover:border-stone-600',
-                  iconClass: 'text-stone-700 dark:text-stone-300',
+                    'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-white dark:hover:bg-stone-800/85 hover:border-stone-200/80 dark:hover:border-stone-700/80 hover:shadow-[0_2px_8px_-2px_rgba(0,0,0,0.06)]',
+                  activeBadgeClass:
+                    'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs',
+                  inactiveBadgeClass:
+                    'bg-stone-200/75 dark:bg-stone-700/70 text-stone-700 dark:text-stone-300',
                 },
                 {
                   id: 'WEEKLY' as MenuType,
                   label: t.weeklyMenus || 'Weekly Menu',
                   icon: Sparkles,
                   activeClass:
-                    'bg-orange-600 border-orange-600 text-white shadow-xs font-bold',
+                    'bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-500/80 shadow-[0_4px_14px_-3px_rgba(234,88,12,0.42)] ring-1 ring-inset ring-white/20 font-bold',
                   inactiveClass:
-                    'bg-orange-50/80 dark:bg-orange-950/35 border-orange-200/90 dark:border-orange-800/70 text-orange-800 dark:text-orange-300 hover:bg-orange-100/70 dark:hover:bg-orange-950/55',
-                  iconClass: 'text-orange-500 dark:text-orange-400',
+                    'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-orange-50/90 dark:hover:bg-orange-950/35 hover:text-orange-900 dark:hover:text-orange-200 hover:border-orange-200/80 dark:hover:border-orange-800/60 hover:shadow-[0_2px_8px_-2px_rgba(234,88,12,0.12)]',
+                  activeBadgeClass: 'bg-white/20 text-white',
+                  inactiveBadgeClass:
+                    'bg-orange-100/90 dark:bg-orange-950/70 text-orange-600 dark:text-orange-400',
                 },
                 {
                   id: 'PERMANENT' as MenuType,
                   label: t.regularMaster || 'Regular Menu',
                   icon: UtensilsCrossed,
                   activeClass:
-                    'bg-amber-600 border-amber-600 text-white shadow-xs font-bold',
+                    'bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-500/80 shadow-[0_4px_14px_-3px_rgba(217,119,6,0.40)] ring-1 ring-inset ring-white/20 font-bold',
                   inactiveClass:
-                    'bg-amber-50/80 dark:bg-amber-950/35 border-amber-200/90 dark:border-amber-800/70 text-amber-900 dark:text-amber-300 hover:bg-amber-100/70 dark:hover:bg-amber-950/55',
-                  iconClass: 'text-amber-700 dark:text-amber-400',
+                    'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-amber-50/90 dark:hover:bg-amber-950/35 hover:text-amber-900 dark:hover:text-amber-200 hover:border-amber-200/80 dark:hover:border-amber-800/60 hover:shadow-[0_2px_8px_-2px_rgba(217,119,6,0.12)]',
+                  activeBadgeClass: 'bg-white/20 text-white',
+                  inactiveBadgeClass:
+                    'bg-amber-100/90 dark:bg-amber-950/70 text-amber-700 dark:text-amber-400',
                 },
                 {
                   id: 'GROCERY' as MenuType,
                   label: t.groceryMenu || 'Grocery',
                   icon: ShoppingBag,
                   activeClass:
-                    'bg-emerald-600 border-emerald-600 text-white shadow-xs font-bold',
+                    'bg-gradient-to-br from-emerald-500 to-emerald-600 text-white border-emerald-500/80 shadow-[0_4px_14px_-3px_rgba(5,150,105,0.38)] ring-1 ring-inset ring-white/20 font-bold',
                   inactiveClass:
-                    'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200/90 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/55',
-                  iconClass: 'text-emerald-600 dark:text-emerald-400',
+                    'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-emerald-50/90 dark:hover:bg-emerald-950/35 hover:text-emerald-900 dark:hover:text-emerald-200 hover:border-emerald-200/80 dark:hover:border-emerald-800/60 hover:shadow-[0_2px_8px_-2px_rgba(5,150,105,0.12)]',
+                  activeBadgeClass: 'bg-white/20 text-white',
+                  inactiveBadgeClass:
+                    'bg-emerald-100/90 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400',
                 },
               ]
             ).map((mt) => {
@@ -331,15 +340,17 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   aria-selected={isSelected}
                   data-testid={`menu-type-filter-${mt.id.toLowerCase()}`}
                   onClick={() => onMenuTypeChange(mt.id)}
-                  className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer active:scale-98 ${
+                  className={`group flex items-center justify-center sm:justify-start gap-2 min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
                     isSelected ? mt.activeClass : mt.inactiveClass
                   }`}
                 >
-                  <Icon
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isSelected ? 'text-current' : mt.iconClass
+                  <span
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                      isSelected ? mt.activeBadgeClass : mt.inactiveBadgeClass
                     }`}
-                  />
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                  </span>
                   <span className="truncate">{mt.label}</span>
                 </button>
               );
