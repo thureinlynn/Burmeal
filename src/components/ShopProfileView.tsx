@@ -298,9 +298,11 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="shop-website-button"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-stone-100 dark:bg-stone-700 hover:bg-stone-200 dark:hover:bg-stone-600 text-stone-800 dark:text-stone-100 border border-stone-200 dark:border-stone-600 text-xs font-bold rounded-lg transition-colors shadow-xs"
+                  className="group inline-flex items-center gap-2 min-h-[38px] px-3 py-1.5 bg-white/85 dark:bg-stone-800/85 hover:bg-white dark:hover:bg-stone-700/95 text-stone-800 dark:text-stone-100 border border-stone-200/90 dark:border-stone-600/80 backdrop-blur-sm text-xs font-bold tracking-[-0.01em] rounded-xl transition-all duration-200 ease-out shadow-[0_2px_8px_-2px_rgba(0,0,0,0.06)] hover:shadow-[0_4px_12px_-2px_rgba(0,0,0,0.10)] active:scale-[0.98]"
                 >
-                  <Globe className="w-3.5 h-3.5" />
+                  <span className="w-5 h-5 rounded-md bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                    <Globe className="w-3.5 h-3.5" />
+                  </span>
                   <span>{t.website || 'Website'}</span>
                 </a>
               )}
@@ -310,9 +312,11 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                   type="button"
                   onClick={() => setIsLocationModalOpen(true)}
                   data-testid="shop-location-button"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
+                  className="group inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white border border-amber-500/80 text-xs font-bold tracking-[-0.01em] rounded-xl transition-all duration-200 ease-out shadow-[0_4px_14px_-3px_rgba(217,119,6,0.42)] ring-1 ring-inset ring-white/20 active:scale-[0.98] cursor-pointer"
                 >
-                  <MapPin className="w-3.5 h-3.5" />
+                  <span className="w-5 h-5 rounded-md bg-white/20 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                    <MapPin className="w-3.5 h-3.5" />
+                  </span>
                   <span>Location</span>
                 </button>
               )}
@@ -405,41 +409,57 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 href={contact.whatsappUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                className="group flex items-center justify-center sm:justify-start gap-2.5 min-h-[44px] py-2 px-3 bg-gradient-to-br from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white border border-emerald-500/80 rounded-xl text-xs font-bold tracking-[-0.01em] transition-all duration-200 ease-out shadow-[0_4px_14px_-3px_rgba(5,150,105,0.38)] ring-1 ring-inset ring-white/20 active:scale-[0.98]"
               >
-                <MessageCircle className="w-4 h-4" />
-                <span>WhatsApp</span>
+                <span className="w-6 h-6 rounded-lg bg-white/20 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                  <MessageCircle className="w-3.5 h-3.5" />
+                </span>
+                <span className="truncate">WhatsApp</span>
               </a>
             ) : (
-              <div className="py-2.5 px-3 bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-600 rounded-xl text-xs text-center border border-stone-200 dark:border-stone-700 font-medium select-none">
-                WhatsApp N/A
+              <div className="flex items-center justify-center sm:justify-start gap-2 min-h-[44px] py-2 px-3 bg-stone-100/80 dark:bg-stone-800/60 text-stone-400 dark:text-stone-500 rounded-xl text-xs border border-stone-200/70 dark:border-stone-700/60 font-medium select-none">
+                <span className="w-6 h-6 rounded-lg bg-stone-200/75 dark:bg-stone-700/55 flex items-center justify-center shrink-0">
+                  <MessageCircle className="w-3.5 h-3.5 opacity-60" />
+                </span>
+                <span className="truncate">WhatsApp N/A</span>
               </div>
             )}
 
             {contact.viberUrl ? (
               <a
                 href={contact.viberUrl}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                className="group flex items-center justify-center sm:justify-start gap-2.5 min-h-[44px] py-2 px-3 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white border border-purple-500/80 rounded-xl text-xs font-bold tracking-[-0.01em] transition-all duration-200 ease-out shadow-[0_4px_14px_-3px_rgba(147,51,234,0.38)] ring-1 ring-inset ring-white/20 active:scale-[0.98]"
               >
-                <span>Viber Chat</span>
+                <span className="w-6 h-6 rounded-lg bg-white/20 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                  <Phone className="w-3.5 h-3.5" />
+                </span>
+                <span className="truncate">Viber Chat</span>
               </a>
             ) : (
-              <div className="py-2.5 px-3 bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-600 rounded-xl text-xs text-center border border-stone-200 dark:border-stone-700 font-medium select-none">
-                Viber N/A
+              <div className="flex items-center justify-center sm:justify-start gap-2 min-h-[44px] py-2 px-3 bg-stone-100/80 dark:bg-stone-800/60 text-stone-400 dark:text-stone-500 rounded-xl text-xs border border-stone-200/70 dark:border-stone-700/60 font-medium select-none">
+                <span className="w-6 h-6 rounded-lg bg-stone-200/75 dark:bg-stone-700/55 flex items-center justify-center shrink-0">
+                  <Phone className="w-3.5 h-3.5 opacity-60" />
+                </span>
+                <span className="truncate">Viber N/A</span>
               </div>
             )}
 
             {contact.telUrl ? (
               <a
                 href={contact.telUrl}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-stone-900 dark:bg-stone-700 hover:bg-black dark:hover:bg-stone-600 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                className="group flex items-center justify-center sm:justify-start gap-2.5 min-h-[44px] py-2 px-3 bg-gradient-to-br from-stone-800 to-stone-950 dark:from-stone-700 dark:to-stone-800 hover:from-stone-900 hover:to-black dark:hover:from-stone-600 dark:hover:to-stone-700 text-white border border-stone-700/80 dark:border-stone-600/80 rounded-xl text-xs font-bold tracking-[-0.01em] transition-all duration-200 ease-out shadow-[0_4px_14px_-3px_rgba(28,25,23,0.34)] ring-1 ring-inset ring-white/15 active:scale-[0.98]"
               >
-                <Phone className="w-3.5 h-3.5" />
-                <span>{t.phoneCall || 'Direct Call'}</span>
+                <span className="w-6 h-6 rounded-lg bg-white/15 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                  <Phone className="w-3.5 h-3.5" />
+                </span>
+                <span className="truncate">{t.phoneCall || 'Direct Call'}</span>
               </a>
             ) : (
-              <div className="py-2.5 px-3 bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-600 rounded-xl text-xs text-center border border-stone-200 dark:border-stone-700 font-medium select-none">
-                Phone N/A
+              <div className="flex items-center justify-center sm:justify-start gap-2 min-h-[44px] py-2 px-3 bg-stone-100/80 dark:bg-stone-800/60 text-stone-400 dark:text-stone-500 rounded-xl text-xs border border-stone-200/70 dark:border-stone-700/60 font-medium select-none">
+                <span className="w-6 h-6 rounded-lg bg-stone-200/75 dark:bg-stone-700/55 flex items-center justify-center shrink-0">
+                  <Phone className="w-3.5 h-3.5 opacity-60" />
+                </span>
+                <span className="truncate">Phone N/A</span>
               </div>
             )}
 
@@ -448,13 +468,23 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 href={contact.fbUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                className="group flex items-center justify-center sm:justify-start gap-2.5 min-h-[44px] py-2 px-3 bg-gradient-to-br from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white border border-blue-500/80 rounded-xl text-xs font-bold tracking-[-0.01em] transition-all duration-200 ease-out shadow-[0_4px_14px_-3px_rgba(37,99,235,0.38)] ring-1 ring-inset ring-white/20 active:scale-[0.98]"
               >
-                <span>Facebook</span>
+                <span className="w-6 h-6 rounded-lg bg-white/20 text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M13.5 22v-8.25h2.77l.41-3.22H13.5V8.48c0-.93.26-1.57 1.6-1.57h1.71V4.03c-.3-.04-1.31-.13-2.49-.13-2.46 0-4.15 1.5-4.15 4.26v2.37H7.38v3.22h2.79V22h3.33z" />
+                  </svg>
+                </span>
+                <span className="truncate">Facebook</span>
               </a>
             ) : (
-              <div className="py-2.5 px-3 bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-600 rounded-xl text-xs text-center border border-stone-200 dark:border-stone-700 font-medium select-none">
-                Facebook N/A
+              <div className="flex items-center justify-center sm:justify-start gap-2 min-h-[44px] py-2 px-3 bg-stone-100/80 dark:bg-stone-800/60 text-stone-400 dark:text-stone-500 rounded-xl text-xs border border-stone-200/70 dark:border-stone-700/60 font-medium select-none">
+                <span className="w-6 h-6 rounded-lg bg-stone-200/75 dark:bg-stone-700/55 flex items-center justify-center shrink-0">
+                  <svg className="w-3.5 h-3.5 fill-current opacity-60" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M13.5 22v-8.25h2.77l.41-3.22H13.5V8.48c0-.93.26-1.57 1.6-1.57h1.71V4.03c-.3-.04-1.31-.13-2.49-.13-2.46 0-4.15 1.5-4.15 4.26v2.37H7.38v3.22h2.79V22h3.33z" />
+                  </svg>
+                </span>
+                <span className="truncate">Facebook N/A</span>
               </div>
             )}
           </div>
@@ -487,26 +517,36 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
         <div
           role="tablist"
           aria-label="Shop menu categories"
-          className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full bg-stone-100/90 dark:bg-stone-800/90 p-1.5 rounded-2xl border border-stone-200 dark:border-stone-700 shadow-2xs"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full p-1 rounded-2xl bg-stone-100/90 dark:bg-stone-900/95 border border-stone-200/75 dark:border-stone-800/90 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]"
         >
           <button
             type="button"
             role="tab"
             aria-selected={selectedMenuType === 'ALL'}
             onClick={() => setSelectedMenuType('ALL')}
-            className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-bold rounded-xl border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
+            className={`group w-full min-h-[42px] flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
               selectedMenuType === 'ALL'
-                ? 'bg-white dark:bg-black border-stone-300 dark:border-stone-700 text-black dark:text-white shadow-sm ring-2 ring-stone-900/10 dark:ring-stone-100/10'
-                : 'bg-stone-50 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 shadow-2xs hover:border-stone-400 dark:hover:border-stone-600 hover:bg-stone-100 dark:hover:bg-stone-800'
+                ? 'bg-white dark:bg-stone-800 text-stone-950 dark:text-white border-stone-200/90 dark:border-stone-600/80 shadow-[0_4px_14px_-3px_rgba(28,25,23,0.12)] dark:shadow-[0_4px_14px_-3px_rgba(0,0,0,0.45)] font-bold'
+                : 'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-white dark:hover:bg-stone-800/85 hover:border-stone-200/80 dark:hover:border-stone-700/80 hover:shadow-[0_2px_8px_-2px_rgba(0,0,0,0.06)]'
             }`}
           >
-            <LayoutGrid className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'ALL' ? 'text-black dark:text-white' : 'text-neutral-900 dark:text-stone-200'}`} />
-            <span className="truncate">{t.allItems}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                  selectedMenuType === 'ALL'
+                    ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs'
+                    : 'bg-stone-200/75 dark:bg-stone-700/70 text-stone-700 dark:text-stone-300'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              </span>
+              <span className="truncate">{t.allItems}</span>
+            </span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
                 selectedMenuType === 'ALL'
-                  ? 'bg-stone-200/80 dark:bg-white/20 text-stone-900 dark:text-white'
-                  : 'bg-stone-200/80 dark:bg-stone-700 text-stone-800 dark:text-stone-200'
+                  ? 'bg-stone-100 dark:bg-white/15 text-stone-800 dark:text-white'
+                  : 'bg-stone-200/70 dark:bg-stone-700/70 text-stone-700 dark:text-stone-300'
               }`}
             >
               {allMenuItems.length}
@@ -518,19 +558,29 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             role="tab"
             aria-selected={selectedMenuType === 'WEEKLY'}
             onClick={() => setSelectedMenuType('WEEKLY')}
-            className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-bold rounded-xl border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
+            className={`group w-full min-h-[42px] flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
               selectedMenuType === 'WEEKLY'
-                ? 'bg-orange-600 border-orange-600 text-white shadow-sm ring-2 ring-orange-500/25'
-                : 'bg-orange-50/75 dark:bg-orange-950/30 border-orange-200/90 dark:border-orange-800/60 text-orange-800 dark:text-orange-300 shadow-2xs hover:border-orange-500 hover:bg-orange-100/80 dark:hover:bg-orange-950/50'
+                ? 'bg-gradient-to-br from-orange-500 to-orange-600 text-white border-orange-500/80 shadow-[0_4px_14px_-3px_rgba(234,88,12,0.42)] ring-1 ring-inset ring-white/20 font-bold'
+                : 'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-orange-50/90 dark:hover:bg-orange-950/35 hover:text-orange-900 dark:hover:text-orange-200 hover:border-orange-200/80 dark:hover:border-orange-800/60 hover:shadow-[0_2px_8px_-2px_rgba(234,88,12,0.12)]'
             }`}
           >
-            <Sparkles className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'WEEKLY' ? 'text-white' : 'text-orange-600 dark:text-orange-400'}`} />
-            <span className="truncate">{t.weeklyMenus}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                  selectedMenuType === 'WEEKLY'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-orange-100/90 dark:bg-orange-950/70 text-orange-600 dark:text-orange-400'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              </span>
+              <span className="truncate">{t.weeklyMenus}</span>
+            </span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
                 selectedMenuType === 'WEEKLY'
                   ? 'bg-white/20 text-white'
-                  : 'bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300'
+                  : 'bg-orange-100/80 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300'
               }`}
             >
               {weeklyItems.length}
@@ -542,19 +592,29 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             role="tab"
             aria-selected={selectedMenuType === 'PERMANENT'}
             onClick={() => setSelectedMenuType('PERMANENT')}
-            className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-bold rounded-xl border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
+            className={`group w-full min-h-[42px] flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
               selectedMenuType === 'PERMANENT'
-                ? 'bg-amber-900 border-amber-900 dark:border-amber-700 text-white shadow-sm ring-2 ring-amber-900/25'
-                : 'bg-[#FBF6F0] dark:bg-amber-950/25 border-[#D6BFA8] dark:border-amber-900/60 text-amber-950 dark:text-amber-300 shadow-2xs hover:border-amber-800 dark:hover:border-amber-600 hover:bg-[#F5EADC] dark:hover:bg-amber-950/45'
+                ? 'bg-gradient-to-br from-amber-500 to-amber-600 text-white border-amber-500/80 shadow-[0_4px_14px_-3px_rgba(217,119,6,0.40)] ring-1 ring-inset ring-white/20 font-bold'
+                : 'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-amber-50/90 dark:hover:bg-amber-950/35 hover:text-amber-900 dark:hover:text-amber-200 hover:border-amber-200/80 dark:hover:border-amber-800/60 hover:shadow-[0_2px_8px_-2px_rgba(217,119,6,0.12)]'
             }`}
           >
-            <UtensilsCrossed className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'PERMANENT' ? 'text-white' : 'text-amber-900 dark:text-amber-400'}`} />
-            <span className="truncate">{t.regularMaster}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                  selectedMenuType === 'PERMANENT'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100/90 dark:bg-amber-950/70 text-amber-700 dark:text-amber-400'
+                }`}
+              >
+                <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
+              </span>
+              <span className="truncate">{t.regularMaster}</span>
+            </span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
                 selectedMenuType === 'PERMANENT'
                   ? 'bg-white/20 text-white'
-                  : 'bg-[#F0E2D0] dark:bg-amber-950/60 text-amber-950 dark:text-amber-300'
+                  : 'bg-amber-100/80 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
               }`}
             >
               {regularItems.length}
@@ -567,19 +627,29 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             aria-selected={selectedMenuType === 'GROCERY'}
             data-testid="shop-tab-grocery"
             onClick={() => setSelectedMenuType('GROCERY')}
-            className={`w-full min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-bold rounded-xl border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
+            className={`group w-full min-h-[42px] flex items-center justify-between gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
               selectedMenuType === 'GROCERY'
-                ? 'bg-green-700 border-green-700 text-white shadow-sm ring-2 ring-green-600/25'
-                : 'bg-green-50/75 dark:bg-green-950/30 border-green-200/90 dark:border-green-800/60 text-green-800 dark:text-green-300 shadow-2xs hover:border-green-600 hover:bg-green-100/80 dark:hover:bg-green-950/50'
+                ? 'bg-gradient-to-br from-emerald-500 to-emerald-600 text-white border-emerald-500/80 shadow-[0_4px_14px_-3px_rgba(5,150,105,0.38)] ring-1 ring-inset ring-white/20 font-bold'
+                : 'bg-white/60 dark:bg-stone-800/45 border-transparent text-stone-700 dark:text-stone-300 hover:bg-emerald-50/90 dark:hover:bg-emerald-950/35 hover:text-emerald-900 dark:hover:text-emerald-200 hover:border-emerald-200/80 dark:hover:border-emerald-800/60 hover:shadow-[0_2px_8px_-2px_rgba(5,150,105,0.12)]'
             }`}
           >
-            <ShoppingBag className={`w-3.5 h-3.5 shrink-0 ${selectedMenuType === 'GROCERY' ? 'text-white' : 'text-green-700 dark:text-green-400'}`} />
-            <span className="truncate">{t.groceryMenu}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                  selectedMenuType === 'GROCERY'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-100/90 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              </span>
+              <span className="truncate">{t.groceryMenu}</span>
+            </span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
                 selectedMenuType === 'GROCERY'
                   ? 'bg-white/20 text-white'
-                  : 'bg-green-100 dark:bg-green-950/60 text-green-800 dark:text-green-300'
+                  : 'bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
               }`}
             >
               {groceryItems.length}
