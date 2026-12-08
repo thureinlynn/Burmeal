@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, Suspense, lazy } from 'react';
 import { DailySpecialPost, GroceryStockStatus, MenuItem, MenuType, Shop } from '../types';
 import { formatPrice } from '../utils/filter';
 import { useLanguage } from '../context/LanguageContext';
@@ -66,11 +66,14 @@ import {
   toggleShopServiceBadge,
 } from '../utils/shopServiceBadges';
 import { BADGE_ACCENT_MAP, ShopServiceBadgeIcon } from './ShopServiceBadgeIcon';
-import { ShopLocationPicker } from './ShopLocationPicker';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
 import { PAGE_LIMITS } from '../utils/paginationHelpers';
 import { useInfiniteScrollLimit } from '../hooks/useInfiniteScrollLimit';
+
+const ShopLocationPicker = lazy(() =>
+  import('./ShopLocationPicker').then((m) => ({ default: m.ShopLocationPicker }))
+);
 import {
   LayoutDashboard,
   UtensilsCrossed,
@@ -2937,17 +2940,25 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                   </div>
 
                   <div className="md:col-span-2">
-                    <ShopLocationPicker
-                      latitude={latitude}
-                      longitude={longitude}
-                      country={country}
-                      city={city || region}
-                      shopName={shopName}
-                      onChange={(lat, lng) => {
-                        setLatitude(lat);
-                        setLongitude(lng);
-                      }}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="h-[260px] rounded-2xl bg-stone-100 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 animate-pulse flex items-center justify-center text-xs text-stone-400">
+                          Loading interactive map picker...
+                        </div>
+                      }
+                    >
+                      <ShopLocationPicker
+                        latitude={latitude}
+                        longitude={longitude}
+                        country={country}
+                        city={city || region}
+                        shopName={shopName}
+                        onChange={(lat, lng) => {
+                          setLatitude(lat);
+                          setLongitude(lng);
+                        }}
+                      />
+                    </Suspense>
                   </div>
                 </div>
               </div>

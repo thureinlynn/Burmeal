@@ -119,6 +119,15 @@ export function initDb() {
       expires_at TEXT NOT NULL,
       FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
     );
+
+    CREATE INDEX IF NOT EXISTS idx_shops_status_open ON shops(status, is_open);
+    CREATE INDEX IF NOT EXISTS idx_shops_country ON shops(country);
+    CREATE INDEX IF NOT EXISTS idx_menu_items_shop_type ON menu_items(shop_id, menu_type);
+    CREATE INDEX IF NOT EXISTS idx_menu_items_expires ON menu_items(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_follows_shop ON follows(shop_id);
+    CREATE INDEX IF NOT EXISTS idx_follows_customer ON follows(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_saved_items_customer ON saved_items(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_daily_special_shop_expires ON daily_special_posts(shop_id, expires_at);
   `);
 
   // Safe migration for newly added columns if table pre-existed

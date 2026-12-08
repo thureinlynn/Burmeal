@@ -340,7 +340,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   aria-selected={isSelected}
                   data-testid={`menu-type-filter-${mt.id.toLowerCase()}`}
                   onClick={() => onMenuTypeChange(mt.id)}
-                  className={`group flex items-center justify-center sm:justify-start gap-2 min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-all duration-200 ease-out cursor-pointer active:scale-[0.98] ${
+                  className={`group flex items-center justify-center sm:justify-start gap-2 min-h-[40px] sm:min-h-[42px] px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold tracking-[-0.01em] transition-colors duration-150 ease-out cursor-pointer active:scale-[0.98] ${
                     isSelected ? mt.activeClass : mt.inactiveClass
                   }`}
                 >
@@ -368,7 +368,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => onCategoryChange(cat)}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all cursor-pointer shadow-2xs shrink-0 ${
+                    className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shadow-2xs shrink-0 ${
                       isActive
                         ? 'bg-amber-600 text-white shadow-xs ring-2 ring-amber-600/30 font-bold'
                         : 'bg-white dark:bg-stone-800/80 hover:bg-amber-50 dark:hover:bg-amber-950/40 border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-300'

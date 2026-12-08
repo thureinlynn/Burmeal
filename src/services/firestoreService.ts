@@ -24,8 +24,6 @@ import {
   computeWeeklyMenuExpiry,
   partitionWeeklyMenuItems,
 } from '../utils/weeklyMenuHelpers';
-import { deleteSupabaseStorageObjects, removeDailySpecialImage } from './supabaseClient';
-
 const recentlyPurgedWeeklyIds = new Set<string>();
 
 function purgeExpiredWeeklyItemsInBackground(expired: MenuItem[]): void {
@@ -47,6 +45,7 @@ function purgeExpiredWeeklyItemsInBackground(expired: MenuItem[]): void {
       }
     }
 
+    const { deleteSupabaseStorageObjects } = await import('./supabaseClient');
     await Promise.all(
       candidates.map(async (exp) => {
         const mediaTargets = collectMenuItemMediaTargets(exp);
@@ -721,12 +720,15 @@ export const firestoreService = {
         });
         const { active, expired } = partitionDailySpecialPosts(raw);
         if (expired.length > 0) {
-          void Promise.all(
-            expired.map(async (exp) => {
-              await removeDailySpecialImage(exp.imageStoragePath || exp.image).catch(() => {});
-              await deleteDoc(doc(db, 'daily_special_posts', exp.id)).catch(() => {});
-            })
-          );
+          void (async () => {
+            const { removeDailySpecialImage } = await import('./supabaseClient');
+            await Promise.all(
+              expired.map(async (exp) => {
+                await removeDailySpecialImage(exp.imageStoragePath || exp.image).catch(() => {});
+                await deleteDoc(doc(db, 'daily_special_posts', exp.id)).catch(() => {});
+              })
+            );
+          })();
         }
         onUpdate(active);
       },
@@ -746,12 +748,15 @@ export const firestoreService = {
       });
       const { active, expired } = partitionDailySpecialPosts(raw);
       if (expired.length > 0) {
-        void Promise.all(
-          expired.map(async (exp) => {
-            await removeDailySpecialImage(exp.imageStoragePath || exp.image).catch(() => {});
-            await deleteDoc(doc(db, 'daily_special_posts', exp.id)).catch(() => {});
-          })
-        );
+        void (async () => {
+          const { removeDailySpecialImage } = await import('./supabaseClient');
+          await Promise.all(
+            expired.map(async (exp) => {
+              await removeDailySpecialImage(exp.imageStoragePath || exp.image).catch(() => {});
+              await deleteDoc(doc(db, 'daily_special_posts', exp.id)).catch(() => {});
+            })
+          );
+        })();
       }
       return active;
     } catch (error) {
@@ -801,6 +806,7 @@ export const firestoreService = {
       });
       await setDoc(doc(db, 'daily_special_posts', postId), payload, { merge: true });
       if (oldImageOrPathToRemove) {
+        const { removeDailySpecialImage } = await import('./supabaseClient');
         await removeDailySpecialImage(oldImageOrPathToRemove).catch(() => {});
       }
     } catch (error) {
@@ -811,7 +817,10 @@ export const firestoreService = {
 
   async deleteDailySpecialPost(postId: string, imageOrPath?: string | null): Promise<void> {
     try {
-      await removeDailySpecialImage(imageOrPath).catch(() => {});
+      if (imageOrPath) {
+        const { removeDailySpecialImage } = await import('./supabaseClient');
+        await removeDailySpecialImage(imageOrPath).catch(() => {});
+      }
       await deleteDoc(doc(db, 'daily_special_posts', postId));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `daily_special_posts/${postId}`);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Shop, MenuItem, MenuType, DailySpecialPost } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { buildContactLinks } from '../utils/filter';
@@ -24,7 +24,10 @@ import { ShareButton } from './ShareButton';
 import { MenuCard } from './MenuCard';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
-import { ShopLocationModal } from './ShopLocationModal';
+
+const ShopLocationModal = lazy(() =>
+  import('./ShopLocationModal').then((m) => ({ default: m.ShopLocationModal }))
+);
 import {
   MapPin,
   Clock,
@@ -317,11 +320,15 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             </div>
           </div>
 
-          <ShopLocationModal
-            shop={shop}
-            isOpen={isLocationModalOpen}
-            onClose={() => setIsLocationModalOpen(false)}
-          />
+          {isLocationModalOpen && (
+            <Suspense fallback={null}>
+              <ShopLocationModal
+                shop={shop}
+                isOpen={isLocationModalOpen}
+                onClose={() => setIsLocationModalOpen(false)}
+              />
+            </Suspense>
+          )}
 
           {/* Operating Hours & Shop Service Badges */}
           <div

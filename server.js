@@ -120,6 +120,15 @@ function initDb() {
       expires_at TEXT NOT NULL,
       FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
     );
+
+    CREATE INDEX IF NOT EXISTS idx_shops_status_open ON shops(status, is_open);
+    CREATE INDEX IF NOT EXISTS idx_shops_country ON shops(country);
+    CREATE INDEX IF NOT EXISTS idx_menu_items_shop_type ON menu_items(shop_id, menu_type);
+    CREATE INDEX IF NOT EXISTS idx_menu_items_expires ON menu_items(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_follows_shop ON follows(shop_id);
+    CREATE INDEX IF NOT EXISTS idx_follows_customer ON follows(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_saved_items_customer ON saved_items(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_daily_special_shop_expires ON daily_special_posts(shop_id, expires_at);
   `);
   try {
     const tableInfo = db.prepare("PRAGMA table_info(shops)").all();
@@ -355,51 +364,6 @@ import { getFirestore as getFirestore2, doc as doc2, getDoc as getDoc2, setDoc a
 // src/firebase.ts
 import { initializeApp, getApps, getApp } from "firebase/app";
 import {
-  getAnalytics,
-  isSupported as isAnalyticsSupported,
-  logEvent as firebaseLogEvent,
-  setAnalyticsCollectionEnabled,
-  setUserId
-} from "firebase/analytics";
-
-// src/utils/cookieConsentHelpers.ts
-var COOKIE_CONSENT_STORAGE_KEY = "burmeal_cookie_consent";
-var COOKIE_CONSENT_VERSION = 1;
-function parseCookieConsent(raw) {
-  if (!raw || typeof raw !== "string") return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || parsed.status !== "accepted" && parsed.status !== "essential_only") {
-      return null;
-    }
-    return {
-      status: parsed.status,
-      essential: true,
-      preferences: Boolean(parsed.preferences),
-      analytics: Boolean(parsed.analytics),
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
-      version: typeof parsed.version === "number" ? parsed.version : COOKIE_CONSENT_VERSION
-    };
-  } catch {
-    return null;
-  }
-}
-function getStoredCookieConsent(storage) {
-  if (!storage) return null;
-  try {
-    return parseCookieConsent(storage.getItem(COOKIE_CONSENT_STORAGE_KEY));
-  } catch {
-    return null;
-  }
-}
-
-// src/utils/analyticsHelpers.ts
-function shouldEnableFirebaseAnalytics(consent) {
-  return consent?.analytics !== false;
-}
-
-// src/firebase.ts
-import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
@@ -441,15 +405,6 @@ var firebaseConfig = {
 var app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 var auth = getAuth(app);
 var db2 = getFirestore(app);
-var analytics = null;
-var analyticsReady = typeof window !== "undefined" ? isAnalyticsSupported().then((supported) => {
-  if (!supported) return null;
-  const instance = getAnalytics(app);
-  const consent = getStoredCookieConsent(window.localStorage);
-  setAnalyticsCollectionEnabled(instance, shouldEnableFirebaseAnalytics(consent));
-  analytics = instance;
-  return instance;
-}).catch(() => null) : Promise.resolve(null);
 var googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 async function testFirestoreConnection() {
@@ -1646,6 +1601,14 @@ function validateMenuItemLimit(items, targetMenuType, excludeItemId, isPremium =
   };
 }
 
+// src/utils/performanceHelpers.ts
+var CLEANUP_MIN_INTERVAL_MS = 60 * 1e3;
+function shouldRunThrottledTask(lastRunMs, nowMs = Date.now(), minIntervalMs = CLEANUP_MIN_INTERVAL_MS) {
+  if (!Number.isFinite(lastRunMs) || lastRunMs <= 0) return true;
+  if (!Number.isFinite(nowMs)) return false;
+  return nowMs - lastRunMs >= Math.max(0, minIntervalMs);
+}
+
 // server.ts
 initDb();
 var SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://oiyejybkorjvxsispjkg.supabase.co").trim();
@@ -1814,11 +1777,29 @@ async function cleanupExpiredWeeklyMenuItems() {
   })();
   return activeWeeklyCleanupPromise;
 }
-void cleanupExpiredDailySpecials();
-void cleanupExpiredWeeklyMenuItems();
-setInterval(() => {
+var lastDailyCleanupRunMs = 0;
+var lastWeeklyCleanupRunMs = 0;
+function triggerDailySpecialCleanupBackground(force = false) {
+  const nowMs = Date.now();
+  if (!force && !shouldRunThrottledTask(lastDailyCleanupRunMs, nowMs, CLEANUP_MIN_INTERVAL_MS)) {
+    return;
+  }
+  lastDailyCleanupRunMs = nowMs;
   void cleanupExpiredDailySpecials();
+}
+function triggerWeeklyMenuCleanupBackground(force = false) {
+  const nowMs = Date.now();
+  if (!force && !shouldRunThrottledTask(lastWeeklyCleanupRunMs, nowMs, CLEANUP_MIN_INTERVAL_MS)) {
+    return;
+  }
+  lastWeeklyCleanupRunMs = nowMs;
   void cleanupExpiredWeeklyMenuItems();
+}
+triggerDailySpecialCleanupBackground(true);
+triggerWeeklyMenuCleanupBackground(true);
+setInterval(() => {
+  triggerDailySpecialCleanupBackground(true);
+  triggerWeeklyMenuCleanupBackground(true);
 }, 5 * 60 * 1e3);
 var app3 = express();
 var PORT = 3e3;
@@ -2331,7 +2312,7 @@ function buildRegionSqlClause(regionId, country) {
 }
 app3.get("/api/shops", async (req, res) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     const statusFilter = req.query.status;
     const countryFilter = req.query.country;
@@ -2404,7 +2385,7 @@ app3.get("/api/shops", async (req, res) => {
 });
 app3.get("/api/owner/shop", async (req, res) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
     const shop = db.prepare(`
@@ -2459,7 +2440,7 @@ app3.get("/api/owner/shop", async (req, res) => {
 });
 app3.get("/api/shops/:id", async (req, res) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     const shop = db.prepare(`
       SELECT s.*, u.email as owner_email,
@@ -2673,7 +2654,7 @@ app3.patch("/api/admin/shops/:id/status", (req, res) => {
 });
 app3.get("/api/menu-items", async (req, res) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     const { shopId, menuType, category, isVegetarian, isHalal, query: query2, feedType, country, regionId } = req.query;
     let sql = `
@@ -3277,7 +3258,7 @@ app3.post("/api/menu-items/:id/save", (req, res) => {
 });
 app3.get("/api/saved-items", async (req, res) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Please log in to view saved items." });
     const items = db.prepare(`
@@ -3315,7 +3296,7 @@ function formatDailySpecialPostRow(row) {
 }
 app3.get("/api/daily-specials", async (req, res) => {
   try {
-    await cleanupExpiredDailySpecials();
+    triggerDailySpecialCleanupBackground();
     const user = getAuthenticatedUser(req);
     const { shopId, query: searchQ, feedType, country, regionId } = req.query;
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();

@@ -1,12 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import {
-  getAnalytics,
-  isSupported as isAnalyticsSupported,
-  logEvent as firebaseLogEvent,
-  setAnalyticsCollectionEnabled,
-  setUserId,
-  type Analytics,
-} from 'firebase/analytics';
+import type { Analytics } from 'firebase/analytics';
 import { getStoredCookieConsent } from './utils/cookieConsentHelpers';
 import { shouldEnableFirebaseAnalytics } from './utils/analyticsHelpers';
 import {
@@ -82,38 +75,57 @@ export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfi
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 
-// Initialize Firebase Analytics safely only in supported browser environments
+// Lazily initialize Firebase Analytics only when supported and analytics consent is enabled
 export let analytics: Analytics | null = null;
+type AnalyticsModule = typeof import('firebase/analytics');
+let analyticsModulePromise: Promise<AnalyticsModule | null> | null = null;
+let analyticsReadyPromise: Promise<Analytics | null> | null = null;
 
-export const analyticsReady: Promise<Analytics | null> =
-  typeof window !== 'undefined'
-    ? isAnalyticsSupported()
-        .then((supported) => {
-          if (!supported) return null;
-          const instance = getAnalytics(app);
-          const consent = getStoredCookieConsent(window.localStorage);
-          setAnalyticsCollectionEnabled(instance, shouldEnableFirebaseAnalytics(consent));
-          analytics = instance;
-          return instance;
-        })
-        .catch(() => null)
-    : Promise.resolve(null);
+function getAnalyticsModule(): Promise<AnalyticsModule | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!analyticsModulePromise) {
+    analyticsModulePromise = import('firebase/analytics').catch(() => null);
+  }
+  return analyticsModulePromise;
+}
+
+function ensureAnalytics(): Promise<Analytics | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (analytics) return Promise.resolve(analytics);
+  if (!analyticsReadyPromise) {
+    analyticsReadyPromise = getAnalyticsModule()
+      .then(async (mod) => {
+        if (!mod) return null;
+        const supported = await mod.isSupported().catch(() => false);
+        if (!supported) return null;
+        const instance = mod.getAnalytics(app);
+        const consent = getStoredCookieConsent(window.localStorage);
+        mod.setAnalyticsCollectionEnabled(instance, shouldEnableFirebaseAnalytics(consent));
+        analytics = instance;
+        return instance;
+      })
+      .catch(() => null);
+  }
+  return analyticsReadyPromise;
+}
 
 export async function setFirebaseAnalyticsConsent(enabled: boolean): Promise<void> {
-  const instance = analytics || (await analyticsReady);
-  if (!instance) return;
+  if (!enabled && !analytics && !analyticsReadyPromise) return;
+  const [mod, instance] = await Promise.all([getAnalyticsModule(), ensureAnalytics()]);
+  if (!mod || !instance) return;
   try {
-    setAnalyticsCollectionEnabled(instance, enabled);
+    mod.setAnalyticsCollectionEnabled(instance, enabled);
   } catch {
     // Ignore analytics consent errors in restricted browsers
   }
 }
 
 export async function setFirebaseAnalyticsUser(uid: string | null): Promise<void> {
-  const instance = analytics || (await analyticsReady);
-  if (!instance) return;
+  if (!uid && !analytics) return;
+  const [mod, instance] = await Promise.all([getAnalyticsModule(), ensureAnalytics()]);
+  if (!mod || !instance) return;
   try {
-    setUserId(instance, uid);
+    mod.setUserId(instance, uid);
   } catch {
     // Ignore analytics user errors
   }
@@ -123,10 +135,13 @@ export async function trackFirebaseAnalyticsEvent(
   eventName: string,
   eventParams?: Record<string, unknown>
 ): Promise<void> {
-  const instance = analytics || (await analyticsReady);
-  if (!instance) return;
+  if (typeof window === 'undefined') return;
+  const consent = getStoredCookieConsent(window.localStorage);
+  if (!shouldEnableFirebaseAnalytics(consent)) return;
+  const [mod, instance] = await Promise.all([getAnalyticsModule(), ensureAnalytics()]);
+  if (!mod || !instance) return;
   try {
-    firebaseLogEvent(instance, eventName as string, eventParams);
+    mod.logEvent(instance, eventName as string, eventParams);
   } catch {
     // Ignore analytics logging failures
   }

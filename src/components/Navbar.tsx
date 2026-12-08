@@ -52,18 +52,16 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-gradient-to-r from-orange-400/50 via-yellow-300/40 to-red-400/45 dark:from-orange-950/75 dark:via-amber-950/65 dark:to-red-950/80 backdrop-blur-xl backdrop-saturate-150 border-b border-white/55 dark:border-red-400/20 shadow-[0_6px_24px_rgba(234,88,12,0.12)] dark:shadow-[0_6px_24px_rgba(0,0,0,0.45)] transition-colors">
-      {/* Iridescent Orange-Yellow-Red Frosted Glass Mix Overlay */}
+    <header className="sticky top-0 z-40 bg-gradient-to-r from-orange-400/75 via-yellow-300/65 to-red-400/70 dark:from-orange-950/90 dark:via-amber-950/85 dark:to-red-950/90 backdrop-blur-md border-b border-white/55 dark:border-red-400/20 shadow-[0_4px_18px_rgba(234,88,12,0.10)] dark:shadow-[0_4px_18px_rgba(0,0,0,0.40)]">
+      {/* Warm Frosted Glass Tint */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 overflow-hidden pointer-events-none bg-[radial-gradient(ellipse_at_12%_20%,rgba(250,204,21,0.34),transparent_52%),radial-gradient(ellipse_at_50%_65%,rgba(249,115,22,0.28),transparent_58%),radial-gradient(ellipse_at_90%_25%,rgba(239,68,68,0.32),transparent_54%)] dark:bg-[radial-gradient(ellipse_at_12%_20%,rgba(245,158,11,0.18),transparent_52%),radial-gradient(ellipse_at_50%_65%,rgba(234,88,12,0.24),transparent_58%),radial-gradient(ellipse_at_90%_25%,rgba(239,68,68,0.30),transparent_54%)]"
-      >
-        <div className="absolute inset-0 bg-gradient-to-b from-white/40 via-white/10 to-transparent dark:from-white/10 dark:via-transparent dark:to-transparent" />
-      </div>
+        className="absolute inset-0 overflow-hidden pointer-events-none bg-gradient-to-b from-white/35 via-white/10 to-transparent dark:from-white/10 dark:via-transparent dark:to-transparent"
+      />
 
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
-        {/* Liquid Glass Prismatic Specular Top Sheen */}
-        <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/90 dark:via-red-400/30 to-transparent pointer-events-none" />
+        {/* Specular Top & Bottom Hairline */}
+        <div className="absolute inset-x-0 -top-px h-[1.5px] bg-gradient-to-r from-transparent via-white/85 dark:via-red-400/30 to-transparent pointer-events-none" />
         <div className="absolute inset-x-8 -bottom-px h-px bg-gradient-to-r from-transparent via-orange-500/25 dark:via-red-400/20 to-transparent pointer-events-none" />
 
         <div className="flex items-center justify-between gap-2 sm:gap-3 h-16 min-w-0">
@@ -81,7 +79,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                       : '/assets/aistudio/Gemini_Generated_Image_seoyymseoyymseoy_d7564f40.png'
                   }
                   alt="BurMeal Sacred Lacquer Hsun-ok Stupa Logo"
-                  className="w-full h-full object-contain filter drop-shadow-xs"
+                  width={36}
+                  height={36}
+                  decoding="async"
+                  className="w-full h-full object-contain"
                 />
               </div>
               <span className="text-base sm:text-xl font-bold tracking-tight font-display text-stone-900 dark:text-stone-100 whitespace-nowrap shrink-0">
@@ -93,7 +94,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {user?.role !== 'SHOP_OWNER' && (
               <button
                 onClick={openLocationModal}
-                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-white/60 dark:bg-stone-800/60 backdrop-blur-md hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/60 dark:border-stone-700/60 text-stone-800 dark:text-stone-200 text-xs font-semibold transition-all shadow-2xs active:scale-95 hover:border-amber-400/50 min-w-0 max-w-[116px] sm:max-w-none shrink-0"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-white/75 dark:bg-stone-800/80 hover:bg-white/95 dark:hover:bg-stone-800 border border-white/60 dark:border-stone-700/60 text-stone-800 dark:text-stone-200 text-xs font-semibold transition-colors shadow-2xs active:scale-95 hover:border-amber-400/50 min-w-0 max-w-[116px] sm:max-w-none shrink-0"
                 title="Change your dining country and region"
               >
                 <span className="text-sm shrink-0">{selectedFlag}</span>
@@ -128,7 +129,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       type="button"
                       data-testid={`desktop-nav-${tab.id}`}
                       onClick={() => onSelectTab(tab.id)}
-                      className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`relative pb-1.5 flex items-center gap-1 hover:text-stone-950 dark:hover:text-white transition-colors duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                         isActive ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
                       }`}
                     >
@@ -138,7 +139,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" />
                       )}
                       <span
-                        className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
+                        className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-transform duration-150 ${
                           isActive ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                         }`}
                       />
@@ -160,13 +161,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => onSelectTab(tab.id)}
-                    className={`relative pb-1.5 hover:text-stone-950 dark:hover:text-white transition-all duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative pb-1.5 hover:text-stone-950 dark:hover:text-white transition-colors duration-150 active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                       currentTab === tab.id ? 'text-orange-950 dark:text-amber-300 font-bold' : ''
                     }`}
                   >
                     {tab.label}
                     <span
-                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-all duration-150 ${
+                      className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-orange-700 dark:bg-amber-400 origin-center transition-transform duration-150 ${
                         currentTab === tab.id ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
                       }`}
                     />
@@ -243,10 +244,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* User Account Badge or Sign In Button */}
             {user ? (
-              <div className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1 sm:px-2.5 sm:py-1.5 bg-white/50 dark:bg-stone-800/80 backdrop-blur-md border border-white/60 dark:border-stone-700 rounded-xl shadow-2xs shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1 sm:px-2.5 sm:py-1.5 bg-white/75 dark:bg-stone-800/85 border border-white/60 dark:border-stone-700 rounded-xl shadow-2xs shrink-0">
                 <img
                   src={user.avatarUrl || 'https://api.dicebear.com/7.x/avataaars/svg?seed=user'}
                   alt={user.name}
+                  decoding="async"
                   className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover"
                   referrerPolicy="no-referrer"
                 />

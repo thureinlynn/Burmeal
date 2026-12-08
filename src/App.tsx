@@ -15,11 +15,14 @@ import {
   buildPageViewAnalyticsParams,
   shouldEnableFirebaseAnalytics,
 } from './utils/analyticsHelpers';
-import {
-  deleteSupabaseStorageObjects,
-  removeShopCoverImage,
-  removeShopProfilePicture,
-} from './services/supabaseClient';
+import { buildMenuFetchScopeKey, buildShopFetchScopeKey } from './utils/performanceHelpers';
+
+const deleteSupabaseStorageObjectsLazy = (urlsOrPaths: Array<string | null | undefined>) =>
+  import('./services/supabaseClient').then((m) => m.deleteSupabaseStorageObjects(urlsOrPaths));
+const removeShopCoverImageLazy = (url?: string | null) =>
+  import('./services/supabaseClient').then((m) => m.removeShopCoverImage(url));
+const removeShopProfilePictureLazy = (url?: string | null) =>
+  import('./services/supabaseClient').then((m) => m.removeShopProfilePicture(url));
 import {
   mergeUniqueIds,
   mergeUniqueShops,
@@ -64,20 +67,40 @@ import { PAGE_LIMITS } from './utils/paginationHelpers';
 import { formatShopRegionSummary } from './utils/shopRegionSummary';
 import { useInfiniteScrollLimit } from './hooks/useInfiniteScrollLimit';
 import { ShopCard } from './components/ShopCard';
-import { FollowedShopRow } from './components/FollowedShopRow';
 import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanner';
 import { CookieConsentPopup } from './components/CookieConsentPopup';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
 
-import { ItemDetailModal } from './components/ItemDetailModal';
-import { ShopProfileView } from './components/ShopProfileView';
-import { ShopDashboard } from './components/ShopDashboard';
-import { CustomerProfile } from './components/CustomerProfile';
-import { AdminPanel } from './components/AdminPanel';
-import { AuthModal } from './components/AuthModal';
-import { SettingsView } from './components/SettingsView';
-import { LocationModal } from './components/LocationModal';
-import { ImageLightboxModal } from './components/ImageLightboxModal';
+const FollowedShopRow = lazy(() =>
+  import('./components/FollowedShopRow').then((m) => ({ default: m.FollowedShopRow }))
+);
+const ItemDetailModal = lazy(() =>
+  import('./components/ItemDetailModal').then((m) => ({ default: m.ItemDetailModal }))
+);
+const ShopProfileView = lazy(() =>
+  import('./components/ShopProfileView').then((m) => ({ default: m.ShopProfileView }))
+);
+const ShopDashboard = lazy(() =>
+  import('./components/ShopDashboard').then((m) => ({ default: m.ShopDashboard }))
+);
+const CustomerProfile = lazy(() =>
+  import('./components/CustomerProfile').then((m) => ({ default: m.CustomerProfile }))
+);
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const LocationModal = lazy(() =>
+  import('./components/LocationModal').then((m) => ({ default: m.LocationModal }))
+);
+const ImageLightboxModal = lazy(() =>
+  import('./components/ImageLightboxModal').then((m) => ({ default: m.ImageLightboxModal }))
+);
 import {
   CookieConsentChoice,
   CookieConsentPreferences,
@@ -151,6 +174,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [shopSearchQuery, setShopSearchQuery] = useState('');
+  const [debouncedShopSearchQuery, setDebouncedShopSearchQuery] = useState('');
   const [selectedMenuType, setSelectedMenuType] = useState<MenuType>('ALL');
   const [isVegetarian, setIsVegetarian] = useState(false);
   const [isHalal, setIsHalal] = useState(false);
@@ -223,9 +247,21 @@ export default function App() {
     }
     const timer = window.setTimeout(() => {
       setDebouncedSearchQuery(trimmed);
-    }, 200);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
+
+  useEffect(() => {
+    const trimmed = shopSearchQuery.trim();
+    if (!trimmed) {
+      setDebouncedShopSearchQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedShopSearchQuery(trimmed);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [shopSearchQuery]);
 
   useEffect(() => {
     const onQuotaExceeded = () => setGmpQuotaExceeded(true);
@@ -656,15 +692,51 @@ export default function App() {
     }
   };
 
-  // Auto-reload data whenever auth token, active tab, country, or region changes
+  const lastShopScopeKeyRef = useRef<string>('');
+  const lastMenuScopeKeyRef = useRef<string>('');
+  const hasRegionOrDeepLink =
+    hasChosenLocation ||
+    Boolean(selectedShopId) ||
+    user?.role === 'SHOP_OWNER' ||
+    Boolean(
+      pendingShareRef.current.shopId ||
+        pendingShareRef.current.shopSlug ||
+        pendingShareRef.current.itemId
+    );
+
+  // Auto-reload data only when country/region, auth, or actual query scope changes (never refetch redundantly on tab switches)
   useEffect(() => {
-    loadShops();
-  }, [token, currentTab, selectedCountry, selectedRegionId]);
+    if (!hasRegionOrDeepLink) return;
+    const nextScope = buildShopFetchScopeKey({
+      country: selectedCountry,
+      regionId: selectedRegionId,
+      token,
+    });
+    if (lastShopScopeKeyRef.current === nextScope) return;
+    lastShopScopeKeyRef.current = nextScope;
+    void loadShops();
+  }, [hasRegionOrDeepLink, token, selectedCountry, selectedRegionId]);
 
   useEffect(() => {
-    loadMenuItems();
-    loadDailySpecialPosts();
+    if (!hasRegionOrDeepLink) return;
+    const nextScope = buildMenuFetchScopeKey({
+      currentTab,
+      selectedShopId,
+      country: selectedCountry,
+      regionId: selectedRegionId,
+      menuType: selectedMenuType,
+      category: selectedCategory,
+      isVegetarian,
+      isHalal,
+      query: debouncedSearchQuery,
+      token,
+    });
+    if (lastMenuScopeKeyRef.current === nextScope) return;
+    lastMenuScopeKeyRef.current = nextScope;
+    void loadMenuItems();
+    void loadDailySpecialPosts();
   }, [
+    hasRegionOrDeepLink,
     token,
     currentTab,
     selectedShopId,
@@ -679,8 +751,8 @@ export default function App() {
 
   useEffect(() => {
     if (isSignedIn) {
-      loadFollowedShops();
-      loadSavedItems();
+      void loadFollowedShops();
+      void loadSavedItems();
     } else {
       setBackendFollowedIds([]);
       setBackendSavedIds([]);
@@ -689,7 +761,7 @@ export default function App() {
       setAllBackendSpecialsCache([]);
       setSavedItems([]);
     }
-  }, [token, user?.id, currentTab]);
+  }, [token, user?.id]);
 
   // Handle follow toggle (optimistic UI + non-blocking sync to Firestore & backend SQLite)
   const handleToggleFollow = useCallback(
@@ -894,7 +966,7 @@ export default function App() {
         if (expiredOwnerItems.length > 0) {
           const expiredTargets = expiredOwnerItems.flatMap((m) => collectMenuItemMediaTargets(m));
           if (expiredTargets.length > 0) {
-            void deleteSupabaseStorageObjects(expiredTargets).catch(() => {});
+            void deleteSupabaseStorageObjectsLazy(expiredTargets).catch(() => {});
           }
           void Promise.all(
             expiredOwnerItems.map((m) => firestoreService.deleteMenuItem(m.id).catch(() => {}))
@@ -1035,8 +1107,8 @@ export default function App() {
       ]);
 
       await Promise.all([
-        ...oldProfileImagesToClean.map((url) => removeShopProfilePicture(url).catch(() => {})),
-        ...(oldCoverToClean ? [removeShopCoverImage(oldCoverToClean).catch(() => {})] : []),
+        ...oldProfileImagesToClean.map((url) => removeShopProfilePictureLazy(url).catch(() => {})),
+        ...(oldCoverToClean ? [removeShopCoverImageLazy(oldCoverToClean).catch(() => {})] : []),
       ]);
 
       await Promise.all([loadOwnerData(), loadShops(), loadMenuItems(), loadDailySpecialPosts()]);
@@ -1164,7 +1236,7 @@ export default function App() {
       if (data.image !== undefined && existingItem?.image && existingItem.image !== data.image) {
         const oldTargets = collectMenuItemMediaTargets(existingItem);
         if (oldTargets.length > 0) {
-          deleteSupabaseStorageObjects(oldTargets).catch(() => {});
+          deleteSupabaseStorageObjectsLazy(oldTargets).catch(() => {});
         }
       }
       await Promise.all([loadOwnerData(), loadMenuItems()]);
@@ -1194,7 +1266,7 @@ export default function App() {
           console.warn('Direct Firestore item delete notice:', fbErr);
         }),
         ...(mediaTargets.length > 0
-          ? [deleteSupabaseStorageObjects(mediaTargets).catch(() => {})]
+          ? [deleteSupabaseStorageObjectsLazy(mediaTargets).catch(() => {})]
           : []),
       ]);
       await Promise.all([loadOwnerData(), loadMenuItems()]);
@@ -1445,7 +1517,7 @@ export default function App() {
     }
     const mediaTargets = expiredPool.flatMap((m) => collectMenuItemMediaTargets(m));
     if (mediaTargets.length > 0) {
-      void deleteSupabaseStorageObjects(mediaTargets).catch(() => {});
+      void deleteSupabaseStorageObjectsLazy(mediaTargets).catch(() => {});
     }
     void Promise.all(
       expiredPool.map((m) => firestoreService.deleteMenuItem(m.id).catch(() => {}))
@@ -1470,19 +1542,21 @@ export default function App() {
 
   const displayedShops = React.useMemo(
     () =>
-      buildDisplayedShops(
-        shops,
-        firestoreShopsCache,
-        effectiveFollowedIds,
-        {
-          country: selectedCountry,
-          regionId: selectedRegionId,
-        },
-        allKnownItems,
-        expiryClockMs,
-        shopSearchQuery
-      ),
-    [shops, firestoreShopsCache, effectiveFollowedIds, selectedCountry, selectedRegionId, allKnownItems, expiryClockMs, shopSearchQuery]
+      !debouncedShopSearchQuery
+        ? unfilteredDisplayedShops
+        : buildDisplayedShops(
+            shops,
+            firestoreShopsCache,
+            effectiveFollowedIds,
+            {
+              country: selectedCountry,
+              regionId: selectedRegionId,
+            },
+            allKnownItems,
+            expiryClockMs,
+            debouncedShopSearchQuery
+          ),
+    [unfilteredDisplayedShops, shops, firestoreShopsCache, effectiveFollowedIds, selectedCountry, selectedRegionId, allKnownItems, expiryClockMs, debouncedShopSearchQuery]
   );
 
   const followedShopsList = React.useMemo(
@@ -1513,7 +1587,7 @@ export default function App() {
           category: selectedCategory,
           isVegetarian,
           isHalal,
-          query: searchQuery,
+          query: debouncedSearchQuery,
           nowMs: expiryClockMs,
         },
         allKnownShops
@@ -1527,7 +1601,7 @@ export default function App() {
       category: selectedCategory,
       isVegetarian,
       isHalal,
-      query: searchQuery,
+      query: debouncedSearchQuery,
       followedIds: effectiveFollowedIds,
       sortSeed: !selectedShopId && currentTab === 'feed' ? feedSortSeed : undefined,
       nowMs: expiryClockMs,
@@ -1547,7 +1621,7 @@ export default function App() {
     selectedCategory,
     isVegetarian,
     isHalal,
-    searchQuery,
+    debouncedSearchQuery,
     feedSortSeed,
     expiryClockMs,
   ]);
@@ -1577,16 +1651,22 @@ export default function App() {
 
   const regionCatalogItems = React.useMemo(
     () =>
-      buildDisplayedMenuItems(menuItems, firestoreItemsCache, allKnownShops, effectiveSavedIds, {
-        country: selectedCountry,
-        regionId: selectedRegionId,
-        menuType: selectedMenuType,
-        category: selectedCategory,
-        isVegetarian,
-        isHalal,
-        nowMs: expiryClockMs,
-      }),
+      !selectedShopId && !debouncedSearchQuery && currentTab === 'feed'
+        ? displayedMenuItems
+        : buildDisplayedMenuItems(menuItems, firestoreItemsCache, allKnownShops, effectiveSavedIds, {
+            country: selectedCountry,
+            regionId: selectedRegionId,
+            menuType: selectedMenuType,
+            category: selectedCategory,
+            isVegetarian,
+            isHalal,
+            nowMs: expiryClockMs,
+          }),
     [
+      selectedShopId,
+      debouncedSearchQuery,
+      currentTab,
+      displayedMenuItems,
       menuItems,
       firestoreItemsCache,
       allKnownShops,
@@ -1602,10 +1682,10 @@ export default function App() {
   );
 
   const didYouMeanQuery = React.useMemo(() => {
-    if (displayedMenuItems.length > 0 || !searchQuery.trim()) return null;
+    if (displayedMenuItems.length > 0 || !debouncedSearchQuery) return null;
     const pool = currentTab === 'following' ? allKnownItems : regionCatalogItems;
-    return getDidYouMeanSuggestion(searchQuery, pool, allKnownShops);
-  }, [displayedMenuItems.length, searchQuery, currentTab, allKnownItems, regionCatalogItems, allKnownShops]);
+    return getDidYouMeanSuggestion(debouncedSearchQuery, pool, allKnownShops);
+  }, [displayedMenuItems.length, debouncedSearchQuery, currentTab, allKnownItems, regionCatalogItems, allKnownShops]);
 
   const displayedSavedItems = React.useMemo(
     () => filterSavedMenuItems(allKnownItems, effectiveSavedIds, allKnownShops, expiryClockMs),
@@ -1620,7 +1700,7 @@ export default function App() {
   const paginatedHomeDishes = useInfiniteScrollLimit(
     displayedMenuItems,
     PAGE_LIMITS.WEEKLY_AND_MASTER,
-    `feed:${selectedMenuType}:${selectedCategory}:${isVegetarian}:${isHalal}:${selectedCountry}:${selectedRegionId}:${searchQuery}:${feedSortSeed}`,
+    `feed:${selectedMenuType}:${selectedCategory}:${isVegetarian}:${isHalal}:${selectedCountry}:${selectedRegionId}:${debouncedSearchQuery}:${feedSortSeed}`,
     isConsumerView && currentTab === 'feed'
   );
 
@@ -1634,7 +1714,7 @@ export default function App() {
   const paginatedFollowingDishes = useInfiniteScrollLimit(
     displayedMenuItems,
     PAGE_LIMITS.WEEKLY_AND_MASTER,
-    `following:${selectedMenuType}:${selectedCategory}:${isVegetarian}:${isHalal}:${searchQuery}:${user?.id || 'anon'}`,
+    `following:${selectedMenuType}:${selectedCategory}:${isVegetarian}:${isHalal}:${debouncedSearchQuery}:${user?.id || 'anon'}`,
     isConsumerView && currentTab === 'following' && followingViewMode === 'DISHES'
   );
 
@@ -1648,7 +1728,7 @@ export default function App() {
   const paginatedShops = useInfiniteScrollLimit(
     displayedShops,
     PAGE_LIMITS.SHOPS,
-    `shops:${currentTab === 'shops'}:${selectedCountry}:${selectedRegionId}:${shopSearchQuery}`,
+    `shops:${currentTab === 'shops'}:${selectedCountry}:${selectedRegionId}:${debouncedShopSearchQuery}`,
     isConsumerView && currentTab === 'shops'
   );
 
@@ -1894,7 +1974,7 @@ export default function App() {
   }, [selectedShopId, currentTab]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FCF8F2] dark:bg-[#13100E] bg-[image:radial-gradient(ellipse_68%_46%_at_10%_0%,rgba(251,191,36,0.16),transparent_68%),radial-gradient(ellipse_60%_44%_at_92%_4%,rgba(249,115,22,0.13),transparent_70%),radial-gradient(ellipse_52%_42%_at_84%_52%,rgba(239,68,68,0.06),transparent_72%),radial-gradient(ellipse_58%_45%_at_14%_88%,rgba(245,158,11,0.09),transparent_72%)] dark:bg-[image:radial-gradient(ellipse_68%_46%_at_12%_0%,rgba(217,119,6,0.16),transparent_70%),radial-gradient(ellipse_58%_44%_at_90%_6%,rgba(185,28,28,0.12),transparent_72%),radial-gradient(ellipse_60%_45%_at_22%_92%,rgba(180,83,9,0.10),transparent_74%)] bg-fixed text-stone-900 dark:text-stone-100 transition-colors pb-20 md:pb-8">
+    <div className="min-h-screen flex flex-col bg-[#FCF8F2] dark:bg-[#13100E] bg-[image:radial-gradient(ellipse_68%_46%_at_10%_0%,rgba(251,191,36,0.16),transparent_68%),radial-gradient(ellipse_60%_44%_at_92%_4%,rgba(249,115,22,0.13),transparent_70%),radial-gradient(ellipse_52%_42%_at_84%_52%,rgba(239,68,68,0.06),transparent_72%),radial-gradient(ellipse_58%_45%_at_14%_88%,rgba(245,158,11,0.09),transparent_72%)] dark:bg-[image:radial-gradient(ellipse_68%_46%_at_12%_0%,rgba(217,119,6,0.16),transparent_70%),radial-gradient(ellipse_58%_44%_at_90%_6%,rgba(185,28,28,0.12),transparent_72%),radial-gradient(ellipse_60%_45%_at_22%_92%,rgba(180,83,9,0.10),transparent_74%)] bg-no-repeat text-stone-900 dark:text-stone-100 pb-20 md:pb-8">
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 dark:bg-amber-950/90 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -2399,17 +2479,19 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-col gap-4 sm:gap-5">
-                  {paginatedFollowedShops.visibleItems.map((fShop) => (
-                    <FollowedShopRow
-                      key={fShop.id}
-                      shop={fShop}
-                      dishes={followedRowDishes}
-                      onSelectShop={handleSelectShop}
-                      onToggleFollow={handleToggleFollow}
-                      onSelectDish={handleSelectItem}
-                      onViewImage={setLightboxImage}
-                    />
-                  ))}
+                  <Suspense fallback={null}>
+                    {paginatedFollowedShops.visibleItems.map((fShop) => (
+                      <FollowedShopRow
+                        key={fShop.id}
+                        shop={fShop}
+                        dishes={followedRowDishes}
+                        onSelectShop={handleSelectShop}
+                        onToggleFollow={handleToggleFollow}
+                        onSelectDish={handleSelectItem}
+                        onViewImage={setLightboxImage}
+                      />
+                    ))}
+                  </Suspense>
                   <ScrollLoadMoreSentinel
                     sentinelRef={paginatedFollowedShops.sentinelRef}
                     visibleCount={paginatedFollowedShops.visibleCount}

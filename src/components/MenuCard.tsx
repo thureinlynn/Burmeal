@@ -64,7 +64,7 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
   return (
     <div
       onClick={() => onSelectItem(item)}
-      className="card-render-opt bg-white dark:bg-stone-900 rounded-xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col hover:border-amber-300 dark:hover:border-amber-500 hover:shadow-sm transition-all duration-150 cursor-pointer group"
+      className="card-render-opt bg-white dark:bg-stone-900 rounded-xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col hover:border-amber-300 dark:hover:border-amber-500 hover:shadow-sm transition-[border-color,box-shadow] duration-150 cursor-pointer group"
     >
       {/* Visual Image Header */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-stone-100 dark:bg-stone-800">
@@ -149,7 +149,7 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
               e.stopPropagation();
               onToggleSave(item);
             }}
-            className={`p-1.5 sm:p-2 rounded-full transition-all duration-150 active:scale-90 ${
+            className={`p-1.5 sm:p-2 rounded-full transition-colors duration-150 active:scale-90 ${
               item.isSaved
                 ? 'bg-amber-500 text-white shadow-xs'
                 : 'bg-black/45 text-white hover:bg-black/65'

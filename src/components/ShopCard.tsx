@@ -54,7 +54,7 @@ export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, knownShops,
   }, [profileImageSrc]);
 
   return (
-    <div className="card-render-opt bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden hover:border-amber-300 dark:hover:border-amber-500 hover:shadow-sm transition-all duration-150 flex flex-col group">
+    <div className="card-render-opt bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/75 dark:border-stone-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden hover:border-amber-300 dark:hover:border-amber-500 hover:shadow-sm transition-[border-color,box-shadow] duration-150 flex flex-col group">
       {/* Cover Header */}
       <div className="relative h-36 w-full bg-stone-100 dark:bg-stone-800 overflow-hidden cursor-pointer" onClick={() => onSelectShop(shop.id)}>
         <img

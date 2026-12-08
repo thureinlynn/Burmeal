@@ -47,16 +47,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <nav
       aria-label={role === 'SHOP_OWNER' ? 'Shop Owner Navigation' : 'Mobile Navigation'}
-      className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40 rounded-full backdrop-blur-xl backdrop-saturate-150 bg-gradient-to-r from-red-600/76 via-red-500/72 to-orange-500/74 dark:from-red-800/78 dark:via-orange-700/70 dark:to-orange-600/72 border border-white/55 dark:border-orange-200/25 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(220,38,38,0.28)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.6)] transition-colors select-none overflow-hidden"
+      className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40 rounded-full backdrop-blur-md bg-gradient-to-r from-red-600/88 via-red-500/86 to-orange-500/88 dark:from-red-800/90 dark:via-orange-700/86 dark:to-orange-600/88 border border-white/55 dark:border-orange-200/25 px-2.5 py-1.5 shadow-[0_8px_22px_rgba(220,38,38,0.24)] dark:shadow-[0_8px_22px_rgba(0,0,0,0.5)] select-none overflow-hidden"
     >
-      {/* Translucent Glass Highlight & Radial Warmth */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_15%_30%,rgba(239,68,68,0.35),transparent_55%),radial-gradient(ellipse_at_85%_65%,rgba(249,115,22,0.38),transparent_55%)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/30 via-white/8 to-transparent dark:from-white/14 dark:via-transparent dark:to-transparent"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-white/5 to-transparent dark:from-white/12 dark:via-transparent dark:to-transparent"
       />
 
       <div className={`relative z-10 grid ${gridColsClass} items-center`}>
@@ -77,24 +72,18 @@ export const BottomNav: React.FC<BottomNavProps> = ({
             >
               <div
                 className={`relative flex items-center justify-center transition-transform duration-150 mb-0.5 ${
-                  isActive ? 'scale-115 -translate-y-0.5' : ''
+                  isActive ? 'scale-110 -translate-y-0.5' : ''
                 }`}
               >
-                <Icon
-                  className={
-                    isActive
-                      ? 'w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)] transition-all duration-150'
-                      : 'w-4 h-4 transition-all duration-150'
-                  }
-                />
+                <Icon className={isActive ? 'w-5 h-5 text-white' : 'w-4 h-4'} />
                 {tab.badge && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5 ring-2 ring-red-600/80" />
                 )}
               </div>
               <span
                 className={`text-[10px] leading-tight truncate ${
-                  isActive ? 'drop-shadow-[0_0_6px_rgba(255,255,255,0.55)]' : 'drop-shadow-2xs'
-                } ${isFiveTabs ? 'max-w-[55px]' : 'max-w-[65px]'}`}
+                  isFiveTabs ? 'max-w-[55px]' : 'max-w-[65px]'
+                }`}
               >
                 {tab.label}
               </span>

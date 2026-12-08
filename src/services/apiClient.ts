@@ -16,7 +16,8 @@ import {
   partitionWeeklyMenuItems,
   resolveMenuItemExpiryOnUpdate,
 } from '../utils/weeklyMenuHelpers';
-import { deleteSupabaseStorageObjects } from './supabaseClient';
+const deleteSupabaseStorageObjectsLazy = (urlsOrPaths: Array<string | null | undefined>) =>
+  import('./supabaseClient').then((m) => m.deleteSupabaseStorageObjects(urlsOrPaths));
 
 export interface BackendSyncContext {
   user?: User | null;
@@ -120,7 +121,7 @@ function getLocalDb(): DbState {
     });
     const mediaTargets = expiredCustomMenuItems.flatMap((m) => collectMenuItemMediaTargets(m));
     if (mediaTargets.length > 0) {
-      void deleteSupabaseStorageObjects(mediaTargets).catch(() => {});
+      void deleteSupabaseStorageObjectsLazy(mediaTargets).catch(() => {});
     }
   }
 
@@ -757,7 +758,7 @@ export const apiClient = {
         requestedExpiresAt: data.expiresAt,
       });
       if (data.image !== undefined && existing.image && existing.image !== data.image) {
-        void deleteSupabaseStorageObjects(collectMenuItemMediaTargets(existing)).catch(() => {});
+        void deleteSupabaseStorageObjectsLazy(collectMenuItemMediaTargets(existing)).catch(() => {});
       }
       db.menuItems[idx] = {
         ...existing,
@@ -819,7 +820,7 @@ export const apiClient = {
     if (existing) {
       const targets = collectMenuItemMediaTargets(existing);
       if (targets.length > 0) {
-        void deleteSupabaseStorageObjects(targets).catch(() => {});
+        void deleteSupabaseStorageObjectsLazy(targets).catch(() => {});
       }
     }
 

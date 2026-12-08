@@ -104,7 +104,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         aria-modal="true"
         aria-labelledby="choose-region-alert-title"
         aria-describedby="choose-region-alert-desc"
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/60 backdrop-blur-md animate-fadeIn"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/65 backdrop-blur-xs animate-modal-backdrop-in"
       >
         <div className="bg-[#FFFBF5] dark:bg-stone-900 rounded-3xl max-w-lg w-full border border-amber-200/90 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
           {/* Illustration Frame */}
@@ -113,6 +113,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               <img
                 src="/src/assets/images/choose_region_humans_1794741472119.jpg"
                 alt="2D flat design illustration of people choosing their food region on a map"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="w-full h-full object-cover dark:hidden"
@@ -261,11 +262,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="location-picker-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/60 backdrop-blur-md animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/65 backdrop-blur-xs animate-modal-backdrop-in"
     >
-      <div className="bg-white/95 dark:bg-stone-900/95 backdrop-blur-2xl rounded-3xl max-w-2xl w-full border border-stone-200 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] relative">
+      <div className="bg-white dark:bg-stone-900 rounded-3xl max-w-2xl w-full border border-stone-200 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] relative">
         {/* Header */}
-        <div className="shrink-0 p-4 sm:p-6 bg-orange-100/90 dark:bg-orange-950/70 backdrop-blur-md text-stone-900 dark:text-stone-100 relative overflow-hidden border-b border-orange-200/80 dark:border-orange-800/60">
+        <div className="shrink-0 p-4 sm:p-6 bg-orange-100/95 dark:bg-orange-950/85 text-stone-900 dark:text-stone-100 relative overflow-hidden border-b border-orange-200/80 dark:border-orange-800/60">
           <div className="flex items-center justify-between gap-3 mb-1.5 sm:mb-2">
             <div className="flex items-center gap-2">
               {isFirstTime && (

@@ -56,6 +56,7 @@ import {
   serializeShopServiceBadges,
 } from './src/utils/shopServiceBadges.js';
 import { searchMenuItems } from './src/utils/smartSearch.js';
+import { CLEANUP_MIN_INTERVAL_MS, shouldRunThrottledTask } from './src/utils/performanceHelpers.js';
 
 initDb();
 
@@ -284,11 +285,32 @@ async function cleanupExpiredWeeklyMenuItems() {
   return activeWeeklyCleanupPromise;
 }
 
-void cleanupExpiredDailySpecials();
-void cleanupExpiredWeeklyMenuItems();
-setInterval(() => {
+let lastDailyCleanupRunMs = 0;
+let lastWeeklyCleanupRunMs = 0;
+
+function triggerDailySpecialCleanupBackground(force = false): void {
+  const nowMs = Date.now();
+  if (!force && !shouldRunThrottledTask(lastDailyCleanupRunMs, nowMs, CLEANUP_MIN_INTERVAL_MS)) {
+    return;
+  }
+  lastDailyCleanupRunMs = nowMs;
   void cleanupExpiredDailySpecials();
+}
+
+function triggerWeeklyMenuCleanupBackground(force = false): void {
+  const nowMs = Date.now();
+  if (!force && !shouldRunThrottledTask(lastWeeklyCleanupRunMs, nowMs, CLEANUP_MIN_INTERVAL_MS)) {
+    return;
+  }
+  lastWeeklyCleanupRunMs = nowMs;
   void cleanupExpiredWeeklyMenuItems();
+}
+
+triggerDailySpecialCleanupBackground(true);
+triggerWeeklyMenuCleanupBackground(true);
+setInterval(() => {
+  triggerDailySpecialCleanupBackground(true);
+  triggerWeeklyMenuCleanupBackground(true);
 }, 5 * 60 * 1000);
 
 const app = express();
@@ -891,7 +913,7 @@ function buildRegionSqlClause(regionId?: string, country?: string): string {
 // 5. Shops: List Approved Shops (with follow stats)
 app.get('/api/shops', async (req: Request, res: Response) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     const statusFilter = req.query.status as string;
     const countryFilter = req.query.country as string;
@@ -976,7 +998,7 @@ app.get('/api/shops', async (req: Request, res: Response) => {
 // 5b. Owner's Own Shop (including when closed)
 app.get('/api/owner/shop', async (req: Request, res: Response) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
@@ -1036,7 +1058,7 @@ app.get('/api/owner/shop', async (req: Request, res: Response) => {
 // 6. Shop Detail
 app.get('/api/shops/:id', async (req: Request, res: Response) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     const shop = db.prepare(`
       SELECT s.*, u.email as owner_email,
@@ -1311,7 +1333,7 @@ app.patch('/api/admin/shops/:id/status', (req: Request, res: Response) => {
 // 9. Menu Items: List with Filtering
 app.get('/api/menu-items', async (req: Request, res: Response) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     const { shopId, menuType, category, isVegetarian, isHalal, query, feedType, country, regionId } = req.query;
     let sql = `
@@ -2069,7 +2091,7 @@ app.post('/api/menu-items/:id/save', (req: Request, res: Response) => {
 // 15. Saved Items List for Customer
 app.get('/api/saved-items', async (req: Request, res: Response) => {
   try {
-    await cleanupExpiredWeeklyMenuItems();
+    triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Please log in to view saved items.' });
 
@@ -2113,7 +2135,7 @@ function formatDailySpecialPostRow(row: any) {
 
 app.get('/api/daily-specials', async (req: Request, res: Response) => {
   try {
-    await cleanupExpiredDailySpecials();
+    triggerDailySpecialCleanupBackground();
     const user = getAuthenticatedUser(req);
     const { shopId, query: searchQ, feedType, country, regionId } = req.query;
     const nowIso = new Date().toISOString();
