@@ -67,6 +67,17 @@ export function applySaveStateToMenuItems(items: MenuItem[], savedIds: Set<strin
   }));
 }
 
+export function sortShopsAlphabetically<T extends Pick<Shop, 'id' | 'name'>>(shops: readonly T[]): T[] {
+  return [...shops].sort((a, b) => {
+    const nameCompare = (a.name || '').trim().localeCompare((b.name || '').trim(), undefined, {
+      sensitivity: 'base',
+      numeric: true,
+    });
+    if (nameCompare !== 0) return nameCompare;
+    return (a.id || '').localeCompare(b.id || '');
+  });
+}
+
 export function isShopOpenForPublic(shop?: Pick<Shop, 'isOpen'> | null): boolean {
   return shop?.isOpen !== false;
 }
@@ -100,10 +111,11 @@ export function buildDisplayedShops(
     return dynamicCount !== undefined ? { ...s, itemCount: dynamicCount } : s;
   });
   const withFollow = applyFollowStateToShops(withCounts, followedIds);
+  const sorted = sortShopsAlphabetically(withFollow);
   if (query && query.trim()) {
-    return searchShops(withFollow, query, activeItems).map((m) => m.item);
+    return searchShops(sorted, query, activeItems).map((m) => m.item);
   }
-  return withFollow;
+  return sorted;
 }
 
 export function buildDisplayedMenuItems(

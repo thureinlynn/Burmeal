@@ -2455,7 +2455,7 @@ export default function App() {
                   Follow local artisan shops to view their daily specials, rotating menus, and direct contact numbers here in real time.
                 </p>
                 <button
-                  onClick={() => setCurrentTab('shops')}
+                  onClick={() => handleSelectTab('shops')}
                   className="px-6 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-transform active:scale-95 inline-flex items-center gap-2"
                 >
                   <Store className="w-4 h-4" />
@@ -2470,7 +2470,7 @@ export default function App() {
                     Showing {followedShopsList.length} followed food kitchen{followedShopsList.length === 1 ? '' : 's'}
                   </span>
                   <button
-                    onClick={() => setCurrentTab('shops')}
+                    onClick={() => handleSelectTab('shops')}
                     className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1"
                   >
                     <Store className="w-3.5 h-3.5" />
@@ -2540,7 +2540,7 @@ export default function App() {
                         <span>View Followed Kitchens</span>
                       </button>
                       <button
-                        onClick={() => setCurrentTab('shops')}
+                        onClick={() => handleSelectTab('shops')}
                         className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-transform active:scale-95 inline-flex items-center gap-1.5"
                       >
                         <Store className="w-3.5 h-3.5" />

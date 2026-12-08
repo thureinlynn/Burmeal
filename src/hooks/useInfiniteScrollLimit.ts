@@ -49,7 +49,11 @@ export function useInfiniteScrollLimit<T>(
       const scrollY = window.scrollY || window.pageYOffset || 0;
       const viewportH = window.innerHeight || 0;
       const docH = document.documentElement?.scrollHeight || document.body?.scrollHeight || 0;
-      if (isNearBottomForLoadMore(scrollY, viewportH, docH, 280)) {
+      const sentinelTop = sentinelRef.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
+      if (
+        isNearBottomForLoadMore(scrollY, viewportH, docH, 280) ||
+        (viewportH > 0 && sentinelTop <= viewportH + 220)
+      ) {
         loadMore();
       }
     };

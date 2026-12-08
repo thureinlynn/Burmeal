@@ -380,4 +380,56 @@ test('excludes expired (>48h) WEEKLY items from discover, shop count, following,
   assert.deepEqual(savedFeed.map((i) => i.id), ['w_active', 'reg_old']);
 });
 
+test('buildDisplayedShops sorts shops alphabetically by name regardless of input order', () => {
+  const unorderedNames = [
+    'Zay Yar Kitchen',
+    'bago Kitchen',
+    '  Ava Burmese Cafe',
+    'Mandalay House',
+    'Shop 10',
+    'Shop 2',
+    'Golden Land',
+    'Chindwin Kitchen',
+    'Irrawaddy Bites',
+    'Kayin Home Food',
+    'Delta Flavors',
+    'Yangon Tea House',
+  ];
+  const unorderedShops: Shop[] = unorderedNames.map((name, idx) => ({
+    ...shops[0],
+    id: `shop_custom_${idx}`,
+    name,
+    country: 'United States',
+    region: 'California',
+    isOpen: true,
+    status: 'APPROVED',
+  }));
+
+  const displayed = buildDisplayedShops(unorderedShops, [], new Set(), {
+    country: 'United States',
+    regionId: 'US-ALL',
+  });
+
+  assert.deepEqual(
+    displayed.map((s) => s.name.trim()),
+    [
+      'Ava Burmese Cafe',
+      'bago Kitchen',
+      'Chindwin Kitchen',
+      'Delta Flavors',
+      'Golden Land',
+      'Irrawaddy Bites',
+      'Kayin Home Food',
+      'Mandalay House',
+      'Shop 2',
+      'Shop 10',
+      'Yangon Tea House',
+      'Zay Yar Kitchen',
+    ]
+  );
+  // First 10 shops shown initially; remaining 2 loaded on scroll
+  assert.equal(displayed.slice(0, 10).length, 10);
+  assert.equal(displayed.slice(0, 10)[0].name.trim(), 'Ava Burmese Cafe');
+  assert.equal(displayed.slice(0, 10)[9].name.trim(), 'Shop 10');
+});
 
