@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, REGIONS } from '../context/LocationContext';
+import { useTheme } from '../context/ThemeContext';
 import { COUNTRIES, CountryOption } from '../utils/countries';
 import {
   canConfirmLocationSelection,
@@ -9,6 +10,7 @@ import {
 } from '../utils/locationOnboardingHelpers';
 import {
   MapPin,
+  LocateFixed,
   Globe,
   Check,
   ChevronRight,
@@ -34,6 +36,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   isFirstTime = false,
 }) => {
   const { selectedCountry, selectedRegionId, setLocation } = useLocation();
+  const { theme } = useTheme();
 
   const [step, setStep] = useState<LocationOnboardingStep>(() =>
     getInitialOnboardingStep(!isFirstTime)
@@ -44,7 +47,6 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   const [activeRegionId, setActiveRegionId] = useState<string>(() =>
     isFirstTime ? '' : selectedRegionId || 'MM-ALL'
   );
-  const [imgFailed, setImgFailed] = useState(false);
 
   const regionListRef = useRef<HTMLDivElement | null>(null);
 
@@ -107,14 +109,27 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/65 backdrop-blur-xs animate-modal-backdrop-in"
       >
         <div className="bg-[#FFFBF5] dark:bg-stone-900 rounded-3xl max-w-lg w-full border border-amber-200/90 dark:border-stone-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-          <div className="relative w-full aspect-[16/9] bg-[#FFFBF5] dark:bg-stone-950 border-b border-amber-100 dark:border-stone-800 overflow-hidden shrink-0">
-            <img
-              src="/src/assets/images/choose_region_humans_1794741472119.jpg"
-              alt="2D flat design illustration of people choosing their food region on a map"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+          <div className="relative w-full py-7 px-6 bg-gradient-to-br from-amber-100/80 via-orange-50/90 to-[#FFFBF5] dark:from-amber-950/50 dark:via-stone-900 dark:to-stone-950 border-b border-amber-100 dark:border-stone-800 overflow-hidden shrink-0 flex items-center justify-center">
+            <div className="relative flex items-center gap-4">
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white dark:bg-stone-900 border border-amber-200/80 dark:border-stone-700 shadow-md p-2.5 flex items-center justify-center">
+                <img
+                  src={
+                    theme === 'dark'
+                      ? '/assets/aistudio/Gemini_Generated_Image_tilhbdtilhbdtilh_33ec15b2.png'
+                      : '/assets/aistudio/Gemini_Generated_Image_seoyymseoyymseoy_d7564f40.png'
+                  }
+                  alt="BurMeal Logo"
+                  width={64}
+                  height={64}
+                  decoding="async"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-amber-600 dark:bg-amber-500 text-white shadow-md flex items-center justify-center border border-amber-500/30">
+                <LocateFixed className="w-6 h-6 sm:w-7 sm:h-7" aria-hidden="true" />
+              </div>
+            </div>
           </div>
 
           {/* Alert Information Body */}
