@@ -50,13 +50,15 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         useCredentials: true,
         includeAssets: [
+          'favicon.ico',
+          'favicon-32x32.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'pwa-screenshot-wide.png',
           'pwa-screenshot-narrow.png',
-          'icon.svg',
+          'assets/aistudio/BurMeal_logo_d7564f40.png',
         ],
         manifest: {
           id: '/',

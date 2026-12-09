@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import { useAuth } from './context/AuthContext';
 import { useLanguage } from './context/LanguageContext';
 import { useLocation } from './context/LocationContext';
@@ -71,34 +72,34 @@ import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanne
 import { CookieConsentPopup } from './components/CookieConsentPopup';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
 
-const FollowedShopRow = lazy(() =>
+const FollowedShopRow = lazyWithRetry(() =>
   import('./components/FollowedShopRow').then((m) => ({ default: m.FollowedShopRow }))
 );
-const ItemDetailModal = lazy(() =>
+const ItemDetailModal = lazyWithRetry(() =>
   import('./components/ItemDetailModal').then((m) => ({ default: m.ItemDetailModal }))
 );
-const ShopProfileView = lazy(() =>
+const ShopProfileView = lazyWithRetry(() =>
   import('./components/ShopProfileView').then((m) => ({ default: m.ShopProfileView }))
 );
-const ShopDashboard = lazy(() =>
+const ShopDashboard = lazyWithRetry(() =>
   import('./components/ShopDashboard').then((m) => ({ default: m.ShopDashboard }))
 );
-const CustomerProfile = lazy(() =>
+const CustomerProfile = lazyWithRetry(() =>
   import('./components/CustomerProfile').then((m) => ({ default: m.CustomerProfile }))
 );
-const AdminPanel = lazy(() =>
+const AdminPanel = lazyWithRetry(() =>
   import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
-const AuthModal = lazy(() =>
+const AuthModal = lazyWithRetry(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const LocationModal = lazy(() =>
+const LocationModal = lazyWithRetry(() =>
   import('./components/LocationModal').then((m) => ({ default: m.LocationModal }))
 );
-const ImageLightboxModal = lazy(() =>
+const ImageLightboxModal = lazyWithRetry(() =>
   import('./components/ImageLightboxModal').then((m) => ({ default: m.ImageLightboxModal }))
 );
 import {
@@ -122,7 +123,7 @@ import {
 } from 'lucide-react';
 
 export default function App() {
-  const { user, token, shopId, isLoading: isAuthLoading, syncBackendSession } = useAuth();
+  const { user, token, shopId, firebaseUid, isLoading: isAuthLoading, syncBackendSession } = useAuth();
   const { t } = useLanguage();
   const {
     selectedCountry,
@@ -570,9 +571,9 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to Firestore follows & saved_items for the active Firebase UID + normalized email
+  // Subscribe to Firestore follows & saved_items once Firebase Auth is ready
   useEffect(() => {
-    if (!user?.id && !user?.email) {
+    if (!firebaseUid || (!user?.id && !user?.email)) {
       setFirestoreFollowedIds([]);
       setFirestoreSavedIds([]);
       return;
@@ -591,7 +592,7 @@ export default function App() {
       unsubFollows();
       unsubSaved();
     };
-  }, [user?.id, user?.email]);
+  }, [firebaseUid, user?.id, user?.email]);
 
   // Load Shops scoped to user's selected Country & Region
   const loadShops = async () => {

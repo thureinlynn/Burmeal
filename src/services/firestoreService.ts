@@ -1,10 +1,13 @@
 import {
+  auth,
   db,
   doc,
   getDoc,
   getDocs,
   setDoc,
+  updateDoc,
   deleteDoc,
+  increment,
   collection,
   query,
   where,
@@ -66,9 +69,9 @@ function normalizeEmail(email?: string | null): string {
 }
 
 export const firestoreService = {
-  // Helper to dynamically calculate follower counts from follows collection
+  // Helper to dynamically calculate follower counts from follows collection when signed in
   async calculateFollowerCounts(shops: Shop[]): Promise<Shop[]> {
-    if (!shops.length) return shops;
+    if (!shops.length || !auth.currentUser) return shops;
     try {
       const followsSnap = await getDocs(collection(db, 'follows'));
       const counts = new Map<string, number>();
@@ -81,63 +84,40 @@ export const firestoreService = {
       });
       return shops.map((s) => ({
         ...s,
-        followerCount: counts.get(s.id) || 0,
+        followerCount: counts.has(s.id)
+          ? counts.get(s.id) || 0
+          : typeof s.followerCount === 'number'
+          ? s.followerCount
+          : 0,
       }));
     } catch {
       return shops;
     }
   },
 
-  // 1. Subscribe to all approved shops with realtime updates (dynamically reflecting follower count)
+  // 1. Subscribe to all approved shops with realtime updates (uses stored shop followerCount without scanning private follows)
   subscribeShops(onUpdate: (shops: Shop[]) => void): () => void {
-    let latestShops: Shop[] = [];
-    let latestFollows: Array<{ shopId?: string }> = [];
-
-    const update = () => {
-      const counts = new Map<string, number>();
-      latestFollows.forEach((f) => {
-        if (f.shopId) counts.set(f.shopId, (counts.get(f.shopId) || 0) + 1);
-      });
-      const mapped = latestShops.map((s) => ({
-        ...s,
-        followerCount: counts.get(s.id) || 0,
-      }));
-      onUpdate(mapped);
-    };
-
     const unsubShops = onSnapshot(
       collection(db, 'shops'),
       (snapshot) => {
         const list: Shop[] = [];
         snapshot.forEach((docSnap) => {
-          list.push(docSnap.data() as Shop);
+          const data = docSnap.data() as Shop;
+          list.push(
+            typeof data.followerCount === 'number'
+              ? data
+              : { ...data, followerCount: undefined }
+          );
         });
-        latestShops = list;
-        update();
+        onUpdate(list);
       },
       (error) => {
         handleFirestoreError(error, OperationType.GET, 'shops');
       }
     );
 
-    const unsubFollows = onSnapshot(
-      collection(db, 'follows'),
-      (snapshot) => {
-        const list: Array<{ shopId?: string }> = [];
-        snapshot.forEach((docSnap) => {
-          list.push(docSnap.data());
-        });
-        latestFollows = list;
-        update();
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, 'follows');
-      }
-    );
-
     return () => {
       unsubShops();
-      unsubFollows();
     };
   },
 
@@ -170,7 +150,7 @@ export const firestoreService = {
     customerEmail?: string | null
   ): () => void {
     const cleanEmail = normalizeEmail(customerEmail);
-    if (!customerId && !cleanEmail) {
+    if (!auth.currentUser || (!customerId && !cleanEmail)) {
       onUpdate([]);
       return () => {};
     }
@@ -230,7 +210,7 @@ export const firestoreService = {
 
   async getFollowedShopIds(customerId: string, customerEmail?: string | null): Promise<string[]> {
     const cleanEmail = normalizeEmail(customerEmail);
-    if (!customerId && !cleanEmail) return [];
+    if (!auth.currentUser || (!customerId && !cleanEmail)) return [];
     const lists: string[][] = [];
     try {
       if (customerId) {
@@ -255,7 +235,7 @@ export const firestoreService = {
     customerEmail?: string | null
   ): () => void {
     const cleanEmail = normalizeEmail(customerEmail);
-    if (!customerId && !cleanEmail) {
+    if (!auth.currentUser || (!customerId && !cleanEmail)) {
       onUpdate([]);
       return () => {};
     }
@@ -315,7 +295,7 @@ export const firestoreService = {
 
   async getSavedItemIds(customerId: string, customerEmail?: string | null): Promise<string[]> {
     const cleanEmail = normalizeEmail(customerEmail);
-    if (!customerId && !cleanEmail) return [];
+    if (!auth.currentUser || (!customerId && !cleanEmail)) return [];
     const lists: string[][] = [];
     try {
       if (customerId) {
@@ -372,6 +352,11 @@ export const firestoreService = {
 
       if (!targetState) {
         await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
+        if (matchingRefs.size > 0) {
+          await updateDoc(doc(db, 'shops', shopId), {
+            followerCount: increment(-1),
+          }).catch(() => {});
+        }
         return false; // unfollowed
       } else {
         await setDoc(
@@ -384,6 +369,11 @@ export const firestoreService = {
             createdAt: new Date().toISOString(),
           })
         );
+        if (matchingRefs.size === 0) {
+          await updateDoc(doc(db, 'shops', shopId), {
+            followerCount: increment(1),
+          }).catch(() => {});
+        }
         return true; // followed
       }
     } catch (error) {

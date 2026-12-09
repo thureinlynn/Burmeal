@@ -33,6 +33,7 @@ import {
   onSnapshot,
   writeBatch,
   serverTimestamp,
+  increment,
 } from 'firebase/firestore';
 
 export {
@@ -58,6 +59,7 @@ export {
   onSnapshot,
   writeBatch,
   serverTimestamp,
+  increment,
   type FirebaseUser,
 };
 

@@ -1,4 +1,5 @@
-import React, { useState, useRef, Suspense, lazy } from 'react';
+import React, { useState, useRef, Suspense } from 'react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { DailySpecialPost, GroceryStockStatus, MenuItem, MenuType, Shop } from '../types';
 import { formatPrice } from '../utils/filter';
 import { useLanguage } from '../context/LanguageContext';
@@ -71,7 +72,7 @@ import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
 import { PAGE_LIMITS } from '../utils/paginationHelpers';
 import { useInfiniteScrollLimit } from '../hooks/useInfiniteScrollLimit';
 
-const ShopLocationPicker = lazy(() =>
+const ShopLocationPicker = lazyWithRetry(() =>
   import('./ShopLocationPicker').then((m) => ({ default: m.ShopLocationPicker }))
 );
 import {

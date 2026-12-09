@@ -23,6 +23,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   shopId: string | null;
+  firebaseUid: string | null;
   isLoading: boolean;
   login: (
     email: string,
@@ -62,6 +63,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(localStorage.getItem('burmeal_token'));
   const [shopId, setShopId] = useState<string | null>(localStorage.getItem('burmeal_shop_id'));
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(() => auth.currentUser?.uid || null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Prevents onAuthStateChanged from racing ahead while register/login is writing Firestore docs
@@ -112,6 +114,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!isMounted) return;
 
       unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+        if (isMounted) {
+          setFirebaseUid(fbUser?.uid || null);
+        }
         if (!isMounted || isAuthActionInProgressRef.current) {
           return;
         }
@@ -305,6 +310,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const effectiveShopId = hydrated.shopId || syncRes.shopId || null;
           persistLocalSession(finalUser, effectiveToken, effectiveShopId);
+          setFirebaseUid(fbUser.uid);
           setUser(finalUser);
           setShopId(effectiveShopId);
           setToken(effectiveToken);
@@ -414,6 +420,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const effectiveShopId = newShop?.id || syncRes.shopId || null;
       persistLocalSession(newUser, effectiveToken, effectiveShopId);
+      setFirebaseUid(fbUser.uid);
       setUser(newUser);
       setShopId(effectiveShopId);
       setToken(effectiveToken);
@@ -521,6 +528,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const effectiveShopId = hydrated.shopId || syncRes.shopId || null;
       persistLocalSession(finalProfile, effectiveToken, effectiveShopId);
+      setFirebaseUid(fbUser.uid);
       setUser(finalProfile);
       setShopId(effectiveShopId);
       setToken(effectiveToken);
@@ -542,6 +550,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentToken = localStorage.getItem('burmeal_token');
     isAuthActionInProgressRef.current = true;
     clearLocalSession();
+    setFirebaseUid(null);
     setUser(null);
     setToken(null);
     setShopId(null);
@@ -588,6 +597,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         token,
         shopId,
+        firebaseUid,
         isLoading,
         login,
         loginWithGoogle,

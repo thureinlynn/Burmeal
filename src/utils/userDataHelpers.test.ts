@@ -433,3 +433,18 @@ test('buildDisplayedShops sorts shops alphabetically by name regardless of input
   assert.equal(displayed.slice(0, 10)[9].name.trim(), 'Shop 10');
 });
 
+test('mergeUniqueShops preserves backend followerCount when Firestore shop record omits followerCount', () => {
+  const backendShop: Shop = { ...shops[0], followerCount: 14 };
+  const firestoreShopWithoutCount: Shop = { ...shops[0], name: 'Updated Kitchen' };
+  delete (firestoreShopWithoutCount as any).followerCount;
+
+  const merged = mergeUniqueShops([backendShop], [firestoreShopWithoutCount]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].name, 'Updated Kitchen');
+  assert.equal(merged[0].followerCount, 14);
+
+  const firestoreShopWithCount: Shop = { ...shops[0], followerCount: 19 };
+  const mergedWithCount = mergeUniqueShops([backendShop], [firestoreShopWithCount]);
+  assert.equal(mergedWithCount[0].followerCount, 19);
+});
+

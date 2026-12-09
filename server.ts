@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -57,6 +58,7 @@ import {
 } from './src/utils/shopServiceBadges.js';
 import { searchMenuItems } from './src/utils/smartSearch.js';
 import { CLEANUP_MIN_INTERVAL_MS, shouldRunThrottledTask } from './src/utils/performanceHelpers.js';
+import { resolveRequestOrigin, rewriteHtmlShareMetaForOrigin } from './src/utils/seoMetaHelpers.js';
 
 initDb();
 
@@ -2600,11 +2602,40 @@ async function startServer() {
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
+
+    app.use(async (req, res, next) => {
+      if (
+        req.method !== 'GET' ||
+        req.path.startsWith('/api') ||
+        req.path.startsWith('/@') ||
+        req.path.startsWith('/src/') ||
+        req.path.startsWith('/node_modules/') ||
+        req.path.startsWith('/assets/') ||
+        /\.[a-z0-9]{1,12}$/i.test(req.path)
+      ) {
+        return next();
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const requestOrigin = resolveRequestOrigin(req.headers);
+        const withOriginMeta = rewriteHtmlShareMetaForOrigin(rawHtml, requestOrigin);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, withOriginMeta);
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(path.resolve(process.cwd(), 'dist')));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(process.cwd(), 'dist', 'index.html'));
+    const distDir = path.resolve(process.cwd(), 'dist');
+    const distIndexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      const requestOrigin = resolveRequestOrigin(req.headers);
+      const html = rewriteHtmlShareMetaForOrigin(distIndexHtml, requestOrigin);
+      res.status(200).set({ 'Content-Type': 'text/html' }).send(html);
     });
   }
 

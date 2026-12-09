@@ -31,6 +31,10 @@ export function mergeUniqueShops(...shopLists: Array<Shop[] | undefined | null>)
           ? {
               ...prev,
               ...shop,
+              followerCount:
+                typeof shop.followerCount === 'number'
+                  ? shop.followerCount
+                  : prev.followerCount,
               isPremium: Boolean(prev.isPremium || shop.isPremium),
             }
           : shop

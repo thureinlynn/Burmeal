@@ -71,13 +71,13 @@ service cloud.firestore {
       allow create, update, delete: if isValidDocId(postId);
     }
 
-    // Customer Saved Items & Followed Shops
+    // Customer Saved Items & Followed Shops (signed-in users only)
     match /saved_items/{savedId} {
-      allow read, write: if isValidDocId(savedId);
+      allow read, write: if isSignedIn() && isValidDocId(savedId);
     }
 
     match /follows/{followId} {
-      allow read, write: if isValidDocId(followId);
+      allow read, write: if isSignedIn() && isValidDocId(followId);
     }
 
     // System connection & app config docs

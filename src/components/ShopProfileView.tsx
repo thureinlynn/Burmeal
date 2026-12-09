@@ -1,4 +1,5 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Shop, MenuItem, MenuType, DailySpecialPost } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { buildContactLinks } from '../utils/filter';
@@ -25,7 +26,7 @@ import { MenuCard } from './MenuCard';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
 
-const ShopLocationModal = lazy(() =>
+const ShopLocationModal = lazyWithRetry(() =>
   import('./ShopLocationModal').then((m) => ({ default: m.ShopLocationModal }))
 );
 import {

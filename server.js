@@ -377,6 +377,7 @@ import {
   EmailAuthProvider
 } from "firebase/auth";
 import {
+  initializeFirestore,
   getFirestore,
   doc,
   getDoc,
@@ -404,7 +405,16 @@ var firebaseConfig = {
 };
 var app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 var auth = getAuth(app);
-var db2 = getFirestore(app);
+function createFirestoreClient() {
+  try {
+    return initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true
+    });
+  } catch {
+    return getFirestore(app);
+  }
+}
+var db2 = createFirestoreClient();
 var googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 async function testFirestoreConnection() {
