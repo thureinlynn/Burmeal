@@ -2,12 +2,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PAGE_LIMITS,
+  SCROLL_LOAD_COOLDOWN_MS,
   getPageSizeForMenuType,
   getInitialVisibleLimit,
   getNextVisibleLimit,
   slicePaginatedItems,
   hasRemainingItems,
   isNearBottomForLoadMore,
+  canTriggerNextPageLoad,
 } from './paginationHelpers';
 
 describe('paginationHelpers', () => {
@@ -58,5 +60,11 @@ describe('paginationHelpers', () => {
     assert.equal(isNearBottomForLoadMore(0, 800, 2000, 280), false);
     assert.equal(isNearBottomForLoadMore(950, 800, 2000, 280), true);
     assert.equal(isNearBottomForLoadMore(1200, 800, 2000, 280), true);
+  });
+
+  it('enforces cooldown between automatic scroll batch loads to prevent double-jumps', () => {
+    assert.equal(canTriggerNextPageLoad(1000, 0, SCROLL_LOAD_COOLDOWN_MS), true);
+    assert.equal(canTriggerNextPageLoad(1150, 1000, SCROLL_LOAD_COOLDOWN_MS), false);
+    assert.equal(canTriggerNextPageLoad(1300, 1000, SCROLL_LOAD_COOLDOWN_MS), true);
   });
 });

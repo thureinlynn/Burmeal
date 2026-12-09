@@ -43,6 +43,8 @@ export function hasRemainingItems(visibleLimit: number, totalCount: number): boo
   return Math.min(safeLimit, safeTotal) < safeTotal;
 }
 
+export const SCROLL_LOAD_COOLDOWN_MS = 300;
+
 export function isNearBottomForLoadMore(
   scrollY: number,
   viewportHeight: number,
@@ -51,4 +53,14 @@ export function isNearBottomForLoadMore(
 ): boolean {
   if (documentHeight <= 0 || viewportHeight <= 0) return false;
   return scrollY + viewportHeight >= documentHeight - thresholdPx;
+}
+
+export function canTriggerNextPageLoad(
+  nowMs: number,
+  lastLoadAtMs: number,
+  cooldownMs: number = SCROLL_LOAD_COOLDOWN_MS
+): boolean {
+  if (!Number.isFinite(nowMs)) return false;
+  if (!Number.isFinite(lastLoadAtMs) || lastLoadAtMs <= 0) return true;
+  return nowMs - lastLoadAtMs >= Math.max(0, cooldownMs);
 }

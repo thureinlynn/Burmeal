@@ -652,42 +652,44 @@ export default function App() {
     }
   };
 
-  // Load Saved Items & full cross-region catalog cache so bookmarked items/followed shops resolve across regions & devices
-  const loadSavedItems = async () => {
+  // Load Saved Items (only fetch unfiltered cross-region SQLite catalog when on Saved tab or when saved items aren't yet cached)
+  const loadSavedItems = async (includeGlobalCatalog: boolean = currentTabRef.current === 'saved') => {
     if (!isSignedIn) {
       setSavedItems([]);
       setBackendSavedIds([]);
       return;
     }
     try {
-      const [backendSaved, allItemsRes] = await Promise.all([
-        token ? apiClient.getSavedItems(token) : Promise.resolve([]),
-        apiClient.getMenuItems({}, token),
-      ]);
+      const backendSaved = token ? await apiClient.getSavedItems(token) : [];
       setSavedItems(backendSaved);
       setBackendSavedIds(backendSaved.map((i) => i.id));
-      if (allItemsRes?.items) {
-        setAllBackendItemsCache(allItemsRes.items);
+      if (includeGlobalCatalog) {
+        const allItemsRes = await apiClient.getMenuItems({}, token);
+        if (allItemsRes?.items) {
+          setAllBackendItemsCache(allItemsRes.items);
+        }
       }
     } catch (err) {
       console.error('Failed to load saved items', err);
     }
   };
 
-  const loadFollowedShops = async () => {
+  const loadFollowedShops = async (includeGlobalCatalog: boolean = currentTabRef.current === 'following') => {
     if (!isSignedIn) {
       setBackendFollowedIds([]);
       return;
     }
     try {
-      const [backendFollowed, allShops, allSpecials] = await Promise.all([
-        token ? apiClient.getShops({ followedOnly: true }, token) : Promise.resolve([]),
-        apiClient.getShops(null, token),
-        apiClient.getDailySpecialPosts({}, token).catch(() => []),
-      ]);
+      const backendFollowed = token ? await apiClient.getShops({ followedOnly: true }, token) : [];
       setBackendFollowedIds(backendFollowed.map((s) => s.id));
-      setAllBackendShopsCache(allShops);
-      setAllBackendSpecialsCache(allSpecials);
+      if (includeGlobalCatalog) {
+        const [allShops, allSpecials] = await Promise.all([
+          apiClient.getShops(null, token),
+          apiClient.getDailySpecialPosts({}, token).catch(() => []),
+        ]);
+        setAllBackendShopsCache(allShops);
+        setAllBackendSpecialsCache(allSpecials);
+      }
     } catch (err) {
       console.error('Failed to load followed shops', err);
     }
@@ -763,6 +765,15 @@ export default function App() {
       setSavedItems([]);
     }
   }, [token, user?.id]);
+
+  useEffect(() => {
+    if (!isSignedIn) return;
+    if (currentTab === 'following' && allBackendShopsCache.length === 0) {
+      void loadFollowedShops(true);
+    } else if (currentTab === 'saved' && allBackendItemsCache.length === 0) {
+      void loadSavedItems(true);
+    }
+  }, [isSignedIn, currentTab, token]);
 
   // Handle follow toggle (optimistic UI + non-blocking sync to Firestore & backend SQLite)
   const handleToggleFollow = useCallback(

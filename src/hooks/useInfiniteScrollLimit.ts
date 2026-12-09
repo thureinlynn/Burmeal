@@ -1,5 +1,7 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  SCROLL_LOAD_COOLDOWN_MS,
+  canTriggerNextPageLoad,
   getNextVisibleLimit,
   hasRemainingItems,
   isNearBottomForLoadMore,
@@ -34,7 +36,7 @@ export function useInfiniteScrollLimit<T>(
 
   const loadMore = useCallback(() => {
     const now = Date.now();
-    if (now - lastLoadAtRef.current < 140) return;
+    if (!canTriggerNextPageLoad(now, lastLoadAtRef.current, SCROLL_LOAD_COOLDOWN_MS)) return;
     lastLoadAtRef.current = now;
     setVisibleLimit((prev) => getNextVisibleLimit(prev, totalCount, pageSize));
   }, [pageSize, totalCount]);
@@ -44,32 +46,42 @@ export function useInfiniteScrollLimit<T>(
   useEffect(() => {
     if (!enabled || !hasMore || typeof window === 'undefined') return;
 
-    const markScrolledAndCheck = () => {
+    let rafId: number | null = null;
+    const scheduleBottomCheck = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const scrollY = window.scrollY || window.pageYOffset || 0;
+        const viewportH = window.innerHeight || 0;
+        const docH = document.documentElement?.scrollHeight || document.body?.scrollHeight || 0;
+        const sentinelTop = sentinelRef.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
+        if (
+          isNearBottomForLoadMore(scrollY, viewportH, docH, 280) ||
+          (viewportH > 0 && sentinelTop <= viewportH + 220)
+        ) {
+          loadMore();
+        }
+      });
+    };
+
+    const handleScroll = () => {
       hasUserScrolledRef.current = true;
-      const scrollY = window.scrollY || window.pageYOffset || 0;
-      const viewportH = window.innerHeight || 0;
-      const docH = document.documentElement?.scrollHeight || document.body?.scrollHeight || 0;
-      const sentinelTop = sentinelRef.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
-      if (
-        isNearBottomForLoadMore(scrollY, viewportH, docH, 280) ||
-        (viewportH > 0 && sentinelTop <= viewportH + 220)
-      ) {
-        loadMore();
-      }
+      scheduleBottomCheck();
     };
 
     const handleWheel = (e: WheelEvent) => {
       hasUserScrolledRef.current = true;
       if (e.deltaY > 0) {
-        markScrolledAndCheck();
+        scheduleBottomCheck();
       }
     };
 
     const handleTouchMove = () => {
-      markScrolledAndCheck();
+      hasUserScrolledRef.current = true;
+      scheduleBottomCheck();
     };
 
-    window.addEventListener('scroll', markScrolledAndCheck, { passive: true });
+    window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('wheel', handleWheel, { passive: true });
     window.addEventListener('touchmove', handleTouchMove, { passive: true });
 
@@ -89,7 +101,10 @@ export function useInfiniteScrollLimit<T>(
     }
 
     return () => {
-      window.removeEventListener('scroll', markScrolledAndCheck);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('wheel', handleWheel);
       window.removeEventListener('touchmove', handleTouchMove);
       observer?.disconnect();
