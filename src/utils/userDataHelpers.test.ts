@@ -12,6 +12,10 @@ import {
   filterFollowedShops,
   filterFollowedMenuItems,
   filterSavedMenuItems,
+  normalizeNonNegativeCount,
+  applyCountDelta,
+  applyFollowDeltaToShops,
+  applySaveDeltaToMenuItems,
 } from './userDataHelpers.ts';
 import { MenuItem, Shop } from '../types';
 
@@ -447,4 +451,55 @@ test('mergeUniqueShops preserves backend followerCount when Firestore shop recor
   const mergedWithCount = mergeUniqueShops([backendShop], [firestoreShopWithCount]);
   assert.equal(mergedWithCount[0].followerCount, 19);
 });
+
+test('mergeUniqueMenuItems preserves backend saveCount when Firestore item omits saveCount', () => {
+  const backendItem: MenuItem = { ...items[0], saveCount: 7 };
+  const firestoreItemWithoutCount: MenuItem = { ...items[0], title: 'Updated Mohinga' };
+  delete (firestoreItemWithoutCount as any).saveCount;
+
+  const merged = mergeUniqueMenuItems([backendItem], [firestoreItemWithoutCount]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].title, 'Updated Mohinga');
+  assert.equal(merged[0].saveCount, 7);
+
+  const firestoreItemWithCount: MenuItem = { ...items[0], saveCount: 11 };
+  const mergedWithCount = mergeUniqueMenuItems([backendItem], [firestoreItemWithCount]);
+  assert.equal(mergedWithCount[0].saveCount, 11);
+});
+
+test('normalizeNonNegativeCount, applyCountDelta, applyFollowDeltaToShops, and applySaveDeltaToMenuItems handle optimistic counts safely', () => {
+  assert.equal(normalizeNonNegativeCount(undefined, 0), 0);
+  assert.equal(normalizeNonNegativeCount(-5, 0), 0);
+  assert.equal(normalizeNonNegativeCount(4.9, 0), 4);
+  assert.equal(applyCountDelta(0, -1), 0);
+  assert.equal(applyCountDelta(3, 1), 4);
+  assert.equal(applyCountDelta(undefined, 1), 1);
+
+  const followed = applyFollowDeltaToShops(
+    [{ ...shops[0], followerCount: 2, isFollowed: false }, { ...shops[1], followerCount: 5 }],
+    'shop_mm_1',
+    true
+  );
+  assert.equal(followed[0].isFollowed, true);
+  assert.equal(followed[0].followerCount, 3);
+  assert.equal(followed[1].followerCount, 5);
+
+  const unfollowedAuthoritative = applyFollowDeltaToShops(followed, 'shop_mm_1', false, 1);
+  assert.equal(unfollowedAuthoritative[0].isFollowed, false);
+  assert.equal(unfollowedAuthoritative[0].followerCount, 1);
+
+  const saved = applySaveDeltaToMenuItems(
+    [{ ...items[0], saveCount: 0, isSaved: false }, { ...items[1], saveCount: 9 }],
+    'item_1',
+    true
+  );
+  assert.equal(saved[0].isSaved, true);
+  assert.equal(saved[0].saveCount, 1);
+  assert.equal(saved[1].saveCount, 9);
+
+  const unsavedAtZero = applySaveDeltaToMenuItems([{ ...items[0], saveCount: 0, isSaved: true }], 'item_1', false);
+  assert.equal(unsavedAtZero[0].isSaved, false);
+  assert.equal(unsavedAtZero[0].saveCount, 0);
+});
+
 

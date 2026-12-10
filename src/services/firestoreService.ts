@@ -84,11 +84,10 @@ export const firestoreService = {
       });
       return shops.map((s) => ({
         ...s,
-        followerCount: counts.has(s.id)
-          ? counts.get(s.id) || 0
-          : typeof s.followerCount === 'number'
-          ? s.followerCount
-          : 0,
+        followerCount:
+          typeof s.followerCount === 'number'
+            ? Math.max(s.followerCount, counts.get(s.id) || 0)
+            : counts.get(s.id) || 0,
       }));
     } catch {
       return shops;
@@ -129,7 +128,12 @@ export const firestoreService = {
       (snapshot) => {
         const rawItems: MenuItem[] = [];
         snapshot.forEach((docSnap) => {
-          rawItems.push(docSnap.data() as MenuItem);
+          const data = docSnap.data() as MenuItem;
+          rawItems.push(
+            typeof data.saveCount === 'number'
+              ? { ...data, saveCount: Math.max(0, Math.floor(data.saveCount)) }
+              : { ...data, saveCount: undefined }
+          );
         });
         const { active, expired } = partitionWeeklyMenuItems(rawItems);
         if (expired.length > 0) {
@@ -313,13 +317,13 @@ export const firestoreService = {
     }
   },
 
-  // 5. Toggle Follow shop (stores customerId + customerEmail and cleans up any email/UID duplicates on unfollow)
+  // 5. Toggle Follow shop (stores customerId + customerEmail and updates shops/{shopId}.followerCount)
   async toggleFollow(
     customerId: string,
     shopId: string,
     customerEmail?: string | null,
     desiredState?: boolean
-  ): Promise<boolean> {
+  ): Promise<{ followed: boolean; changed: boolean; followerCount?: number }> {
     const cleanEmail = normalizeEmail(customerEmail);
     const followId = `${customerId}_${shopId}`;
     const ref = doc(db, 'follows', followId);
@@ -349,16 +353,34 @@ export const firestoreService = {
       }
 
       const targetState = typeof desiredState === 'boolean' ? desiredState : matchingRefs.size === 0;
+      const shopRef = doc(db, 'shops', shopId);
 
       if (!targetState) {
-        await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
-        if (matchingRefs.size > 0) {
-          await updateDoc(doc(db, 'shops', shopId), {
-            followerCount: increment(-1),
-          }).catch(() => {});
+        const changed = matchingRefs.size > 0;
+        if (changed) {
+          await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
         }
-        return false; // unfollowed
+        let nextFollowerCount: number | undefined;
+        if (changed) {
+          try {
+            const shopSnap = await getDoc(shopRef);
+            if (shopSnap.exists()) {
+              const cur =
+                typeof shopSnap.data()?.followerCount === 'number'
+                  ? Math.floor(shopSnap.data()!.followerCount)
+                  : 0;
+              nextFollowerCount = Math.max(0, cur - 1);
+              if (cur <= 0) {
+                await updateDoc(shopRef, { followerCount: 0 });
+              } else {
+                await updateDoc(shopRef, { followerCount: increment(-1) });
+              }
+            }
+          } catch {}
+        }
+        return { followed: false, changed, followerCount: nextFollowerCount };
       } else {
+        const changed = matchingRefs.size === 0;
         await setDoc(
           ref,
           stripUndefined({
@@ -369,12 +391,21 @@ export const firestoreService = {
             createdAt: new Date().toISOString(),
           })
         );
-        if (matchingRefs.size === 0) {
-          await updateDoc(doc(db, 'shops', shopId), {
-            followerCount: increment(1),
-          }).catch(() => {});
+        let nextFollowerCount: number | undefined;
+        if (changed) {
+          try {
+            const shopSnap = await getDoc(shopRef);
+            if (shopSnap.exists()) {
+              const cur =
+                typeof shopSnap.data()?.followerCount === 'number'
+                  ? Math.max(0, Math.floor(shopSnap.data()!.followerCount))
+                  : 0;
+              nextFollowerCount = cur + 1;
+              await updateDoc(shopRef, { followerCount: increment(1) });
+            }
+          } catch {}
         }
-        return true; // followed
+        return { followed: true, changed, followerCount: nextFollowerCount };
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `follows/${followId}`);
@@ -382,13 +413,13 @@ export const firestoreService = {
     }
   },
 
-  // 6. Toggle Save menu item (bookmark) with cross-device UID + normalized email continuity
+  // 6. Toggle Save menu item (bookmark) and update saveCount on /menu_items and /items
   async toggleSaveItem(
     customerId: string,
     itemId: string,
     customerEmail?: string | null,
     desiredState?: boolean
-  ): Promise<boolean> {
+  ): Promise<{ saved: boolean; changed: boolean; saveCount?: number }> {
     const cleanEmail = normalizeEmail(customerEmail);
     const savedId = `${customerId}_${itemId}`;
     const ref = doc(db, 'saved_items', savedId);
@@ -418,11 +449,46 @@ export const firestoreService = {
       }
 
       const targetState = typeof desiredState === 'boolean' ? desiredState : matchingRefs.size === 0;
+      const menuItemRef = doc(db, 'menu_items', itemId);
+      const legacyItemRef = doc(db, 'items', itemId);
+
+      const updateItemSaveCounter = async (delta: number): Promise<number | undefined> => {
+        try {
+          const [primarySnap, legacySnap] = await Promise.all([
+            getDoc(menuItemRef).catch(() => null),
+            getDoc(legacyItemRef).catch(() => null),
+          ]);
+          const activeSnap = primarySnap?.exists()
+            ? primarySnap
+            : legacySnap?.exists()
+            ? legacySnap
+            : null;
+          const base =
+            activeSnap && typeof activeSnap.data()?.saveCount === 'number'
+              ? Math.max(0, Math.floor(activeSnap.data()!.saveCount))
+              : 0;
+          const nextCount = Math.max(0, base + delta);
+          const payload =
+            nextCount === 0 || base < 0 ? { saveCount: nextCount } : { saveCount: increment(delta) };
+          await Promise.all([
+            primarySnap?.exists() ? updateDoc(menuItemRef, payload).catch(() => {}) : Promise.resolve(),
+            legacySnap?.exists() ? updateDoc(legacyItemRef, payload).catch(() => {}) : Promise.resolve(),
+          ]);
+          return nextCount;
+        } catch {
+          return undefined;
+        }
+      };
 
       if (!targetState) {
-        await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
-        return false; // unsaved
+        const changed = matchingRefs.size > 0;
+        if (changed) {
+          await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
+        }
+        const nextSaveCount = changed ? await updateItemSaveCounter(-1) : undefined;
+        return { saved: false, changed, saveCount: nextSaveCount };
       } else {
+        const changed = matchingRefs.size === 0;
         await setDoc(
           ref,
           stripUndefined({
@@ -433,7 +499,8 @@ export const firestoreService = {
             createdAt: new Date().toISOString(),
           })
         );
-        return true; // saved
+        const nextSaveCount = changed ? await updateItemSaveCounter(1) : undefined;
+        return { saved: true, changed, saveCount: nextSaveCount };
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `saved_items/${savedId}`);
@@ -452,6 +519,7 @@ export const firestoreService = {
     const fullItem = stripUndefined({
       ...item,
       id: itemId,
+      saveCount: typeof item.saveCount === 'number' ? Math.max(0, Math.floor(item.saveCount)) : 0,
       createdAt,
       ...(expiresAt ? { expiresAt } : {}),
     }) as MenuItem;
@@ -506,6 +574,7 @@ export const firestoreService = {
     const fullShop = stripUndefined({
       ...shop,
       id: shopId,
+      followerCount: typeof shop.followerCount === 'number' ? Math.max(0, Math.floor(shop.followerCount)) : 0,
       ownerEmail: shop.ownerEmail ? normalizeEmail(shop.ownerEmail) : shop.ownerEmail,
       createdAt: shop.createdAt || new Date().toISOString(),
     }) as Shop;
@@ -653,7 +722,12 @@ export const firestoreService = {
       const snap = await getDocs(q);
       const rawList: MenuItem[] = [];
       snap.forEach((docSnap) => {
-        rawList.push(docSnap.data() as MenuItem);
+        const data = docSnap.data() as MenuItem;
+        rawList.push(
+          typeof data.saveCount === 'number'
+            ? { ...data, saveCount: Math.max(0, Math.floor(data.saveCount)) }
+            : { ...data, saveCount: undefined }
+        );
       });
       const { active, expired } = partitionWeeklyMenuItems(rawList);
       if (expired.length > 0) {
@@ -685,7 +759,12 @@ export const firestoreService = {
       const snap = await getDocs(collection(db, 'menu_items'));
       const rawList: MenuItem[] = [];
       snap.forEach((docSnap) => {
-        rawList.push(docSnap.data() as MenuItem);
+        const data = docSnap.data() as MenuItem;
+        rawList.push(
+          typeof data.saveCount === 'number'
+            ? { ...data, saveCount: Math.max(0, Math.floor(data.saveCount)) }
+            : { ...data, saveCount: undefined }
+        );
       });
       const { active, expired } = partitionWeeklyMenuItems(rawList);
       if (expired.length > 0) {

@@ -284,12 +284,32 @@ export const MenuCard: React.FC<MenuCardProps> = React.memo(({
           )}
         </div>
 
-        {/* Bottom card action: Visit Shop & Order Link (NO direct contact on items!) */}
-        <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between text-xs">
-          <span className="text-[10px] text-stone-400 dark:text-stone-500 font-medium">
-            Tap for Details
-          </span>
-          <span className="text-amber-700 dark:text-amber-400 font-semibold text-[11px] flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+        {/* Bottom card action: Save Count & Contact Shop */}
+        <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 text-xs">
+          {(() => {
+            const count =
+              typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
+                ? Math.max(0, Math.floor(item.saveCount))
+                : item.isSaved
+                ? 1
+                : 0;
+            return (
+              <span
+                data-testid={`menu-card-save-count-${item.id}`}
+                title={`${count} ${count === 1 ? 'user saved' : 'users saved'}`}
+                className={`inline-flex items-center gap-1 text-[11px] font-medium tabular-nums ${
+                  item.isSaved
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-stone-500 dark:text-stone-400'
+                }`}
+              >
+                <Bookmark className={`w-3 h-3 shrink-0 ${item.isSaved ? 'fill-current' : ''}`} />
+                <span>{count}</span>
+                <span>{count === 1 ? t.saveSingular : t.saves}</span>
+              </span>
+            );
+          })()}
+          <span className="text-amber-700 dark:text-amber-400 font-semibold text-[11px] flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform shrink-0">
             <span>{t.contactShop}</span>
             <ArrowRight className="w-3 h-3" />
           </span>

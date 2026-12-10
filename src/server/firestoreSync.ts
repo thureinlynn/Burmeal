@@ -170,7 +170,8 @@ export async function syncFollowToFirestore(
   customerId: string,
   shopId: string,
   isFollowed: boolean,
-  customerEmail?: string
+  customerEmail?: string,
+  countUpdate?: { delta: number; sqliteFollowerCount?: number }
 ) {
   try {
     const followId = `${customerId}_${shopId}`;
@@ -182,9 +183,25 @@ export async function syncFollowToFirestore(
         customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : '',
         shopId,
         createdAt: new Date().toISOString(),
-      });
+      }).catch(() => {});
     } else {
-      await deleteDoc(ref);
+      await deleteDoc(ref).catch(() => {});
+    }
+
+    if (countUpdate && countUpdate.delta !== 0) {
+      const shopRef = doc(serverDb, 'shops', shopId);
+      const shopSnap = await getDoc(shopRef).catch(() => null);
+      if (shopSnap?.exists()) {
+        const currentFsCount =
+          typeof shopSnap.data()?.followerCount === 'number'
+            ? Math.max(0, Math.floor(shopSnap.data()!.followerCount))
+            : 0;
+        const nextCount =
+          countUpdate.delta > 0
+            ? Math.max(countUpdate.sqliteFollowerCount ?? 0, currentFsCount + countUpdate.delta)
+            : Math.max(0, currentFsCount + countUpdate.delta);
+        await setDoc(shopRef, { followerCount: nextCount }, { merge: true }).catch(() => {});
+      }
     }
   } catch (err) {
     console.warn('syncFollowToFirestore error:', err);
@@ -195,7 +212,8 @@ export async function syncSavedItemToFirestore(
   customerId: string,
   itemId: string,
   isSaved: boolean,
-  customerEmail?: string
+  customerEmail?: string,
+  countUpdate?: { delta: number; sqliteSaveCount?: number }
 ) {
   try {
     const savedId = `${customerId}_${itemId}`;
@@ -207,9 +225,41 @@ export async function syncSavedItemToFirestore(
         customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : '',
         itemId,
         createdAt: new Date().toISOString(),
-      });
+      }).catch(() => {});
     } else {
-      await deleteDoc(ref);
+      await deleteDoc(ref).catch(() => {});
+    }
+
+    if (countUpdate && countUpdate.delta !== 0) {
+      const menuItemRef = doc(serverDb, 'menu_items', itemId);
+      const legacyItemRef = doc(serverDb, 'items', itemId);
+      const [primarySnap, legacySnap] = await Promise.all([
+        getDoc(menuItemRef).catch(() => null),
+        getDoc(legacyItemRef).catch(() => null),
+      ]);
+      const activeSnap = primarySnap?.exists()
+        ? primarySnap
+        : legacySnap?.exists()
+        ? legacySnap
+        : null;
+      if (activeSnap) {
+        const currentFsCount =
+          typeof activeSnap.data()?.saveCount === 'number'
+            ? Math.max(0, Math.floor(activeSnap.data()!.saveCount))
+            : 0;
+        const nextCount =
+          countUpdate.delta > 0
+            ? Math.max(countUpdate.sqliteSaveCount ?? 0, currentFsCount + countUpdate.delta)
+            : Math.max(0, currentFsCount + countUpdate.delta);
+        await Promise.all([
+          primarySnap?.exists()
+            ? setDoc(menuItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {})
+            : Promise.resolve(),
+          legacySnap?.exists()
+            ? setDoc(legacyItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {})
+            : Promise.resolve(),
+        ]);
+      }
     }
   } catch (err) {
     console.warn('syncSavedItemToFirestore error:', err);

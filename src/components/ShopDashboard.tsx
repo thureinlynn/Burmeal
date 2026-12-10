@@ -2121,13 +2121,14 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                     <th className="py-3 px-4">Dietary</th>
                     <th className="py-3 px-4">{menuFilter === 'GROCERY' ? 'Pack & Stock' : 'Schedule / Pack'}</th>
                     <th className="py-3 px-4">Price</th>
+                    <th className="py-3 px-4">Saves</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
                   {filteredItems.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-stone-400">
+                      <td colSpan={8} className="py-8 text-center text-stone-400">
                         {t.noDishesFound} Click "{t.addNewDish}" above to add your first menu item.
                       </td>
                     </tr>
@@ -2259,6 +2260,12 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                         </td>
                         <td className="py-3 px-4 font-bold text-stone-900 dark:text-stone-100 tabular-nums">
                           {formatPrice(item.price, shopCountry)}
+                        </td>
+                        <td className="py-3 px-4 text-stone-600 dark:text-stone-300 tabular-nums">
+                          <span className="inline-flex items-center gap-1 font-medium">
+                            <Bookmark className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <span>{Math.max(0, Math.floor(item.saveCount ?? 0))}</span>
+                          </span>
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -2426,6 +2433,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
                               .join(' · ')}
                           </span>
                         )}
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-500 dark:text-stone-400 tabular-nums">
+                          <Bookmark className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                          <span>
+                            {Math.max(0, Math.floor(item.saveCount ?? 0))}{' '}
+                            {Math.max(0, Math.floor(item.saveCount ?? 0)) === 1 ? t.saveSingular : t.saves}
+                          </span>
+                        </span>
                       </div>
 
                       {/* Action buttons */}

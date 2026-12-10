@@ -244,7 +244,14 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* User Account Badge or Sign In Button */}
             {user ? (
-              <div className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1 sm:px-2.5 sm:py-1.5 bg-white/75 dark:bg-stone-800/85 border border-white/60 dark:border-stone-700 rounded-xl shadow-2xs shrink-0">
+              <button
+                type="button"
+                data-testid="navbar-user-profile-btn"
+                onClick={() => onSelectTab(user.role === 'SHOP_OWNER' ? 'shop_profile' : 'profile')}
+                title={user.role === 'SHOP_OWNER' ? t.shopNavProfile : t.navProfile}
+                aria-label={`${user.name || 'Account'} — ${user.role === 'SHOP_OWNER' ? t.shopNavProfile : t.navProfile}`}
+                className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1 sm:px-2.5 sm:py-1.5 bg-white/75 hover:bg-white dark:bg-stone-800/85 dark:hover:bg-stone-800 border border-white/60 dark:border-stone-700 rounded-xl shadow-2xs transition-colors active:scale-95 cursor-pointer shrink-0"
+              >
                 <img
                   src={user.avatarUrl || 'https://api.dicebear.com/7.x/avataaars/svg?seed=user'}
                   alt={user.name}
@@ -252,10 +259,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover"
                   referrerPolicy="no-referrer"
                 />
-                <span className="hidden sm:inline text-xs font-semibold text-stone-900 dark:text-stone-100 truncate max-w-[100px]">
+                <span
+                  data-testid="navbar-user-display-name"
+                  className="hidden sm:inline text-xs font-semibold text-stone-900 dark:text-stone-100 truncate max-w-[110px]"
+                >
                   {user.name}
                 </span>
-              </div>
+              </button>
             ) : (
               <button
                 type="button"

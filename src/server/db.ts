@@ -90,8 +90,7 @@ export function initDb() {
       shop_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY (customer_id, shop_id),
-      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
+      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS saved_items (
@@ -99,8 +98,7 @@ export function initDb() {
       item_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY (customer_id, item_id),
-      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(item_id) REFERENCES menu_items(id) ON DELETE CASCADE
+      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS daily_special_posts (
@@ -172,6 +170,59 @@ export function initDb() {
     }
   } catch (migErr) {
     console.error('Migration error:', migErr);
+  }
+
+  // Safe migration: allow follows/saved_items to reference Firestore-only shop_id / item_id
+  try {
+    const followFks = db.prepare('PRAGMA foreign_key_list(follows)').all() as Array<{ table?: string }>;
+    if (followFks.some((fk) => fk.table === 'shops')) {
+      db.pragma('foreign_keys = OFF');
+      const tx = db.transaction(() => {
+        db.exec(`
+          CREATE TABLE follows_new (
+            customer_id TEXT NOT NULL,
+            shop_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (customer_id, shop_id),
+            FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
+          );
+          INSERT OR IGNORE INTO follows_new (customer_id, shop_id, created_at)
+          SELECT customer_id, shop_id, created_at FROM follows;
+          DROP TABLE follows;
+          ALTER TABLE follows_new RENAME TO follows;
+          CREATE INDEX IF NOT EXISTS idx_follows_shop ON follows(shop_id);
+          CREATE INDEX IF NOT EXISTS idx_follows_customer ON follows(customer_id);
+        `);
+      });
+      tx();
+      db.pragma('foreign_keys = ON');
+    }
+
+    const savedFks = db.prepare('PRAGMA foreign_key_list(saved_items)').all() as Array<{ table?: string }>;
+    if (savedFks.some((fk) => fk.table === 'menu_items')) {
+      db.pragma('foreign_keys = OFF');
+      const tx = db.transaction(() => {
+        db.exec(`
+          CREATE TABLE saved_items_new (
+            customer_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (customer_id, item_id),
+            FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
+          );
+          INSERT OR IGNORE INTO saved_items_new (customer_id, item_id, created_at)
+          SELECT customer_id, item_id, created_at FROM saved_items;
+          DROP TABLE saved_items;
+          ALTER TABLE saved_items_new RENAME TO saved_items;
+          CREATE INDEX IF NOT EXISTS idx_saved_items_customer ON saved_items(customer_id);
+        `);
+      });
+      tx();
+      db.pragma('foreign_keys = ON');
+    }
+  } catch (fkMigErr) {
+    db.pragma('foreign_keys = ON');
+    console.error('Social FK migration error:', fkMigErr);
   }
 
   // Safe migration for menu_items: expand CHECK(menu_type IN (... 'GROCERY')) & add unit_label / stock_status

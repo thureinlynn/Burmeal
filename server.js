@@ -3,6 +3,7 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import fs2 from "fs";
 import path2 from "path";
 import { createClient } from "@supabase/supabase-js";
 
@@ -392,7 +393,8 @@ import {
   getDocs,
   onSnapshot,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  increment
 } from "firebase/firestore";
 var firebaseConfig = {
   apiKey: "AIzaSyDWO3qOyvvUsQ4igX1RFpqYJwblHF5zfD0",
@@ -1619,6 +1621,46 @@ function shouldRunThrottledTask(lastRunMs, nowMs = Date.now(), minIntervalMs = C
   return nowMs - lastRunMs >= Math.max(0, minIntervalMs);
 }
 
+// src/utils/seoMetaHelpers.ts
+var CANONICAL_PUBLIC_ORIGIN = "https://burmeal.astronerd.me";
+var SHARE_LOGO_PATH = "/assets/aistudio/BurMeal_logo_d7564f40.png";
+var SAFE_HOST_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+function readFirstHeaderValue(value) {
+  if (Array.isArray(value)) {
+    return (value[0] || "").split(",")[0].trim();
+  }
+  if (typeof value === "string") {
+    return value.split(",")[0].trim();
+  }
+  return "";
+}
+function resolveRequestOrigin(headers, fallbackOrigin = CANONICAL_PUBLIC_ORIGIN) {
+  if (!headers) return fallbackOrigin;
+  const forwardedHost = readFirstHeaderValue(headers["x-forwarded-host"]);
+  const directHost = readFirstHeaderValue(headers.host);
+  const rawHost = forwardedHost || directHost;
+  if (!rawHost || !SAFE_HOST_RE.test(rawHost)) {
+    return fallbackOrigin;
+  }
+  const lowerHost = rawHost.toLowerCase();
+  if (lowerHost === "burmeal.astronerd.me" || lowerHost === "www.burmeal.astronerd.me") {
+    return CANONICAL_PUBLIC_ORIGIN;
+  }
+  const forwardedProto = readFirstHeaderValue(headers["x-forwarded-proto"]).toLowerCase();
+  const isLocal = lowerHost.startsWith("localhost") || lowerHost.startsWith("127.0.0.1") || lowerHost.startsWith("0.0.0.0");
+  const proto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : isLocal ? "http" : "https";
+  return `${proto}://${rawHost}`;
+}
+function rewriteHtmlShareMetaForOrigin(html, origin) {
+  const cleanOrigin = (origin || "").replace(/\/+$/, "");
+  if (!cleanOrigin || cleanOrigin === CANONICAL_PUBLIC_ORIGIN) {
+    return html;
+  }
+  const targetShareLogo = `${cleanOrigin}${SHARE_LOGO_PATH}`;
+  const canonicalShareLogo = `${CANONICAL_PUBLIC_ORIGIN}${SHARE_LOGO_PATH}`;
+  return html.split(canonicalShareLogo).join(targetShareLogo).split(`content="${CANONICAL_PUBLIC_ORIGIN}/"`).join(`content="${cleanOrigin}/"`);
+}
+
 // server.ts
 initDb();
 var SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://oiyejybkorjvxsispjkg.supabase.co").trim();
@@ -2189,6 +2231,35 @@ app3.post("/api/auth/logout", (req, res) => {
     db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
   }
   return res.json({ success: true });
+});
+app3.patch("/api/auth/profile", (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({ error: "Authentication required." });
+    }
+    const rawName = typeof req.body?.name === "string" ? req.body.name : "";
+    const trimmedName = rawName.trim().replace(/\s+/g, " ");
+    if (!trimmedName) {
+      return res.status(400).json({ error: "Display name cannot be empty." });
+    }
+    if (trimmedName.length < 2) {
+      return res.status(400).json({ error: "Display name must be at least 2 characters." });
+    }
+    if (trimmedName.length > 60) {
+      return res.status(400).json({ error: "Display name must be 60 characters or fewer." });
+    }
+    db.prepare("UPDATE users SET name = ? WHERE id = ?").run(trimmedName, user.id);
+    const updatedUser = {
+      ...user,
+      name: trimmedName
+    };
+    syncUserToFirestore(updatedUser);
+    return res.json({ success: true, user: updatedUser });
+  } catch (err) {
+    console.error("Update profile error:", err);
+    return res.status(500).json({ error: "Server error while updating profile." });
+  }
 });
 app3.post("/api/auth/change-password", (req, res) => {
   try {
@@ -3651,11 +3722,30 @@ async function startServer() {
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa"
     });
+    app3.use(async (req, res, next) => {
+      if (req.method !== "GET" || req.path.startsWith("/api") || req.path.startsWith("/@") || req.path.startsWith("/src/") || req.path.startsWith("/node_modules/") || req.path.startsWith("/assets/") || /\.[a-z0-9]{1,12}$/i.test(req.path)) {
+        return next();
+      }
+      try {
+        const indexPath = path2.resolve(process.cwd(), "index.html");
+        const rawHtml = fs2.readFileSync(indexPath, "utf-8");
+        const requestOrigin = resolveRequestOrigin(req.headers);
+        const withOriginMeta = rewriteHtmlShareMetaForOrigin(rawHtml, requestOrigin);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, withOriginMeta);
+        return res.status(200).set({ "Content-Type": "text/html" }).end(transformed);
+      } catch (err) {
+        return next(err);
+      }
+    });
     app3.use(vite.middlewares);
   } else {
-    app3.use(express.static(path2.resolve(process.cwd(), "dist")));
-    app3.get("*", (_req, res) => {
-      res.sendFile(path2.resolve(process.cwd(), "dist", "index.html"));
+    const distDir = path2.resolve(process.cwd(), "dist");
+    const distIndexHtml = fs2.readFileSync(path2.join(distDir, "index.html"), "utf-8");
+    app3.use(express.static(distDir, { index: false }));
+    app3.get("*", (req, res) => {
+      const requestOrigin = resolveRequestOrigin(req.headers);
+      const html = rewriteHtmlShareMetaForOrigin(distIndexHtml, requestOrigin);
+      res.status(200).set({ "Content-Type": "text/html" }).send(html);
     });
   }
   app3.listen(PORT, "0.0.0.0", () => {

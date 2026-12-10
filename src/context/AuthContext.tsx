@@ -18,6 +18,7 @@ import {
   buildNewShopForOwner,
   classifyFirebaseLoginError,
 } from '../utils/authHelpers';
+import { validateDisplayName } from '../utils/profileHelpers';
 
 interface AuthContextType {
   user: User | null;
@@ -34,6 +35,9 @@ interface AuthContextType {
     expectedRole?: 'CUSTOMER' | 'SHOP_OWNER'
   ) => Promise<{ success: boolean; error?: string; errorCode?: string }>;
   register: (data: any) => Promise<{ success: boolean; error?: string; errorCode?: string }>;
+  updateDisplayName: (
+    newName: string
+  ) => Promise<{ success: boolean; user?: User; error?: string }>;
   syncBackendSession: (
     userOverride?: User | null,
     shopOverride?: Shop | null
@@ -591,6 +595,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateDisplayName = async (
+    newName: string
+  ): Promise<{ success: boolean; user?: User; error?: string }> => {
+    const validation = validateDisplayName(newName);
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
+    }
+    if (!user) {
+      return { success: false, error: 'You must be signed in to update your display name.' };
+    }
+
+    const trimmed = validation.trimmed;
+    if (trimmed === (user.name || '').trim()) {
+      return { success: true, user };
+    }
+
+    const updatedUser: User = {
+      ...user,
+      name: trimmed,
+    };
+
+    try {
+      const fbUser = auth.currentUser;
+      if (fbUser && fbUser.uid === user.id) {
+        await updateProfile(fbUser, { displayName: trimmed });
+        await firestoreService.saveUserProfile(updatedUser);
+        void apiClient.updateProfileName(trimmed, token, {
+          user: updatedUser,
+          onSessionSynced: (synced) => {
+            if (synced.token) setToken(synced.token);
+          },
+        });
+      } else {
+        const res = await apiClient.updateProfileName(trimmed, token, {
+          user: updatedUser,
+          onSessionSynced: (synced) => {
+            if (synced.token) setToken(synced.token);
+          },
+        });
+        if (!res.success) {
+          return {
+            success: false,
+            error: res.error || 'Could not save your display name. Please try again.',
+          };
+        }
+        await firestoreService.saveUserProfile(updatedUser).catch(() => {});
+      }
+
+      const activeToken = token || localStorage.getItem('burmeal_token') || '';
+      persistLocalSession(updatedUser, activeToken, shopId);
+      setUser(updatedUser);
+      return { success: true, user: updatedUser };
+    } catch (err: any) {
+      console.error('Failed to update display name:', err);
+      return {
+        success: false,
+        error: err?.message || 'Could not save your display name. Please try again.',
+      };
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -602,6 +667,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         loginWithGoogle,
         register,
+        updateDisplayName,
         syncBackendSession,
         logout,
       }}

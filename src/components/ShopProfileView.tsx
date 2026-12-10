@@ -212,6 +212,7 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
             />
             <button
               onClick={() => onFollowToggle(shop.id)}
+              data-testid="shop-profile-follow-btn"
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all shadow-md backdrop-blur ${
                 (shop as any).isFollowed
                   ? 'bg-rose-600 text-white'
@@ -255,7 +256,14 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                   {shop.country && <span className="opacity-90">({shop.country})</span>}
                 </span>
                 <span>·</span>
-                <span className="tabular-nums">{shop.followerCount || 0} {t.followers}</span>
+                {(() => {
+                  const followerCount = shop.followerCount || 0;
+                  return (
+                    <span data-testid="shop-profile-follower-count" className="tabular-nums">
+                      {followerCount} {followerCount === 1 ? t.followerSingular : t.followers}
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>

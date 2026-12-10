@@ -759,6 +759,42 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
   return res.json({ success: true });
 });
 
+// 4b. Auth: Update User Profile Display Name
+app.patch('/api/auth/profile', (req: Request, res: Response) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name : '';
+    const trimmedName = rawName.trim().replace(/\s+/g, ' ');
+    if (!trimmedName) {
+      return res.status(400).json({ error: 'Display name cannot be empty.' });
+    }
+    if (trimmedName.length < 2) {
+      return res.status(400).json({ error: 'Display name must be at least 2 characters.' });
+    }
+    if (trimmedName.length > 60) {
+      return res.status(400).json({ error: 'Display name must be 60 characters or fewer.' });
+    }
+
+    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(trimmedName, user.id);
+
+    const updatedUser = {
+      ...user,
+      name: trimmedName,
+    };
+
+    syncUserToFirestore(updatedUser);
+
+    return res.json({ success: true, user: updatedUser });
+  } catch (err) {
+    console.error('Update profile error:', err);
+    return res.status(500).json({ error: 'Server error while updating profile.' });
+  }
+});
+
 // 5. Auth: Change Password
 app.post('/api/auth/change-password', (req: Request, res: Response) => {
   try {
@@ -1491,6 +1527,23 @@ function formatMenuItems(items: any[], userId?: string) {
     savedIds = rows.map((r) => r.item_id);
   }
 
+  const itemIds = Array.from(new Set(items.map((m) => m.id).filter(Boolean)));
+  const saveCountMap = new Map<string, number>();
+  if (itemIds.length > 0) {
+    const placeholders = itemIds.map(() => '?').join(',');
+    const countRows = db
+      .prepare(
+        `SELECT item_id, COUNT(DISTINCT customer_id) as cnt
+         FROM saved_items
+         WHERE item_id IN (${placeholders})
+         GROUP BY item_id`
+      )
+      .all(...itemIds) as Array<{ item_id: string; cnt: number }>;
+    for (const row of countRows) {
+      saveCountMap.set(row.item_id, Math.max(0, Number(row.cnt) || 0));
+    }
+  }
+
   return items.map((m) => ({
     id: m.id,
     shopId: m.shop_id,
@@ -1524,6 +1577,7 @@ function formatMenuItems(items: any[], userId?: string) {
       phoneNumber: m.phone_number,
     },
     isSaved: savedIds.includes(m.id),
+    saveCount: saveCountMap.get(m.id) ?? 0,
   }));
 }
 
@@ -1996,7 +2050,7 @@ app.post('/api/menu-items/purge-expired', async (req: Request, res: Response) =>
 });
 
 // 13. Follow / Unfollow Shop
-app.post('/api/shops/:id/follow', (req: Request, res: Response) => {
+app.post('/api/shops/:id/follow', async (req: Request, res: Response) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Please log in to follow shops.' });
@@ -2020,42 +2074,38 @@ app.post('/api/shops/:id/follow', (req: Request, res: Response) => {
       );
     }
 
-    // Ensure shop exists in SQLite shops table
-    const existingShop = db.prepare('SELECT 1 FROM shops WHERE id = ?').get(shopId);
-    if (!existingShop) {
-      db.prepare(`
-        INSERT OR IGNORE INTO shops (id, owner_id, name, bio, cover_image, avatar_image, status, cuisine_type, location_area, is_open, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+    const desiredState = typeof req.body?.desiredState === 'boolean' ? req.body.desiredState : undefined;
+    const skipFirestoreCounterSync = req.body?.skipFirestoreCounterSync === true;
+    const existing = db.prepare('SELECT 1 FROM follows WHERE customer_id = ? AND shop_id = ?').get(user.id, shopId);
+    const nextFollowed = desiredState !== undefined ? desiredState : !existing;
+    const didChange = (!nextFollowed && Boolean(existing)) || (nextFollowed && !existing);
+
+    if (!nextFollowed) {
+      db.prepare('DELETE FROM follows WHERE customer_id = ? AND shop_id = ?').run(user.id, shopId);
+    } else if (!existing) {
+      db.prepare('INSERT INTO follows (customer_id, shop_id, created_at) VALUES (?, ?, ?)').run(
+        user.id,
         shopId,
-        'usr_placeholder',
-        'Shop ' + shopId,
-        'Local food shop',
-        'https://images.unsplash.com/photo-1543353071-10c8ba85a904?auto=format&fit=crop&w=800&q=80',
-        'https://api.dicebear.com/7.x/avataaars/svg?seed=' + shopId,
-        'APPROVED',
-        'Burmese',
-        'Yangon',
-        1,
         new Date().toISOString()
       );
     }
 
-    const desiredState = typeof req.body?.desiredState === 'boolean' ? req.body.desiredState : undefined;
-    const existing = db.prepare('SELECT 1 FROM follows WHERE customer_id = ? AND shop_id = ?').get(user.id, shopId);
-    const nextFollowed = desiredState !== undefined ? desiredState : !existing;
+    const countRow = db
+      .prepare('SELECT COUNT(DISTINCT customer_id) as cnt FROM follows WHERE shop_id = ?')
+      .get(shopId) as { cnt: number } | undefined;
+    const followerCount = Math.max(0, Number(countRow?.cnt) || 0);
 
-    if (!nextFollowed) {
-      db.prepare('DELETE FROM follows WHERE customer_id = ? AND shop_id = ?').run(user.id, shopId);
-      syncFollowToFirestore(user.id, shopId, false, user.email);
-      return res.json({ followed: false });
-    } else {
-      if (!existing) {
-        db.prepare('INSERT INTO follows (customer_id, shop_id, created_at) VALUES (?, ?, ?)').run(user.id, shopId, new Date().toISOString());
-      }
-      syncFollowToFirestore(user.id, shopId, true, user.email);
-      return res.json({ followed: true });
+    if (!skipFirestoreCounterSync) {
+      await syncFollowToFirestore(
+        user.id,
+        shopId,
+        nextFollowed,
+        user.email,
+        didChange ? { delta: nextFollowed ? 1 : -1, sqliteFollowerCount: followerCount } : undefined
+      );
     }
+
+    return res.json({ followed: nextFollowed, followerCount });
   } catch (err) {
     console.error('Error toggling follow:', err);
     return res.status(500).json({ error: 'Failed to update follow state' });
@@ -2063,27 +2113,60 @@ app.post('/api/shops/:id/follow', (req: Request, res: Response) => {
 });
 
 // 14. Bookmark / Save Menu Item
-app.post('/api/menu-items/:id/save', (req: Request, res: Response) => {
+app.post('/api/menu-items/:id/save', async (req: Request, res: Response) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: 'Please log in to save items.' });
 
     const itemId = req.params.id;
+    const existingUser = db.prepare('SELECT 1 FROM users WHERE id = ?').get(user.id);
+    if (!existingUser) {
+      db.prepare(`
+        INSERT OR IGNORE INTO users (id, email, password_hash, name, role, avatar_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        user.id,
+        user.email || 'user@burmeal.app',
+        '$2b$10$dummyhashforfirebaseuserauthsincenosqlitepasswordwasprovided',
+        user.name || 'User',
+        user.role || 'CUSTOMER',
+        user.avatarUrl || '',
+        new Date().toISOString()
+      );
+    }
+
     const desiredState = typeof req.body?.desiredState === 'boolean' ? req.body.desiredState : undefined;
+    const skipFirestoreCounterSync = req.body?.skipFirestoreCounterSync === true;
     const existing = db.prepare('SELECT 1 FROM saved_items WHERE customer_id = ? AND item_id = ?').get(user.id, itemId);
     const nextSaved = desiredState !== undefined ? desiredState : !existing;
+    const didChange = (!nextSaved && Boolean(existing)) || (nextSaved && !existing);
 
     if (!nextSaved) {
       db.prepare('DELETE FROM saved_items WHERE customer_id = ? AND item_id = ?').run(user.id, itemId);
-      syncSavedItemToFirestore(user.id, itemId, false, user.email);
-      return res.json({ saved: false });
-    } else {
-      if (!existing) {
-        db.prepare('INSERT INTO saved_items (customer_id, item_id, created_at) VALUES (?, ?, ?)').run(user.id, itemId, new Date().toISOString());
-      }
-      syncSavedItemToFirestore(user.id, itemId, true, user.email);
-      return res.json({ saved: true });
+    } else if (!existing) {
+      db.prepare('INSERT INTO saved_items (customer_id, item_id, created_at) VALUES (?, ?, ?)').run(
+        user.id,
+        itemId,
+        new Date().toISOString()
+      );
     }
+
+    const countRow = db
+      .prepare('SELECT COUNT(DISTINCT customer_id) as cnt FROM saved_items WHERE item_id = ?')
+      .get(itemId) as { cnt: number } | undefined;
+    const saveCount = Math.max(0, Number(countRow?.cnt) || 0);
+
+    if (!skipFirestoreCounterSync) {
+      await syncSavedItemToFirestore(
+        user.id,
+        itemId,
+        nextSaved,
+        user.email,
+        didChange ? { delta: nextSaved ? 1 : -1, sqliteSaveCount: saveCount } : undefined
+      );
+    }
+
+    return res.json({ saved: nextSaved, saveCount });
   } catch (err) {
     console.error('Error toggling save:', err);
     return res.status(500).json({ error: 'Failed to save item' });
@@ -2112,6 +2195,29 @@ app.get('/api/saved-items', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Error fetching saved items:', err);
     return res.status(500).json({ error: 'Failed to fetch saved items' });
+  }
+});
+
+// 15b. Raw Followed Shop IDs & Saved Item IDs (works for both SQLite and Firestore-origin IDs)
+app.get('/api/user/social-ids', (req: Request, res: Response) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+    const followRows = db
+      .prepare('SELECT shop_id FROM follows WHERE customer_id = ? ORDER BY created_at DESC')
+      .all(user.id) as Array<{ shop_id: string }>;
+    const savedRows = db
+      .prepare('SELECT item_id FROM saved_items WHERE customer_id = ? ORDER BY created_at DESC')
+      .all(user.id) as Array<{ item_id: string }>;
+
+    return res.json({
+      followedShopIds: followRows.map((r) => r.shop_id).filter(Boolean),
+      savedItemIds: savedRows.map((r) => r.item_id).filter(Boolean),
+    });
+  } catch (err) {
+    console.error('Error fetching social IDs:', err);
+    return res.status(500).json({ error: 'Failed to fetch user social IDs' });
   }
 });
 

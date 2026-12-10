@@ -354,6 +354,33 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
               )}
               <span aria-hidden="true">·</span>
               <span>{item.category}</span>
+              <span aria-hidden="true">·</span>
+              <span
+                data-testid="item-detail-save-count"
+                className="inline-flex items-center gap-1 font-medium text-stone-600 dark:text-stone-300 tabular-nums"
+              >
+                <Bookmark
+                  className={`w-3 h-3 shrink-0 ${
+                    item.isSaved ? 'fill-current text-amber-600 dark:text-amber-400' : ''
+                  }`}
+                />
+                <span>
+                  {typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
+                    ? Math.max(0, Math.floor(item.saveCount))
+                    : item.isSaved
+                    ? 1
+                    : 0}
+                </span>
+                <span>
+                  {(typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
+                    ? Math.max(0, Math.floor(item.saveCount))
+                    : item.isSaved
+                    ? 1
+                    : 0) === 1
+                    ? t.saveSingular
+                    : t.saves}
+                </span>
+              </span>
             </div>
 
             <h2 className="text-xl font-bold font-display text-stone-900 dark:text-stone-100">{item.title}</h2>
@@ -440,6 +467,15 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({
           >
             <Bookmark className={`w-4 h-4 ${item.isSaved ? 'fill-current text-amber-600 dark:text-amber-400' : ''}`} />
             <span>{item.isSaved ? t.saved : t.saveItem}</span>
+            <span className="text-[11px] opacity-75 tabular-nums">
+              (
+              {typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
+                ? Math.max(0, Math.floor(item.saveCount))
+                : item.isSaved
+                ? 1
+                : 0}
+              )
+            </span>
           </button>
 
           <ShareButton

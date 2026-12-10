@@ -18,6 +18,18 @@ export function mergeUniqueIds(...lists: Array<Iterable<string> | undefined | nu
   return Array.from(seen);
 }
 
+export function normalizeNonNegativeCount(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.max(0, Math.floor(value));
+  }
+  return Math.max(0, Math.floor(fallback));
+}
+
+export function applyCountDelta(currentCount: unknown, delta: number): number {
+  const base = normalizeNonNegativeCount(currentCount, 0);
+  return Math.max(0, base + Math.trunc(delta));
+}
+
 export function mergeUniqueShops(...shopLists: Array<Shop[] | undefined | null>): Shop[] {
   const map = new Map<string, Shop>();
   for (const list of shopLists) {
@@ -32,8 +44,8 @@ export function mergeUniqueShops(...shopLists: Array<Shop[] | undefined | null>)
               ...prev,
               ...shop,
               followerCount:
-                typeof shop.followerCount === 'number'
-                  ? shop.followerCount
+                typeof shop.followerCount === 'number' && Number.isFinite(shop.followerCount)
+                  ? Math.max(0, Math.floor(shop.followerCount))
                   : prev.followerCount,
               isPremium: Boolean(prev.isPremium || shop.isPremium),
             }
@@ -51,10 +63,62 @@ export function mergeUniqueMenuItems(...itemLists: Array<MenuItem[] | undefined 
     for (const item of list) {
       if (!item?.id) continue;
       const prev = map.get(item.id);
-      map.set(item.id, prev ? { ...prev, ...item } : item);
+      map.set(
+        item.id,
+        prev
+          ? {
+              ...prev,
+              ...item,
+              saveCount:
+                typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
+                  ? Math.max(0, Math.floor(item.saveCount))
+                  : prev.saveCount,
+            }
+          : item
+      );
     }
   }
   return Array.from(map.values());
+}
+
+export function applyFollowDeltaToShops(
+  shops: Shop[],
+  shopId: string,
+  nextFollowed: boolean,
+  authoritativeCount?: number
+): Shop[] {
+  return shops.map((s) =>
+    s.id === shopId
+      ? {
+          ...s,
+          isFollowed: nextFollowed,
+          followerCount:
+            typeof authoritativeCount === 'number' && Number.isFinite(authoritativeCount)
+              ? normalizeNonNegativeCount(authoritativeCount, 0)
+              : applyCountDelta(s.followerCount, nextFollowed ? 1 : -1),
+        }
+      : s
+  );
+}
+
+export function applySaveDeltaToMenuItems(
+  items: MenuItem[],
+  itemId: string,
+  nextSaved: boolean,
+  authoritativeCount?: number
+): MenuItem[] {
+  return items.map((item) =>
+    item.id === itemId
+      ? {
+          ...item,
+          isSaved: nextSaved,
+          saveCount:
+            typeof authoritativeCount === 'number' && Number.isFinite(authoritativeCount)
+              ? normalizeNonNegativeCount(authoritativeCount, 0)
+              : applyCountDelta(item.saveCount, nextSaved ? 1 : -1),
+        }
+      : item
+  );
 }
 
 export function applyFollowStateToShops(shops: Shop[], followedIds: Set<string>): Shop[] {

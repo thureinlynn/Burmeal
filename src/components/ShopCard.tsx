@@ -69,18 +69,29 @@ export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, knownShops,
           }}
           className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-150"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
 
 
 
-        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white text-xs">
-          <div className="flex items-center gap-1.5 truncate">
+        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+          <div className="flex items-center gap-1.5 min-w-0 truncate">
             <span className="text-sm shrink-0">{countryFlag}</span>
             <span className="truncate font-medium">{shop.city || shop.locationArea}</span>
           </div>
-          <span className="text-stone-200 font-medium shrink-0 tabular-nums">
-            {shop.itemCount || 0} {t.dishes}
-          </span>
+          <div className="flex items-center gap-1.5 text-stone-100 font-medium shrink-0 tabular-nums">
+            {(() => {
+              const followerCount = shop.followerCount || 0;
+              return (
+                <span data-testid={`shop-card-follower-count-${shop.id}`}>
+                  {followerCount} {followerCount === 1 ? t.followerSingular : t.followers}
+                </span>
+              );
+            })()}
+            <span aria-hidden="true">·</span>
+            <span>
+              {shop.itemCount || 0} {t.dishes}
+            </span>
+          </div>
         </div>
       </div>
 

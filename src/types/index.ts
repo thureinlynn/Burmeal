@@ -80,6 +80,7 @@ export interface MenuItem {
   createdAt: string;
   expiresAt?: string;
   isSaved?: boolean;
+  saveCount?: number;
   contactLinks?: {
     whatsappPhone?: string;
     viberPhone?: string;

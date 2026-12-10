@@ -7,6 +7,7 @@ import { MenuItem, Shop, MenuType, DailySpecialPost } from './types';
 import { apiClient } from './services/apiClient';
 import { firestoreService } from './services/firestoreService';
 import {
+  auth,
   setFirebaseAnalyticsConsent,
   setFirebaseAnalyticsUser,
   trackFirebaseAnalyticsEvent,
@@ -28,6 +29,10 @@ import {
   mergeUniqueIds,
   mergeUniqueShops,
   mergeUniqueMenuItems,
+  applyCountDelta,
+  applyFollowDeltaToShops,
+  applySaveDeltaToMenuItems,
+  normalizeNonNegativeCount,
   isShopOpenForPublic,
   buildDisplayedShops,
   buildDisplayedMenuItems,
@@ -71,6 +76,12 @@ import { ShopCard } from './components/ShopCard';
 import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanner';
 import { CookieConsentPopup } from './components/CookieConsentPopup';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
+import type { ProfileSubView } from './components/CustomerProfile';
+import {
+  ProfileActivityEntry,
+  loadProfileActivities,
+  recordProfileActivity,
+} from './utils/profileHelpers';
 
 const FollowedShopRow = lazyWithRetry(() =>
   import('./components/FollowedShopRow').then((m) => ({ default: m.FollowedShopRow }))
@@ -138,6 +149,7 @@ export default function App() {
 
   // Navigation State: 'feed' | 'following' | 'shops' | 'shop_detail' | 'saved' | 'profile' | 'shop_overview' | 'shop_menus' | 'shop_profile' | 'admin' | 'settings'
   const [currentTab, setCurrentTab] = useState<string>('feed');
+  const [profileSubView, setProfileSubView] = useState<ProfileSubView>('overview');
   const [selectedShopId, setSelectedShopId] = useState<string | null>(null);
   const [selectedItemForDetail, setSelectedItemForDetail] = useState<MenuItem | null>(null);
   const [lightboxImage, setLightboxImage] = useState<LightboxImageData | null>(null);
@@ -163,6 +175,7 @@ export default function App() {
   const [backendSavedIds, setBackendSavedIds] = useState<string[]>([]);
   const [followingViewMode, setFollowingViewMode] = useState<'SHOPS' | 'DISHES'>('SHOPS');
   const [savedItems, setSavedItems] = useState<MenuItem[]>([]);
+  const [profileActivities, setProfileActivities] = useState<ProfileActivityEntry[]>([]);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Dedicated Owner Shop & Menu state (never filtered out by consumer region)
@@ -660,9 +673,11 @@ export default function App() {
       return;
     }
     try {
-      const backendSaved = token ? await apiClient.getSavedItems(token) : [];
+      const [backendSaved, socialIds] = token
+        ? await Promise.all([apiClient.getSavedItems(token), apiClient.getUserSocialIds(token)])
+        : [[], { followedShopIds: [], savedItemIds: [] }];
       setSavedItems(backendSaved);
-      setBackendSavedIds(backendSaved.map((i) => i.id));
+      setBackendSavedIds(mergeUniqueIds(socialIds.savedItemIds, backendSaved.map((i) => i.id)));
       if (includeGlobalCatalog) {
         const allItemsRes = await apiClient.getMenuItems({}, token);
         if (allItemsRes?.items) {
@@ -680,8 +695,13 @@ export default function App() {
       return;
     }
     try {
-      const backendFollowed = token ? await apiClient.getShops({ followedOnly: true }, token) : [];
-      setBackendFollowedIds(backendFollowed.map((s) => s.id));
+      const [backendFollowed, socialIds] = token
+        ? await Promise.all([
+            apiClient.getShops({ followedOnly: true }, token),
+            apiClient.getUserSocialIds(token),
+          ])
+        : [[], { followedShopIds: [], savedItemIds: [] }];
+      setBackendFollowedIds(mergeUniqueIds(socialIds.followedShopIds, backendFollowed.map((s) => s.id)));
       if (includeGlobalCatalog) {
         const [allShops, allSpecials] = await Promise.all([
           apiClient.getShops(null, token),
@@ -756,6 +776,9 @@ export default function App() {
     if (isSignedIn) {
       void loadFollowedShops();
       void loadSavedItems();
+      setProfileActivities(
+        loadProfileActivities(typeof window !== 'undefined' ? window.localStorage : null, user?.id)
+      );
     } else {
       setBackendFollowedIds([]);
       setBackendSavedIds([]);
@@ -763,6 +786,8 @@ export default function App() {
       setAllBackendItemsCache([]);
       setAllBackendSpecialsCache([]);
       setSavedItems([]);
+      setProfileActivities([]);
+      setProfileSubView('overview');
     }
   }, [token, user?.id]);
 
@@ -772,10 +797,17 @@ export default function App() {
       void loadFollowedShops(true);
     } else if (currentTab === 'saved' && allBackendItemsCache.length === 0) {
       void loadSavedItems(true);
+    } else if (currentTab === 'profile') {
+      if (allBackendShopsCache.length === 0) {
+        void loadFollowedShops(true);
+      }
+      if (allBackendItemsCache.length === 0) {
+        void loadSavedItems(true);
+      }
     }
   }, [isSignedIn, currentTab, token]);
 
-  // Handle follow toggle (optimistic UI + non-blocking sync to Firestore & backend SQLite)
+  // Handle follow toggle (optimistic UI + race-free sync to Firestore & backend SQLite)
   const handleToggleFollow = useCallback(
     async (targetShopId: string) => {
       if (!isSignedIn) {
@@ -787,21 +819,91 @@ export default function App() {
       const updateIds = (prev: string[]) =>
         nextFollowed ? mergeUniqueIds(prev, [targetShopId]) : prev.filter((id) => id !== targetShopId);
 
+      const targetShop = allKnownShopsRef.current.find((s) => s.id === targetShopId);
+      const optimisticFollowerCount = applyCountDelta(targetShop?.followerCount, nextFollowed ? 1 : -1);
+
       setFirestoreFollowedIds(updateIds);
       setBackendFollowedIds(updateIds);
+      setShops((prev) =>
+        applyFollowDeltaToShops(prev, targetShopId, nextFollowed, optimisticFollowerCount)
+      );
+      setFirestoreShopsCache((prev) =>
+        applyFollowDeltaToShops(prev, targetShopId, nextFollowed, optimisticFollowerCount)
+      );
+      setAllBackendShopsCache((prev) =>
+        applyFollowDeltaToShops(prev, targetShopId, nextFollowed, optimisticFollowerCount)
+      );
+      setOwnerShop((prev) =>
+        prev && prev.id === targetShopId
+          ? { ...prev, isFollowed: nextFollowed, followerCount: optimisticFollowerCount }
+          : prev
+      );
+
+      if (user?.id) {
+        setProfileActivities(
+          recordProfileActivity(
+            typeof window !== 'undefined' ? window.localStorage : null,
+            user.id,
+            {
+              type: nextFollowed ? 'followed_shop' : 'unfollowed_shop',
+              label: nextFollowed
+                ? `Followed ${targetShop?.name || 'a kitchen'}`
+                : `Unfollowed ${targetShop?.name || 'a kitchen'}`,
+              sublabel: targetShop?.locationArea || targetShop?.city || undefined,
+              targetId: targetShopId,
+            }
+          )
+        );
+      }
 
       try {
-        await Promise.all([
-          user?.id
-            ? firestoreService.toggleFollow(user.id, targetShopId, user.email, nextFollowed).catch((fbErr) => {
-                console.warn('Firestore follow sync notice:', fbErr);
-                return nextFollowed;
-              })
-            : Promise.resolve(nextFollowed),
-          token
-            ? apiClient.toggleFollow(targetShopId, token, nextFollowed).catch(() => nextFollowed)
-            : Promise.resolve(nextFollowed),
-        ]);
+        let firestoreChanged = false;
+        let resolvedFollowerCount: number | undefined;
+
+        if (user?.id && auth.currentUser) {
+          const fsRes = await firestoreService
+            .toggleFollow(user.id, targetShopId, user.email, nextFollowed)
+            .catch((fbErr) => {
+              console.warn('Firestore follow sync notice:', fbErr);
+              return null;
+            });
+          if (fsRes) {
+            firestoreChanged = fsRes.changed;
+            if (typeof fsRes.followerCount === 'number') {
+              resolvedFollowerCount = fsRes.followerCount;
+            }
+          }
+        }
+
+        if (token) {
+          const apiRes = await apiClient
+            .toggleFollow(targetShopId, token, nextFollowed, {
+              skipFirestoreCounterSync: firestoreChanged,
+            })
+            .catch(() => null);
+          if (resolvedFollowerCount === undefined && typeof apiRes?.followerCount === 'number') {
+            resolvedFollowerCount = Math.max(apiRes.followerCount, optimisticFollowerCount);
+          }
+        }
+
+        if (typeof resolvedFollowerCount === 'number') {
+          const authoritativeCount = normalizeNonNegativeCount(resolvedFollowerCount, optimisticFollowerCount);
+          setShops((prev) =>
+            applyFollowDeltaToShops(prev, targetShopId, nextFollowed, authoritativeCount)
+          );
+          setFirestoreShopsCache((prev) =>
+            applyFollowDeltaToShops(prev, targetShopId, nextFollowed, authoritativeCount)
+          );
+          setAllBackendShopsCache((prev) =>
+            applyFollowDeltaToShops(prev, targetShopId, nextFollowed, authoritativeCount)
+          );
+          setOwnerShop((prev) =>
+            prev && prev.id === targetShopId
+              ? { ...prev, isFollowed: nextFollowed, followerCount: authoritativeCount }
+              : prev
+          );
+        }
+
         Promise.all([loadShops(), loadFollowedShops()]).catch((syncErr) => {
           console.warn('Background shop follow refresh notice:', syncErr);
         });
@@ -812,7 +914,7 @@ export default function App() {
     [isSignedIn, user?.id, user?.email, token]
   );
 
-  // Handle save bookmark toggle (optimistic UI + sync to Firestore & backend SQLite)
+  // Handle save bookmark toggle (optimistic UI + race-free sync to Firestore & backend SQLite)
   const handleToggleSave = useCallback(
     async (item: MenuItem) => {
       if (!isSignedIn) {
@@ -824,29 +926,105 @@ export default function App() {
       const updateIds = (prev: string[]) =>
         nextSaved ? mergeUniqueIds(prev, [item.id]) : prev.filter((id) => id !== item.id);
 
+      const knownItem = allKnownItemsRef.current.find((i) => i.id === item.id) || item;
+      const optimisticSaveCount = applyCountDelta(knownItem.saveCount, nextSaved ? 1 : -1);
+
       setFirestoreSavedIds(updateIds);
       setBackendSavedIds(updateIds);
-      setMenuItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, isSaved: nextSaved } : i)));
+      setMenuItems((prev) =>
+        applySaveDeltaToMenuItems(prev, item.id, nextSaved, optimisticSaveCount)
+      );
+      setFirestoreItemsCache((prev) =>
+        applySaveDeltaToMenuItems(prev, item.id, nextSaved, optimisticSaveCount)
+      );
+      setAllBackendItemsCache((prev) =>
+        applySaveDeltaToMenuItems(prev, item.id, nextSaved, optimisticSaveCount)
+      );
+      setSavedItems((prev) =>
+        applySaveDeltaToMenuItems(prev, item.id, nextSaved, optimisticSaveCount)
+      );
+      setOwnerMenuItems((prev) =>
+        applySaveDeltaToMenuItems(prev, item.id, nextSaved, optimisticSaveCount)
+      );
       setSelectedItemForDetail((prev) =>
         prev && prev.id === item.id
           ? {
               ...prev,
               isSaved: nextSaved,
+              saveCount: optimisticSaveCount,
             }
           : prev
       );
+      if (user?.id) {
+        setProfileActivities(
+          recordProfileActivity(
+            typeof window !== 'undefined' ? window.localStorage : null,
+            user.id,
+            {
+              type: nextSaved ? 'saved_item' : 'unsaved_item',
+              label: nextSaved ? `Saved ${item.title}` : `Removed ${item.title}`,
+              sublabel: item.shopName || undefined,
+              targetId: item.id,
+            }
+          )
+        );
+      }
 
       try {
-        await Promise.all([
-          user?.id
-            ? firestoreService.toggleSaveItem(user.id, item.id, user.email, nextSaved).catch((fbErr) => {
-                console.warn('Firestore save sync notice:', fbErr);
-                return nextSaved;
-              })
-            : Promise.resolve(nextSaved),
-          token ? apiClient.toggleSave(item.id, token, nextSaved).catch(() => nextSaved) : Promise.resolve(nextSaved),
-        ]);
-        if (currentTabRef.current === 'saved') {
+        let firestoreChanged = false;
+        let resolvedSaveCount: number | undefined;
+
+        if (user?.id && auth.currentUser) {
+          const fsRes = await firestoreService
+            .toggleSaveItem(user.id, item.id, user.email, nextSaved)
+            .catch((fbErr) => {
+              console.warn('Firestore save sync notice:', fbErr);
+              return null;
+            });
+          if (fsRes) {
+            firestoreChanged = fsRes.changed;
+            if (typeof fsRes.saveCount === 'number') {
+              resolvedSaveCount = fsRes.saveCount;
+            }
+          }
+        }
+
+        if (token) {
+          const apiRes = await apiClient
+            .toggleSave(item.id, token, nextSaved, {
+              skipFirestoreCounterSync: firestoreChanged,
+            })
+            .catch(() => null);
+          if (resolvedSaveCount === undefined && typeof apiRes?.saveCount === 'number') {
+            resolvedSaveCount = Math.max(apiRes.saveCount, optimisticSaveCount);
+          }
+        }
+
+        if (typeof resolvedSaveCount === 'number') {
+          const authoritativeSaveCount = normalizeNonNegativeCount(resolvedSaveCount, optimisticSaveCount);
+          setMenuItems((prev) =>
+            applySaveDeltaToMenuItems(prev, item.id, nextSaved, authoritativeSaveCount)
+          );
+          setFirestoreItemsCache((prev) =>
+            applySaveDeltaToMenuItems(prev, item.id, nextSaved, authoritativeSaveCount)
+          );
+          setAllBackendItemsCache((prev) =>
+            applySaveDeltaToMenuItems(prev, item.id, nextSaved, authoritativeSaveCount)
+          );
+          setSavedItems((prev) =>
+            applySaveDeltaToMenuItems(prev, item.id, nextSaved, authoritativeSaveCount)
+          );
+          setOwnerMenuItems((prev) =>
+            applySaveDeltaToMenuItems(prev, item.id, nextSaved, authoritativeSaveCount)
+          );
+          setSelectedItemForDetail((prev) =>
+            prev && prev.id === item.id
+              ? { ...prev, isSaved: nextSaved, saveCount: authoritativeSaveCount }
+              : prev
+          );
+        }
+
+        if (currentTabRef.current === 'saved' || currentTabRef.current === 'profile') {
           loadSavedItems().catch(() => {});
         }
       } catch (err) {
@@ -874,6 +1052,9 @@ export default function App() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     if (tab === 'feed') {
       setFeedSortSeed(createFeedSortSeed());
+    }
+    if (tab === 'profile' || tab !== 'shop_detail') {
+      setProfileSubView('overview');
     }
     setSelectedShopId(null);
     setCurrentTab(tab);
@@ -908,11 +1089,7 @@ export default function App() {
           apiClient.getShop(shopId, token).catch(() => null),
         ]);
         if (fsShop && apiShop) {
-          resolvedShop = {
-            ...apiShop,
-            ...fsShop,
-            isPremium: Boolean(apiShop.isPremium || fsShop.isPremium),
-          };
+          resolvedShop = mergeUniqueShops([apiShop], [fsShop])[0] || fsShop;
         } else {
           resolvedShop = fsShop || apiShop;
         }
@@ -963,17 +1140,8 @@ export default function App() {
           firestoreService.getDailySpecialPostsByShopId(finalShop.id).catch(() => []),
           apiClient.getDailySpecialPosts({ shopId: finalShop.id }, token).catch(() => []),
         ]);
-        const mergedMap = new Map<string, MenuItem>();
-        for (const item of fsItems) {
-          mergedMap.set(item.id, item);
-        }
-        for (const item of apiRes?.items || []) {
-          if (!mergedMap.has(item.id)) {
-            mergedMap.set(item.id, item);
-          }
-        }
         const { active: activeOwnerItems, expired: expiredOwnerItems } = partitionWeeklyMenuItems(
-          Array.from(mergedMap.values())
+          mergeUniqueMenuItems(apiRes?.items || [], fsItems)
         );
         if (expiredOwnerItems.length > 0) {
           const expiredTargets = expiredOwnerItems.flatMap((m) => collectMenuItemMediaTargets(m));
@@ -1795,14 +1963,14 @@ export default function App() {
       if (!validShopTabs.includes(currentTab)) {
         setCurrentTab('shop_overview');
       }
-    } else if (!user) {
-      const authOnlyTabs = ['shop_overview', 'shop_menus', 'shop_profile', 'shop_settings', 'admin', 'profile'];
+    } else if (!user && !isAuthLoading) {
+      const authOnlyTabs = ['shop_overview', 'shop_menus', 'shop_profile', 'shop_settings', 'admin'];
       if (authOnlyTabs.includes(currentTab)) {
         setSelectedShopId(null);
         setCurrentTab('feed');
       }
     }
-  }, [user, user?.role, currentTab, shareResolutionTick]);
+  }, [user, user?.role, isAuthLoading, currentTab, shareResolutionTick]);
 
   const hasNavigatedRef = useRef(false);
 
@@ -1983,7 +2151,7 @@ export default function App() {
       return;
     }
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-  }, [selectedShopId, currentTab]);
+  }, [selectedShopId, currentTab, profileSubView]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FCF8F2] dark:bg-[#13100E] bg-[image:radial-gradient(ellipse_68%_46%_at_10%_0%,rgba(251,191,36,0.16),transparent_68%),radial-gradient(ellipse_60%_44%_at_92%_4%,rgba(249,115,22,0.13),transparent_70%),radial-gradient(ellipse_52%_42%_at_84%_52%,rgba(239,68,68,0.06),transparent_72%),radial-gradient(ellipse_58%_45%_at_14%_88%,rgba(245,158,11,0.09),transparent_72%)] dark:bg-[image:radial-gradient(ellipse_68%_46%_at_12%_0%,rgba(217,119,6,0.16),transparent_70%),radial-gradient(ellipse_58%_44%_at_90%_6%,rgba(185,28,28,0.12),transparent_72%),radial-gradient(ellipse_60%_45%_at_22%_92%,rgba(180,83,9,0.10),transparent_74%)] bg-no-repeat text-stone-900 dark:text-stone-100 pb-20 md:pb-8">
@@ -2648,7 +2816,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= VIEW 4: TAB 4 (CUSTOMER PROFILE) ================= */}
+        {/* ================= VIEW 4: TAB 4 (CUSTOMER PROFILE + SUB-VIEWS) ================= */}
         {currentTab === 'profile' && !selectedShopId && (
           <Suspense
             fallback={
@@ -2660,8 +2828,33 @@ export default function App() {
             <CustomerProfile
               user={user}
               followedShops={followedShopsList}
+              savedItems={displayedSavedItems}
+              activities={profileActivities}
+              subView={profileSubView}
+              isLoading={isAuthLoading}
+              onChangeSubView={setProfileSubView}
               onSelectShop={handleSelectShop}
+              onSelectItem={handleSelectItem}
+              onToggleFollow={handleToggleFollow}
+              onToggleSave={handleToggleSave}
+              onExploreShops={() => handleSelectTab('shops')}
+              onExploreFeed={() => handleSelectTab('feed')}
               onOpenAuth={() => setIsAuthModalOpen(true)}
+              onNameUpdated={(newName) => {
+                if (user?.id) {
+                  setProfileActivities(
+                    recordProfileActivity(
+                      typeof window !== 'undefined' ? window.localStorage : null,
+                      user.id,
+                      {
+                        type: 'updated_name',
+                        label: `Updated display name to ${newName}`,
+                        targetId: user.id,
+                      }
+                    )
+                  );
+                }
+              }}
             />
           </Suspense>
         )}
@@ -2848,6 +3041,9 @@ export default function App() {
             item={{
               ...selectedItemForDetail,
               isSaved: effectiveSavedIds.has(selectedItemForDetail.id),
+              saveCount:
+                allKnownItems.find((it) => it.id === selectedItemForDetail.id)?.saveCount ??
+                selectedItemForDetail.saveCount,
               shopCountry:
                 selectedItemForDetail.shopCountry ||
                 selectedItemForDetail.country ||

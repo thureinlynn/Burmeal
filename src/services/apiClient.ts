@@ -526,6 +526,7 @@ export const apiClient = {
         shopCity: s?.city || it.shopCity,
         country: s?.country || it.country || it.shopCountry,
         isSaved: userId ? db.savedItems.some((sv) => sv.customerId === userId && sv.itemId === it.id) : false,
+        saveCount: db.savedItems.filter((sv) => sv.itemId === it.id).length,
         contactLinks: s
           ? {
               whatsappPhone: s.whatsappPhone,
@@ -865,12 +866,41 @@ export const apiClient = {
           shopCity: s?.city || m.shopCity,
           country: s?.country || m.country || m.shopCountry,
           isSaved: true,
+          saveCount: db.savedItems.filter((sv) => sv.itemId === m.id).length,
         };
       });
   },
 
+  async getUserSocialIds(
+    token?: string | null
+  ): Promise<{ followedShopIds: string[]; savedItemIds: string[] }> {
+    try {
+      if (token) {
+        const res = await fetch('/api/user/social-ids', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const data = await res.json();
+            return {
+              followedShopIds: Array.isArray(data?.followedShopIds) ? data.followedShopIds : [],
+              savedItemIds: Array.isArray(data?.savedItemIds) ? data.savedItemIds : [],
+            };
+          }
+        }
+      }
+    } catch {}
+    return { followedShopIds: [], savedItemIds: [] };
+  },
+
   // Toggle save
-  async toggleSave(itemId: string, token?: string | null, desiredState?: boolean): Promise<boolean> {
+  async toggleSave(
+    itemId: string,
+    token?: string | null,
+    desiredState?: boolean,
+    options?: { skipFirestoreCounterSync?: boolean }
+  ): Promise<{ saved: boolean; saveCount?: number }> {
     try {
       if (token) {
         const res = await fetch(`/api/menu-items/${itemId}/save`, {
@@ -879,14 +909,20 @@ export const apiClient = {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(desiredState !== undefined ? { desiredState } : {}),
+          body: JSON.stringify({
+            ...(desiredState !== undefined ? { desiredState } : {}),
+            ...(options?.skipFirestoreCounterSync ? { skipFirestoreCounterSync: true } : {}),
+          }),
         });
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
             const data = await res.json();
             if (typeof data?.saved === 'boolean') {
-              return data.saved;
+              return {
+                saved: data.saved,
+                saveCount: typeof data.saveCount === 'number' ? data.saveCount : undefined,
+              };
             }
           }
         }
@@ -895,7 +931,7 @@ export const apiClient = {
 
     const db = getLocalDb();
     const userId = getUserIdFromToken(token);
-    if (!userId) return false;
+    if (!userId) return { saved: false };
     const exists = db.savedItems.some((s) => s.customerId === userId && s.itemId === itemId);
     const nextSaved = desiredState !== undefined ? desiredState : !exists;
     if (!nextSaved) {
@@ -904,11 +940,19 @@ export const apiClient = {
       db.savedItems.push({ customerId: userId, itemId });
     }
     saveLocalDb(db);
-    return nextSaved;
+    return {
+      saved: nextSaved,
+      saveCount: db.savedItems.filter((s) => s.itemId === itemId).length,
+    };
   },
 
   // Toggle follow shop
-  async toggleFollow(shopId: string, token?: string | null, desiredState?: boolean): Promise<boolean> {
+  async toggleFollow(
+    shopId: string,
+    token?: string | null,
+    desiredState?: boolean,
+    options?: { skipFirestoreCounterSync?: boolean }
+  ): Promise<{ followed: boolean; followerCount?: number }> {
     try {
       if (token) {
         const res = await fetch(`/api/shops/${shopId}/follow`, {
@@ -917,14 +961,20 @@ export const apiClient = {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(desiredState !== undefined ? { desiredState } : {}),
+          body: JSON.stringify({
+            ...(desiredState !== undefined ? { desiredState } : {}),
+            ...(options?.skipFirestoreCounterSync ? { skipFirestoreCounterSync: true } : {}),
+          }),
         });
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
             const data = await res.json();
             if (typeof data?.followed === 'boolean') {
-              return data.followed;
+              return {
+                followed: data.followed,
+                followerCount: typeof data.followerCount === 'number' ? data.followerCount : undefined,
+              };
             }
           }
         }
@@ -933,7 +983,7 @@ export const apiClient = {
 
     const db = getLocalDb();
     const userId = getUserIdFromToken(token);
-    if (!userId) return false;
+    if (!userId) return { followed: false };
     const exists = db.follows.some((f) => f.customerId === userId && f.shopId === shopId);
     const nextFollowed = desiredState !== undefined ? desiredState : !exists;
     if (!nextFollowed) {
@@ -942,7 +992,10 @@ export const apiClient = {
       db.follows.push({ customerId: userId, shopId });
     }
     saveLocalDb(db);
-    return nextFollowed;
+    return {
+      followed: nextFollowed,
+      followerCount: db.follows.filter((f) => f.shopId === shopId).length,
+    };
   },
 
   // Auth: Login
@@ -1469,6 +1522,56 @@ export const apiClient = {
       return { success: false, error: data.error || 'Failed to update password.' };
     } catch (err) {
       return { success: false, error: 'Network error while updating password.' };
+    }
+  },
+
+  async updateProfileName(
+    name: string,
+    token?: string | null,
+    syncContext?: BackendSyncContext
+  ): Promise<{ success: boolean; user?: User; error?: string }> {
+    const cleanName = (name || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName || cleanName.length < 2) {
+      return { success: false, error: 'Display name must be at least 2 characters.' };
+    }
+
+    const attemptPatch = async (bearerToken: string) =>
+      fetch('/api/auth/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({ name: cleanName }),
+      });
+
+    try {
+      let activeToken = token || localStorage.getItem(TOKEN_KEY) || null;
+      if (!activeToken) {
+        return { success: false, error: 'Authentication required to update display name.' };
+      }
+
+      let res = await attemptPatch(activeToken);
+      if (shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+          res = await attemptPatch(activeToken);
+        }
+      }
+
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json().catch(() => ({})) : {};
+      if (res.ok && data?.success) {
+        return { success: true, user: data.user as User | undefined };
+      }
+      return {
+        success: false,
+        error: data?.error || 'Failed to update display name.',
+      };
+    } catch {
+      return { success: false, error: 'Network error while updating display name.' };
     }
   },
 };
