@@ -181,8 +181,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               };
             }
 
-            let effectiveToken = await fbUser.getIdToken();
-            const syncRes = await apiClient.syncFirebaseAccount(hydratedUser, ownedShop);
+            const cachedTok = localStorage.getItem('burmeal_token');
+            let effectiveToken =
+              cachedTok && cachedTok.startsWith('tok_') ? cachedTok : await fbUser.getIdToken();
+            let syncRes = await apiClient.syncFirebaseAccount(hydratedUser, ownedShop);
+            if (!syncRes.token) {
+              syncRes = await apiClient.syncFirebaseAccount(hydratedUser, ownedShop);
+            }
             if (syncRes.token) {
               effectiveToken = syncRes.token;
             }
@@ -307,7 +312,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           let effectiveToken = await fbUser.getIdToken();
-          const syncRes = await apiClient.syncFirebaseAccount(finalUser, ownedShop);
+          let syncRes = await apiClient.syncFirebaseAccount(finalUser, ownedShop);
+          if (!syncRes.token) {
+            syncRes = await apiClient.syncFirebaseAccount(finalUser, ownedShop);
+          }
           if (syncRes.token) {
             effectiveToken = syncRes.token;
           }
@@ -417,7 +425,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       let effectiveToken = await fbUser.getIdToken();
-      const syncRes = await apiClient.syncFirebaseAccount(newUser, newShop);
+      let syncRes = await apiClient.syncFirebaseAccount(newUser, newShop);
+      if (!syncRes.token) {
+        syncRes = await apiClient.syncFirebaseAccount(newUser, newShop);
+      }
       if (syncRes.token) {
         effectiveToken = syncRes.token;
       }
@@ -525,7 +536,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       let effectiveToken = await fbUser.getIdToken();
-      const syncRes = await apiClient.syncFirebaseAccount(finalProfile, ownedShop);
+      let syncRes = await apiClient.syncFirebaseAccount(finalProfile, ownedShop);
+      if (!syncRes.token) {
+        syncRes = await apiClient.syncFirebaseAccount(finalProfile, ownedShop);
+      }
       if (syncRes.token) {
         effectiveToken = syncRes.token;
       }

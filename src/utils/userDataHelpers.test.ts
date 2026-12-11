@@ -502,4 +502,15 @@ test('normalizeNonNegativeCount, applyCountDelta, applyFollowDeltaToShops, and a
   assert.equal(unsavedAtZero[0].saveCount, 0);
 });
 
+test('mergeUniqueShops and mergeUniqueMenuItems clamp negative followerCount and saveCount on first insertion', () => {
+  const negativeShop: Shop = { ...shops[0], followerCount: -3 };
+  const mergedShops = mergeUniqueShops([negativeShop], []);
+  assert.equal(mergedShops[0].followerCount, 0);
+
+  const negativeItem: MenuItem = { ...items[0], saveCount: -2 };
+  const mergedItems = mergeUniqueMenuItems([negativeItem], []);
+  assert.equal(mergedItems[0].saveCount, 0);
+});
+
+
 

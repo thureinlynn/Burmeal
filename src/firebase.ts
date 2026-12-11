@@ -4,6 +4,10 @@ import { getStoredCookieConsent } from './utils/cookieConsentHelpers';
 import { shouldEnableFirebaseAnalytics } from './utils/analyticsHelpers';
 import {
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -34,6 +38,8 @@ import {
   writeBatch,
   serverTimestamp,
   increment,
+  arrayUnion,
+  arrayRemove,
 } from 'firebase/firestore';
 
 export {
@@ -60,6 +66,8 @@ export {
   writeBatch,
   serverTimestamp,
   increment,
+  arrayUnion,
+  arrayRemove,
   type FirebaseUser,
 };
 
@@ -75,7 +83,22 @@ export const firebaseConfig = {
 
 // Initialize or reuse Firebase App instance
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+
+function createAuthClient() {
+  if (typeof window === 'undefined') {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createAuthClient();
 function createFirestoreClient() {
   try {
     return initializeFirestore(app, {

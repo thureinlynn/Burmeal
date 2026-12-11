@@ -257,7 +257,10 @@ export const ShopProfileView: React.FC<ShopProfileViewProps> = ({
                 </span>
                 <span>·</span>
                 {(() => {
-                  const followerCount = shop.followerCount || 0;
+                  const followerCount =
+                    typeof shop.followerCount === 'number' && Number.isFinite(shop.followerCount)
+                      ? Math.max(0, Math.floor(shop.followerCount))
+                      : 0;
                   return (
                     <span data-testid="shop-profile-follower-count" className="tabular-nums">
                       {followerCount} {followerCount === 1 ? t.followerSingular : t.followers}

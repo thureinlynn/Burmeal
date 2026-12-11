@@ -1,10 +1,215 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  deleteDoc,
+  arrayUnion,
+  arrayRemove,
+  collection,
+  query,
+  where,
+} from 'firebase/firestore';
 import { firebaseConfig } from '../firebase';
 import { normalizeShopServiceBadges } from '../utils/shopServiceBadges';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const serverDb = getFirestore(app);
+
+function isFirestorePermissionError(err: unknown): boolean {
+  const code = typeof (err as any)?.code === 'string' ? (err as any).code : '';
+  const msg = typeof (err as any)?.message === 'string' ? (err as any).message : '';
+  return (
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+export async function getShopsByIdsFromFirestore(
+  shopIds: string[]
+): Promise<Record<string, any>> {
+  const uniqueIds = Array.from(
+    new Set(shopIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  ).slice(0, 100);
+  const result: Record<string, any> = {};
+  if (uniqueIds.length === 0) return result;
+
+  await Promise.all(
+    uniqueIds.map(async (id) => {
+      try {
+        const snap = await getDoc(doc(serverDb, 'shops', id));
+        if (snap.exists()) {
+          result[id] = { id, ...snap.data() };
+        }
+      } catch (err) {
+        if (!isFirestorePermissionError(err)) {
+          console.warn('getShopsByIdsFromFirestore error:', err);
+        }
+      }
+    })
+  );
+  return result;
+}
+
+export async function getMenuItemsByIdsFromFirestore(
+  itemIds: string[]
+): Promise<Record<string, any>> {
+  const uniqueIds = Array.from(
+    new Set(itemIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+  ).slice(0, 100);
+  const result: Record<string, any> = {};
+  if (uniqueIds.length === 0) return result;
+
+  await Promise.all(
+    uniqueIds.map(async (id) => {
+      try {
+        const primarySnap = await getDoc(doc(serverDb, 'menu_items', id));
+        if (primarySnap.exists()) {
+          result[id] = { id, ...primarySnap.data() };
+          return;
+        }
+        const legacySnap = await getDoc(doc(serverDb, 'items', id));
+        if (legacySnap.exists()) {
+          result[id] = { id, ...legacySnap.data() };
+        }
+      } catch (err) {
+        if (!isFirestorePermissionError(err)) {
+          console.warn('getMenuItemsByIdsFromFirestore error:', err);
+        }
+      }
+    })
+  );
+  return result;
+}
+
+function extractIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const val of raw) {
+    if (typeof val === 'string') {
+      const clean = val.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+export async function getFollowedShopIdsFromFirestore(
+  customerId: string,
+  customerEmail?: string
+): Promise<string[] | null> {
+  const cleanEmail = customerEmail ? customerEmail.trim().toLowerCase() : '';
+  if (!customerId && !cleanEmail) return [];
+
+  try {
+    const ids = new Set<string>();
+    let anySucceeded = false;
+
+    const [userSnap, accountSnap, emailUsersSnap] = await Promise.all([
+      customerId
+        ? getDoc(doc(serverDb, 'users', customerId)).then((s) => {
+            anySucceeded = true;
+            return s;
+          }).catch(() => null)
+        : Promise.resolve(null),
+      customerId
+        ? getDoc(doc(serverDb, 'accounts', customerId)).then((s) => {
+            anySucceeded = true;
+            return s;
+          }).catch(() => null)
+        : Promise.resolve(null),
+      cleanEmail
+        ? getDocs(query(collection(serverDb, 'users'), where('email', '==', cleanEmail)))
+            .then((s) => {
+              anySucceeded = true;
+              return s;
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (userSnap?.exists() && Array.isArray(userSnap.data()?.followedShopIds)) {
+      return extractIdList(userSnap.data()?.followedShopIds);
+    }
+    if (accountSnap?.exists()) {
+      for (const id of extractIdList(accountSnap.data()?.followedShopIds)) ids.add(id);
+    }
+    if (emailUsersSnap) {
+      emailUsersSnap.forEach((d) => {
+        for (const id of extractIdList(d.data()?.followedShopIds)) ids.add(id);
+      });
+    }
+
+    return anySucceeded ? Array.from(ids) : null;
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn('getFollowedShopIdsFromFirestore error:', err);
+    }
+    return null;
+  }
+}
+
+export async function getSavedItemIdsFromFirestore(
+  customerId: string,
+  customerEmail?: string
+): Promise<string[] | null> {
+  const cleanEmail = customerEmail ? customerEmail.trim().toLowerCase() : '';
+  if (!customerId && !cleanEmail) return [];
+
+  try {
+    const ids = new Set<string>();
+    let anySucceeded = false;
+
+    const [userSnap, accountSnap, emailUsersSnap] = await Promise.all([
+      customerId
+        ? getDoc(doc(serverDb, 'users', customerId)).then((s) => {
+            anySucceeded = true;
+            return s;
+          }).catch(() => null)
+        : Promise.resolve(null),
+      customerId
+        ? getDoc(doc(serverDb, 'accounts', customerId)).then((s) => {
+            anySucceeded = true;
+            return s;
+          }).catch(() => null)
+        : Promise.resolve(null),
+      cleanEmail
+        ? getDocs(query(collection(serverDb, 'users'), where('email', '==', cleanEmail)))
+            .then((s) => {
+              anySucceeded = true;
+              return s;
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (userSnap?.exists() && Array.isArray(userSnap.data()?.savedItemIds)) {
+      return extractIdList(userSnap.data()?.savedItemIds);
+    }
+    if (accountSnap?.exists()) {
+      for (const id of extractIdList(accountSnap.data()?.savedItemIds)) ids.add(id);
+    }
+    if (emailUsersSnap) {
+      emailUsersSnap.forEach((d) => {
+        for (const id of extractIdList(d.data()?.savedItemIds)) ids.add(id);
+      });
+    }
+
+    return anySucceeded ? Array.from(ids) : null;
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn('getSavedItemIdsFromFirestore error:', err);
+    }
+    return null;
+  }
+}
 
 export async function syncShopToFirestore(shop: any) {
   try {
@@ -47,7 +252,9 @@ export async function syncShopToFirestore(shop: any) {
     }
     await setDoc(ref, payload, { merge: true });
   } catch (err) {
-    console.warn('syncShopToFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('syncShopToFirestore error:', err);
+    }
   }
 }
 
@@ -89,7 +296,9 @@ export async function syncMenuItemToFirestore(item: any, shop?: any) {
       setDoc(doc(serverDb, 'items', item.id), payload, { merge: true }),
     ]);
   } catch (err) {
-    console.warn('syncMenuItemToFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('syncMenuItemToFirestore error:', err);
+    }
   }
 }
 
@@ -98,7 +307,9 @@ export async function getMenuItemFromFirestore(itemId: string): Promise<any | nu
     const snap = await getDoc(doc(serverDb, 'menu_items', itemId));
     return snap.exists() ? snap.data() : null;
   } catch (err) {
-    console.warn('getMenuItemFromFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('getMenuItemFromFirestore error:', err);
+    }
     return null;
   }
 }
@@ -110,7 +321,9 @@ export async function deleteMenuItemFromFirestore(itemId: string) {
       deleteDoc(doc(serverDb, 'items', itemId)),
     ]);
   } catch (err) {
-    console.warn('deleteMenuItemFromFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('deleteMenuItemFromFirestore error:', err);
+    }
   }
 }
 
@@ -133,7 +346,9 @@ export async function syncDailySpecialToFirestore(post: any) {
     };
     await setDoc(doc(serverDb, 'daily_special_posts', post.id), payload, { merge: true });
   } catch (err) {
-    console.warn('syncDailySpecialToFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('syncDailySpecialToFirestore error:', err);
+    }
   }
 }
 
@@ -141,10 +356,11 @@ export async function deleteDailySpecialFromFirestore(postId: string) {
   try {
     await deleteDoc(doc(serverDb, 'daily_special_posts', postId));
   } catch (err) {
-    console.warn('deleteDailySpecialFromFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('deleteDailySpecialFromFirestore error:', err);
+    }
   }
 }
-
 
 export async function syncUserToFirestore(user: any) {
   try {
@@ -162,7 +378,9 @@ export async function syncUserToFirestore(user: any) {
       setDoc(doc(serverDb, 'user_accounts', user.id), payload, { merge: true }),
     ]);
   } catch (err) {
-    console.warn('syncUserToFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('syncUserToFirestore error:', err);
+    }
   }
 }
 
@@ -176,6 +394,15 @@ export async function syncFollowToFirestore(
   try {
     const followId = `${customerId}_${shopId}`;
     const ref = doc(serverDb, 'follows', followId);
+    const userRef = doc(serverDb, 'users', customerId);
+    const accountRef = doc(serverDb, 'accounts', customerId);
+    const followArrayOp = isFollowed ? arrayUnion(shopId) : arrayRemove(shopId);
+
+    await Promise.all([
+      setDoc(userRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {}),
+      setDoc(accountRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {}),
+    ]);
+
     if (isFollowed) {
       await setDoc(ref, {
         id: followId,
@@ -204,7 +431,9 @@ export async function syncFollowToFirestore(
       }
     }
   } catch (err) {
-    console.warn('syncFollowToFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('syncFollowToFirestore error:', err);
+    }
   }
 }
 
@@ -218,6 +447,15 @@ export async function syncSavedItemToFirestore(
   try {
     const savedId = `${customerId}_${itemId}`;
     const ref = doc(serverDb, 'saved_items', savedId);
+    const userRef = doc(serverDb, 'users', customerId);
+    const accountRef = doc(serverDb, 'accounts', customerId);
+    const savedArrayOp = isSaved ? arrayUnion(itemId) : arrayRemove(itemId);
+
+    await Promise.all([
+      setDoc(userRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {}),
+      setDoc(accountRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {}),
+    ]);
+
     if (isSaved) {
       await setDoc(ref, {
         id: savedId,
@@ -262,6 +500,8 @@ export async function syncSavedItemToFirestore(
       }
     }
   } catch (err) {
-    console.warn('syncSavedItemToFirestore error:', err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn('syncSavedItemToFirestore error:', err);
+    }
   }
 }

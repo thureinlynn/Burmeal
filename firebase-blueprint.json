@@ -10,6 +10,8 @@
         "name": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["CUSTOMER", "SHOP_OWNER", "ADMIN"] },
         "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "followedShopIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "savedItemIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "email", "name", "role", "createdAt"]
@@ -71,7 +73,9 @@
       "description": "Bookmarked menu dish for a customer",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 256 },
         "customerId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 256 },
         "itemId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
@@ -82,7 +86,9 @@
       "description": "Follow relationship linking customer to a shop",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 256 },
         "customerId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 256 },
         "shopId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "maxLength": 64 }
       },

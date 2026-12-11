@@ -19,6 +19,44 @@ service cloud.firestore {
       return docId is string && docId.size() >= 1 && docId.size() <= 256;
     }
 
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidFollow(data, followId) {
+      return isValidDocId(followId)
+        && data.keys().hasAll(['customerId', 'shopId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'customerEmail', 'shopId', 'createdAt'])
+        && isNonEmptyString(data.customerId, 128)
+        && isNonEmptyString(data.shopId, 128)
+        && isNonEmptyString(data.createdAt, 64)
+        && followId == data.customerId + '_' + data.shopId
+        && isOptionalString(data, 'id', 256)
+        && (!('id' in data) || data.id == followId)
+        && isOptionalString(data, 'customerEmail', 256);
+    }
+
+    function isValidSavedItem(data, savedId) {
+      return isValidDocId(savedId)
+        && data.keys().hasAll(['customerId', 'itemId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'customerEmail', 'itemId', 'createdAt'])
+        && isNonEmptyString(data.customerId, 128)
+        && isNonEmptyString(data.itemId, 128)
+        && isNonEmptyString(data.createdAt, 64)
+        && savedId == data.customerId + '_' + data.itemId
+        && isOptionalString(data, 'id', 256)
+        && (!('id' in data) || data.id == savedId)
+        && isOptionalString(data, 'customerEmail', 256);
+    }
+
     // User profiles & accounts
     match /users/{userId} {
       allow read: if true;
@@ -71,13 +109,18 @@ service cloud.firestore {
       allow create, update, delete: if isValidDocId(postId);
     }
 
-    // Customer Saved Items & Followed Shops (signed-in users only)
+    // Customer Saved Items & Followed Shops
+    // Read & schema-validated create/update/delete support both authenticated clients and serverDb sync.
     match /saved_items/{savedId} {
-      allow read, write: if isSignedIn() && isValidDocId(savedId);
+      allow read: if true;
+      allow create, update: if isValidSavedItem(incoming(), savedId);
+      allow delete: if isValidDocId(savedId);
     }
 
     match /follows/{followId} {
-      allow read, write: if isSignedIn() && isValidDocId(followId);
+      allow read: if true;
+      allow create, update: if isValidFollow(incoming(), followId);
+      allow delete: if isValidDocId(followId);
     }
 
     // System connection & app config docs

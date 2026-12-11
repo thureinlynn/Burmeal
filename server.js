@@ -92,8 +92,7 @@ function initDb() {
       shop_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY (customer_id, shop_id),
-      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(shop_id) REFERENCES shops(id) ON DELETE CASCADE
+      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS saved_items (
@@ -101,8 +100,7 @@ function initDb() {
       item_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY (customer_id, item_id),
-      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(item_id) REFERENCES menu_items(id) ON DELETE CASCADE
+      FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS daily_special_posts (
@@ -172,6 +170,56 @@ function initDb() {
     }
   } catch (migErr) {
     console.error("Migration error:", migErr);
+  }
+  try {
+    const followFks = db.prepare("PRAGMA foreign_key_list(follows)").all();
+    if (followFks.some((fk) => fk.table === "shops")) {
+      db.pragma("foreign_keys = OFF");
+      const tx = db.transaction(() => {
+        db.exec(`
+          CREATE TABLE follows_new (
+            customer_id TEXT NOT NULL,
+            shop_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (customer_id, shop_id),
+            FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
+          );
+          INSERT OR IGNORE INTO follows_new (customer_id, shop_id, created_at)
+          SELECT customer_id, shop_id, created_at FROM follows;
+          DROP TABLE follows;
+          ALTER TABLE follows_new RENAME TO follows;
+          CREATE INDEX IF NOT EXISTS idx_follows_shop ON follows(shop_id);
+          CREATE INDEX IF NOT EXISTS idx_follows_customer ON follows(customer_id);
+        `);
+      });
+      tx();
+      db.pragma("foreign_keys = ON");
+    }
+    const savedFks = db.prepare("PRAGMA foreign_key_list(saved_items)").all();
+    if (savedFks.some((fk) => fk.table === "menu_items")) {
+      db.pragma("foreign_keys = OFF");
+      const tx = db.transaction(() => {
+        db.exec(`
+          CREATE TABLE saved_items_new (
+            customer_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (customer_id, item_id),
+            FOREIGN KEY(customer_id) REFERENCES users(id) ON DELETE CASCADE
+          );
+          INSERT OR IGNORE INTO saved_items_new (customer_id, item_id, created_at)
+          SELECT customer_id, item_id, created_at FROM saved_items;
+          DROP TABLE saved_items;
+          ALTER TABLE saved_items_new RENAME TO saved_items;
+          CREATE INDEX IF NOT EXISTS idx_saved_items_customer ON saved_items(customer_id);
+        `);
+      });
+      tx();
+      db.pragma("foreign_keys = ON");
+    }
+  } catch (fkMigErr) {
+    db.pragma("foreign_keys = ON");
+    console.error("Social FK migration error:", fkMigErr);
   }
   try {
     const schemaRow = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'menu_items'`).get();
@@ -360,12 +408,28 @@ function isMediaTargetStillReferencedInDb(targetUrlOrPath) {
 
 // src/server/firestoreSync.ts
 import { initializeApp as initializeApp2, getApps as getApps2, getApp as getApp2 } from "firebase/app";
-import { getFirestore as getFirestore2, doc as doc2, getDoc as getDoc2, setDoc as setDoc2, deleteDoc as deleteDoc2 } from "firebase/firestore";
+import {
+  getFirestore as getFirestore2,
+  doc as doc2,
+  getDoc as getDoc2,
+  getDocs as getDocs2,
+  setDoc as setDoc2,
+  deleteDoc as deleteDoc2,
+  arrayUnion as arrayUnion2,
+  arrayRemove as arrayRemove2,
+  collection as collection2,
+  query as query2,
+  where as where2
+} from "firebase/firestore";
 
 // src/firebase.ts
 import { initializeApp, getApps, getApp } from "firebase/app";
 import {
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -394,7 +458,9 @@ import {
   onSnapshot,
   writeBatch,
   serverTimestamp,
-  increment
+  increment,
+  arrayUnion,
+  arrayRemove
 } from "firebase/firestore";
 var firebaseConfig = {
   apiKey: "AIzaSyDWO3qOyvvUsQ4igX1RFpqYJwblHF5zfD0",
@@ -406,7 +472,20 @@ var firebaseConfig = {
   measurementId: "G-K4824DNVJV"
 };
 var app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-var auth = getAuth(app);
+function createAuthClient() {
+  if (typeof window === "undefined") {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+var auth = createAuthClient();
 function createFirestoreClient() {
   try {
     return initializeFirestore(app, {
@@ -524,6 +603,153 @@ function serializeShopServiceBadges(raw) {
 // src/server/firestoreSync.ts
 var app2 = getApps2().length > 0 ? getApp2() : initializeApp2(firebaseConfig);
 var serverDb = getFirestore2(app2);
+function isFirestorePermissionError(err) {
+  const code = typeof err?.code === "string" ? err.code : "";
+  const msg = typeof err?.message === "string" ? err.message : "";
+  return code === "permission-denied" || code.endsWith("/permission-denied") || msg.includes("Missing or insufficient permissions");
+}
+async function getShopsByIdsFromFirestore(shopIds) {
+  const uniqueIds = Array.from(
+    new Set(shopIds.filter((id) => typeof id === "string" && id.trim().length > 0))
+  ).slice(0, 100);
+  const result = {};
+  if (uniqueIds.length === 0) return result;
+  await Promise.all(
+    uniqueIds.map(async (id) => {
+      try {
+        const snap = await getDoc2(doc2(serverDb, "shops", id));
+        if (snap.exists()) {
+          result[id] = { id, ...snap.data() };
+        }
+      } catch (err) {
+        if (!isFirestorePermissionError(err)) {
+          console.warn("getShopsByIdsFromFirestore error:", err);
+        }
+      }
+    })
+  );
+  return result;
+}
+async function getMenuItemsByIdsFromFirestore(itemIds) {
+  const uniqueIds = Array.from(
+    new Set(itemIds.filter((id) => typeof id === "string" && id.trim().length > 0))
+  ).slice(0, 100);
+  const result = {};
+  if (uniqueIds.length === 0) return result;
+  await Promise.all(
+    uniqueIds.map(async (id) => {
+      try {
+        const primarySnap = await getDoc2(doc2(serverDb, "menu_items", id));
+        if (primarySnap.exists()) {
+          result[id] = { id, ...primarySnap.data() };
+          return;
+        }
+        const legacySnap = await getDoc2(doc2(serverDb, "items", id));
+        if (legacySnap.exists()) {
+          result[id] = { id, ...legacySnap.data() };
+        }
+      } catch (err) {
+        if (!isFirestorePermissionError(err)) {
+          console.warn("getMenuItemsByIdsFromFirestore error:", err);
+        }
+      }
+    })
+  );
+  return result;
+}
+function extractIdList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const val of raw) {
+    if (typeof val === "string") {
+      const clean = val.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+async function getFollowedShopIdsFromFirestore(customerId, customerEmail) {
+  const cleanEmail = customerEmail ? customerEmail.trim().toLowerCase() : "";
+  if (!customerId && !cleanEmail) return [];
+  try {
+    const ids = /* @__PURE__ */ new Set();
+    let anySucceeded = false;
+    const [userSnap, accountSnap, emailUsersSnap] = await Promise.all([
+      customerId ? getDoc2(doc2(serverDb, "users", customerId)).then((s) => {
+        anySucceeded = true;
+        return s;
+      }).catch(() => null) : Promise.resolve(null),
+      customerId ? getDoc2(doc2(serverDb, "accounts", customerId)).then((s) => {
+        anySucceeded = true;
+        return s;
+      }).catch(() => null) : Promise.resolve(null),
+      cleanEmail ? getDocs2(query2(collection2(serverDb, "users"), where2("email", "==", cleanEmail))).then((s) => {
+        anySucceeded = true;
+        return s;
+      }).catch(() => null) : Promise.resolve(null)
+    ]);
+    if (userSnap?.exists() && Array.isArray(userSnap.data()?.followedShopIds)) {
+      return extractIdList(userSnap.data()?.followedShopIds);
+    }
+    if (accountSnap?.exists()) {
+      for (const id of extractIdList(accountSnap.data()?.followedShopIds)) ids.add(id);
+    }
+    if (emailUsersSnap) {
+      emailUsersSnap.forEach((d) => {
+        for (const id of extractIdList(d.data()?.followedShopIds)) ids.add(id);
+      });
+    }
+    return anySucceeded ? Array.from(ids) : null;
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn("getFollowedShopIdsFromFirestore error:", err);
+    }
+    return null;
+  }
+}
+async function getSavedItemIdsFromFirestore(customerId, customerEmail) {
+  const cleanEmail = customerEmail ? customerEmail.trim().toLowerCase() : "";
+  if (!customerId && !cleanEmail) return [];
+  try {
+    const ids = /* @__PURE__ */ new Set();
+    let anySucceeded = false;
+    const [userSnap, accountSnap, emailUsersSnap] = await Promise.all([
+      customerId ? getDoc2(doc2(serverDb, "users", customerId)).then((s) => {
+        anySucceeded = true;
+        return s;
+      }).catch(() => null) : Promise.resolve(null),
+      customerId ? getDoc2(doc2(serverDb, "accounts", customerId)).then((s) => {
+        anySucceeded = true;
+        return s;
+      }).catch(() => null) : Promise.resolve(null),
+      cleanEmail ? getDocs2(query2(collection2(serverDb, "users"), where2("email", "==", cleanEmail))).then((s) => {
+        anySucceeded = true;
+        return s;
+      }).catch(() => null) : Promise.resolve(null)
+    ]);
+    if (userSnap?.exists() && Array.isArray(userSnap.data()?.savedItemIds)) {
+      return extractIdList(userSnap.data()?.savedItemIds);
+    }
+    if (accountSnap?.exists()) {
+      for (const id of extractIdList(accountSnap.data()?.savedItemIds)) ids.add(id);
+    }
+    if (emailUsersSnap) {
+      emailUsersSnap.forEach((d) => {
+        for (const id of extractIdList(d.data()?.savedItemIds)) ids.add(id);
+      });
+    }
+    return anySucceeded ? Array.from(ids) : null;
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn("getSavedItemIdsFromFirestore error:", err);
+    }
+    return null;
+  }
+}
 async function syncShopToFirestore(shop) {
   try {
     const ref = doc2(serverDb, "shops", shop.id);
@@ -565,7 +791,9 @@ async function syncShopToFirestore(shop) {
     }
     await setDoc2(ref, payload, { merge: true });
   } catch (err) {
-    console.warn("syncShopToFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("syncShopToFirestore error:", err);
+    }
   }
 }
 async function syncMenuItemToFirestore(item, shop) {
@@ -603,7 +831,9 @@ async function syncMenuItemToFirestore(item, shop) {
       setDoc2(doc2(serverDb, "items", item.id), payload, { merge: true })
     ]);
   } catch (err) {
-    console.warn("syncMenuItemToFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("syncMenuItemToFirestore error:", err);
+    }
   }
 }
 async function getMenuItemFromFirestore(itemId) {
@@ -611,7 +841,9 @@ async function getMenuItemFromFirestore(itemId) {
     const snap = await getDoc2(doc2(serverDb, "menu_items", itemId));
     return snap.exists() ? snap.data() : null;
   } catch (err) {
-    console.warn("getMenuItemFromFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("getMenuItemFromFirestore error:", err);
+    }
     return null;
   }
 }
@@ -622,7 +854,9 @@ async function deleteMenuItemFromFirestore(itemId) {
       deleteDoc2(doc2(serverDb, "items", itemId))
     ]);
   } catch (err) {
-    console.warn("deleteMenuItemFromFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("deleteMenuItemFromFirestore error:", err);
+    }
   }
 }
 async function syncDailySpecialToFirestore(post) {
@@ -644,14 +878,18 @@ async function syncDailySpecialToFirestore(post) {
     };
     await setDoc2(doc2(serverDb, "daily_special_posts", post.id), payload, { merge: true });
   } catch (err) {
-    console.warn("syncDailySpecialToFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("syncDailySpecialToFirestore error:", err);
+    }
   }
 }
 async function deleteDailySpecialFromFirestore(postId) {
   try {
     await deleteDoc2(doc2(serverDb, "daily_special_posts", postId));
   } catch (err) {
-    console.warn("deleteDailySpecialFromFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("deleteDailySpecialFromFirestore error:", err);
+    }
   }
 }
 async function syncUserToFirestore(user) {
@@ -670,13 +908,24 @@ async function syncUserToFirestore(user) {
       setDoc2(doc2(serverDb, "user_accounts", user.id), payload, { merge: true })
     ]);
   } catch (err) {
-    console.warn("syncUserToFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("syncUserToFirestore error:", err);
+    }
   }
 }
-async function syncFollowToFirestore(customerId, shopId, isFollowed, customerEmail) {
+async function syncFollowToFirestore(customerId, shopId, isFollowed, customerEmail, countUpdate) {
   try {
     const followId = `${customerId}_${shopId}`;
     const ref = doc2(serverDb, "follows", followId);
+    const userRef = doc2(serverDb, "users", customerId);
+    const accountRef = doc2(serverDb, "accounts", customerId);
+    const followArrayOp = isFollowed ? arrayUnion2(shopId) : arrayRemove2(shopId);
+    await Promise.all([
+      setDoc2(userRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {
+      }),
+      setDoc2(accountRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {
+      })
+    ]);
     if (isFollowed) {
       await setDoc2(ref, {
         id: followId,
@@ -684,18 +933,41 @@ async function syncFollowToFirestore(customerId, shopId, isFollowed, customerEma
         customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : "",
         shopId,
         createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      }).catch(() => {
       });
     } else {
-      await deleteDoc2(ref);
+      await deleteDoc2(ref).catch(() => {
+      });
+    }
+    if (countUpdate && countUpdate.delta !== 0) {
+      const shopRef = doc2(serverDb, "shops", shopId);
+      const shopSnap = await getDoc2(shopRef).catch(() => null);
+      if (shopSnap?.exists()) {
+        const currentFsCount = typeof shopSnap.data()?.followerCount === "number" ? Math.max(0, Math.floor(shopSnap.data().followerCount)) : 0;
+        const nextCount = countUpdate.delta > 0 ? Math.max(countUpdate.sqliteFollowerCount ?? 0, currentFsCount + countUpdate.delta) : Math.max(0, currentFsCount + countUpdate.delta);
+        await setDoc2(shopRef, { followerCount: nextCount }, { merge: true }).catch(() => {
+        });
+      }
     }
   } catch (err) {
-    console.warn("syncFollowToFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("syncFollowToFirestore error:", err);
+    }
   }
 }
-async function syncSavedItemToFirestore(customerId, itemId, isSaved, customerEmail) {
+async function syncSavedItemToFirestore(customerId, itemId, isSaved, customerEmail, countUpdate) {
   try {
     const savedId = `${customerId}_${itemId}`;
     const ref = doc2(serverDb, "saved_items", savedId);
+    const userRef = doc2(serverDb, "users", customerId);
+    const accountRef = doc2(serverDb, "accounts", customerId);
+    const savedArrayOp = isSaved ? arrayUnion2(itemId) : arrayRemove2(itemId);
+    await Promise.all([
+      setDoc2(userRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {
+      }),
+      setDoc2(accountRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {
+      })
+    ]);
     if (isSaved) {
       await setDoc2(ref, {
         id: savedId,
@@ -703,12 +975,35 @@ async function syncSavedItemToFirestore(customerId, itemId, isSaved, customerEma
         customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : "",
         itemId,
         createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      }).catch(() => {
       });
     } else {
-      await deleteDoc2(ref);
+      await deleteDoc2(ref).catch(() => {
+      });
+    }
+    if (countUpdate && countUpdate.delta !== 0) {
+      const menuItemRef = doc2(serverDb, "menu_items", itemId);
+      const legacyItemRef = doc2(serverDb, "items", itemId);
+      const [primarySnap, legacySnap] = await Promise.all([
+        getDoc2(menuItemRef).catch(() => null),
+        getDoc2(legacyItemRef).catch(() => null)
+      ]);
+      const activeSnap = primarySnap?.exists() ? primarySnap : legacySnap?.exists() ? legacySnap : null;
+      if (activeSnap) {
+        const currentFsCount = typeof activeSnap.data()?.saveCount === "number" ? Math.max(0, Math.floor(activeSnap.data().saveCount)) : 0;
+        const nextCount = countUpdate.delta > 0 ? Math.max(countUpdate.sqliteSaveCount ?? 0, currentFsCount + countUpdate.delta) : Math.max(0, currentFsCount + countUpdate.delta);
+        await Promise.all([
+          primarySnap?.exists() ? setDoc2(menuItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {
+          }) : Promise.resolve(),
+          legacySnap?.exists() ? setDoc2(legacyItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {
+          }) : Promise.resolve()
+        ]);
+      }
     }
   } catch (err) {
-    console.warn("syncSavedItemToFirestore error:", err);
+    if (!isFirestorePermissionError(err)) {
+      console.warn("syncSavedItemToFirestore error:", err);
+    }
   }
 }
 
@@ -1298,8 +1593,8 @@ function evaluateDocumentList(docs, rawQuery) {
   });
   return finalPool.map((m) => m.match);
 }
-function searchMenuItems(items, query2, shopsLookup = []) {
-  if (!query2 || !query2.trim()) {
+function searchMenuItems(items, query3, shopsLookup = []) {
+  if (!query3 || !query3.trim()) {
     return items.map((item) => ({
       item,
       score: 1,
@@ -1313,7 +1608,7 @@ function searchMenuItems(items, query2, shopsLookup = []) {
     fields: buildMenuItemFields(item, shopMap.get(item.shopId)),
     descriptionText: item.description
   }));
-  return evaluateDocumentList(docs, query2);
+  return evaluateDocumentList(docs, query3);
 }
 
 // src/utils/shopLocationHelpers.ts
@@ -2096,19 +2391,59 @@ app3.post("/api/auth/firebase-sync", (req, res) => {
         incomingUser.createdAt || now
       );
     } else {
-      effectiveUserId = existing.id;
-      const emailCollision = cleanEmail ? db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?").get(cleanEmail, effectiveUserId) : null;
-      const nextEmail = !emailCollision && cleanEmail ? cleanEmail : existing.email;
-      db.prepare(`
-        UPDATE users SET email = ?, name = ?, role = ?, avatar_url = ?
-        WHERE id = ?
-      `).run(
-        nextEmail,
-        cleanName || existing.name,
-        role === "SHOP_OWNER" || existing.role === "SHOP_OWNER" ? "SHOP_OWNER" : role,
-        incomingUser.avatarUrl || existing.avatar_url,
-        effectiveUserId
-      );
+      if (existingByEmail && existingByEmail.id !== incomingUser.id) {
+        const oldUserId = existingByEmail.id;
+        const emailCollision = cleanEmail ? db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? AND id != ?").get(cleanEmail, oldUserId, incomingUser.id) : null;
+        const nextEmail = !emailCollision && cleanEmail ? cleanEmail : existingByEmail.email;
+        const nextRole = role === "SHOP_OWNER" || existingByEmail.role === "SHOP_OWNER" ? "SHOP_OWNER" : role;
+        const migrateUserId = db.transaction(() => {
+          db.pragma("foreign_keys = OFF");
+          try {
+            db.prepare(`
+              UPDATE users
+              SET id = ?, email = ?, name = ?, role = ?, avatar_url = ?
+              WHERE id = ?
+            `).run(
+              incomingUser.id,
+              nextEmail,
+              cleanName || existingByEmail.name,
+              nextRole,
+              incomingUser.avatarUrl || existingByEmail.avatar_url,
+              oldUserId
+            );
+            db.prepare("UPDATE sessions SET user_id = ? WHERE user_id = ?").run(incomingUser.id, oldUserId);
+            db.prepare("UPDATE shops SET owner_id = ? WHERE owner_id = ?").run(incomingUser.id, oldUserId);
+            db.prepare("UPDATE OR IGNORE follows SET customer_id = ? WHERE customer_id = ?").run(
+              incomingUser.id,
+              oldUserId
+            );
+            db.prepare("DELETE FROM follows WHERE customer_id = ?").run(oldUserId);
+            db.prepare("UPDATE OR IGNORE saved_items SET customer_id = ? WHERE customer_id = ?").run(
+              incomingUser.id,
+              oldUserId
+            );
+            db.prepare("DELETE FROM saved_items WHERE customer_id = ?").run(oldUserId);
+          } finally {
+            db.pragma("foreign_keys = ON");
+          }
+        });
+        migrateUserId();
+        effectiveUserId = incomingUser.id;
+      } else {
+        effectiveUserId = existing.id;
+        const emailCollision = cleanEmail ? db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?").get(cleanEmail, effectiveUserId) : null;
+        const nextEmail = !emailCollision && cleanEmail ? cleanEmail : existing.email;
+        db.prepare(`
+          UPDATE users SET email = ?, name = ?, role = ?, avatar_url = ?
+          WHERE id = ?
+        `).run(
+          nextEmail,
+          cleanName || existing.name,
+          role === "SHOP_OWNER" || existing.role === "SHOP_OWNER" ? "SHOP_OWNER" : role,
+          incomingUser.avatarUrl || existing.avatar_url,
+          effectiveUserId
+        );
+      }
     }
     let syncedShopId = null;
     if (incomingShop && incomingShop.id) {
@@ -2391,6 +2726,42 @@ function buildRegionSqlClause(regionId, country) {
   }
   return clause;
 }
+function formatFirestoreShopForApi(fsShop, isFollowed, sqliteFollowerCount = 0) {
+  const fsCount = typeof fsShop.followerCount === "number" && Number.isFinite(fsShop.followerCount) ? Math.max(0, Math.floor(fsShop.followerCount)) : 0;
+  return {
+    id: fsShop.id,
+    ownerId: fsShop.ownerId || "",
+    ownerEmail: fsShop.ownerEmail || void 0,
+    name: fsShop.name || "Local Kitchen",
+    bio: fsShop.bio || "",
+    coverImage: fsShop.coverImage || "/src/assets/images/burmeal_hero_spread_1793906769541.jpg",
+    avatarImage: fsShop.avatarImage || "",
+    profileImageUrl: fsShop.profileImageUrl || void 0,
+    status: fsShop.status || "APPROVED",
+    cuisineType: fsShop.cuisineType || "Burmese Cuisine",
+    locationArea: fsShop.locationArea || "",
+    address: fsShop.address || "",
+    city: fsShop.city || "",
+    region: fsShop.region || "",
+    country: fsShop.country || "",
+    latitude: typeof fsShop.latitude === "number" ? fsShop.latitude : void 0,
+    longitude: typeof fsShop.longitude === "number" ? fsShop.longitude : void 0,
+    facebookUrl: fsShop.facebookUrl || "",
+    website: fsShop.website || "",
+    whatsappPhone: fsShop.whatsappPhone || "",
+    viberPhone: fsShop.viberPhone || "",
+    lineId: fsShop.lineId || "",
+    phoneNumber: fsShop.phoneNumber || "",
+    isOpen: fsShop.isOpen !== false,
+    isPremium: Boolean(fsShop.isPremium),
+    operatingHours: fsShop.operatingHours || "8:00 AM - 8:00 PM",
+    serviceBadges: normalizeShopServiceBadges(fsShop.serviceBadges),
+    createdAt: fsShop.createdAt || (/* @__PURE__ */ new Date()).toISOString(),
+    followerCount: Math.max(sqliteFollowerCount, fsCount),
+    itemCount: typeof fsShop.itemCount === "number" ? fsShop.itemCount : 0,
+    isFollowed
+  };
+}
 app3.get("/api/shops", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
@@ -2398,33 +2769,50 @@ app3.get("/api/shops", async (req, res) => {
     const statusFilter = req.query.status;
     const countryFilter = req.query.country;
     const regionIdFilter = req.query.regionId;
-    let query2 = `
+    const followedOnlyFilter = req.query.followedOnly === "true";
+    let userFollows = [];
+    if (user) {
+      const sqliteFollowRows = db.prepare("SELECT shop_id FROM follows WHERE customer_id = ?").all(user.id);
+      const fsFollowIds = await getFollowedShopIdsFromFirestore(user.id, user.email).catch(() => null);
+      userFollows = Array.from(
+        /* @__PURE__ */ new Set([
+          ...sqliteFollowRows.map((r) => r.shop_id).filter(Boolean),
+          ...Array.isArray(fsFollowIds) ? fsFollowIds : []
+        ])
+      );
+    }
+    if (followedOnlyFilter && !user) {
+      return res.json([]);
+    }
+    let query3 = `
       SELECT s.*, u.email as owner_email,
         (SELECT COUNT(*) FROM follows WHERE shop_id = s.id) as follower_count,
         (SELECT COUNT(*) FROM menu_items WHERE shop_id = s.id) as item_count
       FROM shops s
       LEFT JOIN users u ON s.owner_id = u.id
     `;
+    const queryParams = [];
     if (statusFilter && user?.role === "ADMIN") {
-      query2 += ` WHERE s.status = '${statusFilter}'`;
+      query3 += ` WHERE s.status = ?`;
+      queryParams.push(statusFilter);
     } else if (user?.role === "ADMIN") {
-      query2 += ` WHERE 1=1`;
+      query3 += ` WHERE 1=1`;
     } else {
-      query2 += ` WHERE s.status = 'APPROVED' AND (s.is_open IS NULL OR s.is_open = 1)`;
+      query3 += ` WHERE s.status = 'APPROVED' AND (s.is_open IS NULL OR s.is_open = 1)`;
     }
-    const followedOnlyFilter = req.query.followedOnly === "true";
     if (followedOnlyFilter && user) {
-      query2 += ` AND s.id IN (SELECT shop_id FROM follows WHERE customer_id = '${user.id}')`;
+      if (userFollows.length === 0) {
+        return res.json([]);
+      }
+      const placeholders = userFollows.map(() => "?").join(",");
+      query3 += ` AND s.id IN (${placeholders})`;
+      queryParams.push(...userFollows);
     } else {
-      query2 += buildRegionSqlClause(regionIdFilter, countryFilter);
+      query3 += buildRegionSqlClause(regionIdFilter, countryFilter);
     }
-    query2 += ` ORDER BY s.created_at DESC`;
-    const shops = db.prepare(query2).all();
-    let userFollows = [];
-    if (user) {
-      const rows = db.prepare("SELECT shop_id FROM follows WHERE customer_id = ?").all(user.id);
-      userFollows = rows.map((r) => r.shop_id);
-    }
+    query3 += ` ORDER BY s.created_at DESC`;
+    const shops = db.prepare(query3).all(...queryParams);
+    const userFollowSet = new Set(userFollows);
     const formatted = shops.map((s) => ({
       id: s.id,
       ownerId: s.owner_id,
@@ -2456,8 +2844,24 @@ app3.get("/api/shops", async (req, res) => {
       createdAt: s.created_at,
       followerCount: s.follower_count,
       itemCount: s.item_count,
-      isFollowed: userFollows.includes(s.id)
+      isFollowed: userFollowSet.has(s.id)
     }));
+    if (followedOnlyFilter && user) {
+      const existingShopIds = new Set(formatted.map((s) => s.id));
+      const missingFollowedIds = userFollows.filter((id) => !existingShopIds.has(id));
+      if (missingFollowedIds.length > 0) {
+        const fsShopsMap = await getShopsByIdsFromFirestore(missingFollowedIds);
+        for (const sId of missingFollowedIds) {
+          const fsShop = fsShopsMap[sId];
+          if (!fsShop) continue;
+          const isApproved = !fsShop.status || fsShop.status === "APPROVED";
+          const isOpen = fsShop.isOpen !== false;
+          if ((!isApproved || !isOpen) && user.role !== "ADMIN") continue;
+          const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM follows WHERE shop_id = ?").get(sId);
+          formatted.push(formatFirestoreShopForApi(fsShop, true, Number(countRow?.cnt) || 0));
+        }
+      }
+    }
     return res.json(formatted);
   } catch (err) {
     console.error("Error fetching shops:", err);
@@ -2737,7 +3141,7 @@ app3.get("/api/menu-items", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
-    const { shopId, menuType, category, isVegetarian, isHalal, query: query2, feedType, country, regionId } = req.query;
+    const { shopId, menuType, category, isVegetarian, isHalal, query: query3, feedType, country, regionId } = req.query;
     let sql = `
       SELECT m.*, s.name as shop_name, s.status as shop_status,
              s.country as shop_country, s.region as shop_region, s.city as shop_city,
@@ -2792,7 +3196,7 @@ app3.get("/api/menu-items", async (req, res) => {
     }
     const applySmartQuery = (rawRows, currentUserId) => {
       const formatted = formatMenuItems(rawRows, currentUserId);
-      const qStr = typeof query2 === "string" ? query2.trim() : "";
+      const qStr = typeof query3 === "string" ? query3.trim() : "";
       if (!qStr) return formatted;
       const syntheticShops = Array.from(
         new Map(
@@ -2864,6 +3268,20 @@ function formatMenuItems(items, userId) {
     const rows = db.prepare("SELECT item_id FROM saved_items WHERE customer_id = ?").all(userId);
     savedIds = rows.map((r) => r.item_id);
   }
+  const itemIds = Array.from(new Set(items.map((m) => m.id).filter(Boolean)));
+  const saveCountMap = /* @__PURE__ */ new Map();
+  if (itemIds.length > 0) {
+    const placeholders = itemIds.map(() => "?").join(",");
+    const countRows = db.prepare(
+      `SELECT item_id, COUNT(DISTINCT customer_id) as cnt
+         FROM saved_items
+         WHERE item_id IN (${placeholders})
+         GROUP BY item_id`
+    ).all(...itemIds);
+    for (const row of countRows) {
+      saveCountMap.set(row.item_id, Math.max(0, Number(row.cnt) || 0));
+    }
+  }
   return items.map((m) => ({
     id: m.id,
     shopId: m.shop_id,
@@ -2894,7 +3312,8 @@ function formatMenuItems(items, userId) {
       facebookUrl: m.facebook_url,
       phoneNumber: m.phone_number
     },
-    isSaved: savedIds.includes(m.id)
+    isSaved: savedIds.includes(m.id),
+    saveCount: saveCountMap.get(m.id) ?? 0
   }));
 }
 app3.post("/api/menu-items", async (req, res) => {
@@ -3255,7 +3674,7 @@ app3.post("/api/menu-items/purge-expired", async (req, res) => {
     return res.status(500).json({ error: "Failed to purge expired weekly menu items" });
   }
 });
-app3.post("/api/shops/:id/follow", (req, res) => {
+app3.post("/api/shops/:id/follow", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Please log in to follow shops." });
@@ -3275,63 +3694,83 @@ app3.post("/api/shops/:id/follow", (req, res) => {
         (/* @__PURE__ */ new Date()).toISOString()
       );
     }
-    const existingShop = db.prepare("SELECT 1 FROM shops WHERE id = ?").get(shopId);
-    if (!existingShop) {
-      db.prepare(`
-        INSERT OR IGNORE INTO shops (id, owner_id, name, bio, cover_image, avatar_image, status, cuisine_type, location_area, is_open, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+    const desiredState = typeof req.body?.desiredState === "boolean" ? req.body.desiredState : void 0;
+    const skipFirestoreCounterSync = req.body?.skipFirestoreCounterSync === true;
+    const existing = db.prepare("SELECT 1 FROM follows WHERE customer_id = ? AND shop_id = ?").get(user.id, shopId);
+    const nextFollowed = desiredState !== void 0 ? desiredState : !existing;
+    const didChange = !nextFollowed && Boolean(existing) || nextFollowed && !existing;
+    if (!nextFollowed) {
+      db.prepare("DELETE FROM follows WHERE customer_id = ? AND shop_id = ?").run(user.id, shopId);
+    } else if (!existing) {
+      db.prepare("INSERT INTO follows (customer_id, shop_id, created_at) VALUES (?, ?, ?)").run(
+        user.id,
         shopId,
-        "usr_placeholder",
-        "Shop " + shopId,
-        "Local food shop",
-        "https://images.unsplash.com/photo-1543353071-10c8ba85a904?auto=format&fit=crop&w=800&q=80",
-        "https://api.dicebear.com/7.x/avataaars/svg?seed=" + shopId,
-        "APPROVED",
-        "Burmese",
-        "Yangon",
-        1,
         (/* @__PURE__ */ new Date()).toISOString()
       );
     }
-    const desiredState = typeof req.body?.desiredState === "boolean" ? req.body.desiredState : void 0;
-    const existing = db.prepare("SELECT 1 FROM follows WHERE customer_id = ? AND shop_id = ?").get(user.id, shopId);
-    const nextFollowed = desiredState !== void 0 ? desiredState : !existing;
-    if (!nextFollowed) {
-      db.prepare("DELETE FROM follows WHERE customer_id = ? AND shop_id = ?").run(user.id, shopId);
-      syncFollowToFirestore(user.id, shopId, false, user.email);
-      return res.json({ followed: false });
-    } else {
-      if (!existing) {
-        db.prepare("INSERT INTO follows (customer_id, shop_id, created_at) VALUES (?, ?, ?)").run(user.id, shopId, (/* @__PURE__ */ new Date()).toISOString());
-      }
-      syncFollowToFirestore(user.id, shopId, true, user.email);
-      return res.json({ followed: true });
+    const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM follows WHERE shop_id = ?").get(shopId);
+    const followerCount = Math.max(0, Number(countRow?.cnt) || 0);
+    if (!skipFirestoreCounterSync) {
+      await syncFollowToFirestore(
+        user.id,
+        shopId,
+        nextFollowed,
+        user.email,
+        didChange ? { delta: nextFollowed ? 1 : -1, sqliteFollowerCount: followerCount } : void 0
+      );
     }
+    return res.json({ followed: nextFollowed, followerCount });
   } catch (err) {
     console.error("Error toggling follow:", err);
     return res.status(500).json({ error: "Failed to update follow state" });
   }
 });
-app3.post("/api/menu-items/:id/save", (req, res) => {
+app3.post("/api/menu-items/:id/save", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Please log in to save items." });
     const itemId = req.params.id;
+    const existingUser = db.prepare("SELECT 1 FROM users WHERE id = ?").get(user.id);
+    if (!existingUser) {
+      db.prepare(`
+        INSERT OR IGNORE INTO users (id, email, password_hash, name, role, avatar_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        user.id,
+        user.email || "user@burmeal.app",
+        "$2b$10$dummyhashforfirebaseuserauthsincenosqlitepasswordwasprovided",
+        user.name || "User",
+        user.role || "CUSTOMER",
+        user.avatarUrl || "",
+        (/* @__PURE__ */ new Date()).toISOString()
+      );
+    }
     const desiredState = typeof req.body?.desiredState === "boolean" ? req.body.desiredState : void 0;
+    const skipFirestoreCounterSync = req.body?.skipFirestoreCounterSync === true;
     const existing = db.prepare("SELECT 1 FROM saved_items WHERE customer_id = ? AND item_id = ?").get(user.id, itemId);
     const nextSaved = desiredState !== void 0 ? desiredState : !existing;
+    const didChange = !nextSaved && Boolean(existing) || nextSaved && !existing;
     if (!nextSaved) {
       db.prepare("DELETE FROM saved_items WHERE customer_id = ? AND item_id = ?").run(user.id, itemId);
-      syncSavedItemToFirestore(user.id, itemId, false, user.email);
-      return res.json({ saved: false });
-    } else {
-      if (!existing) {
-        db.prepare("INSERT INTO saved_items (customer_id, item_id, created_at) VALUES (?, ?, ?)").run(user.id, itemId, (/* @__PURE__ */ new Date()).toISOString());
-      }
-      syncSavedItemToFirestore(user.id, itemId, true, user.email);
-      return res.json({ saved: true });
+    } else if (!existing) {
+      db.prepare("INSERT INTO saved_items (customer_id, item_id, created_at) VALUES (?, ?, ?)").run(
+        user.id,
+        itemId,
+        (/* @__PURE__ */ new Date()).toISOString()
+      );
     }
+    const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM saved_items WHERE item_id = ?").get(itemId);
+    const saveCount = Math.max(0, Number(countRow?.cnt) || 0);
+    if (!skipFirestoreCounterSync) {
+      await syncSavedItemToFirestore(
+        user.id,
+        itemId,
+        nextSaved,
+        user.email,
+        didChange ? { delta: nextSaved ? 1 : -1, sqliteSaveCount: saveCount } : void 0
+      );
+    }
+    return res.json({ saved: nextSaved, saveCount });
   } catch (err) {
     console.error("Error toggling save:", err);
     return res.status(500).json({ error: "Failed to save item" });
@@ -3342,20 +3781,255 @@ app3.get("/api/saved-items", async (req, res) => {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Please log in to view saved items." });
-    const items = db.prepare(`
+    const sqliteSavedRows = db.prepare("SELECT item_id FROM saved_items WHERE customer_id = ? ORDER BY created_at DESC").all(user.id);
+    const fsSavedIds = await getSavedItemIdsFromFirestore(user.id, user.email).catch(() => null);
+    const orderedSavedIds = Array.from(
+      /* @__PURE__ */ new Set([
+        ...sqliteSavedRows.map((r) => r.item_id).filter(Boolean),
+        ...Array.isArray(fsSavedIds) ? fsSavedIds : []
+      ])
+    );
+    if (orderedSavedIds.length === 0) {
+      return res.json([]);
+    }
+    const placeholders = orderedSavedIds.map(() => "?").join(",");
+    const sqliteItems = db.prepare(`
       SELECT m.*, s.name as shop_name,
              s.country as shop_country, s.region as shop_region, s.city as shop_city,
              s.whatsapp_phone, s.viber_phone, s.line_id, s.facebook_url, s.phone_number
-      FROM saved_items si
-      JOIN menu_items m ON si.item_id = m.id
+      FROM menu_items m
       JOIN shops s ON m.shop_id = s.id
-      WHERE si.customer_id = ? AND (s.is_open IS NULL OR s.is_open = 1)
-      ORDER BY si.created_at DESC
-    `).all(user.id);
-    return res.json(formatMenuItems(items, user.id));
+      WHERE m.id IN (${placeholders}) AND (s.is_open IS NULL OR s.is_open = 1)
+    `).all(...orderedSavedIds);
+    const formattedById = /* @__PURE__ */ new Map();
+    for (const item of formatMenuItems(sqliteItems, user.id)) {
+      formattedById.set(item.id, item);
+    }
+    const missingIds = orderedSavedIds.filter((id) => !formattedById.has(id));
+    if (missingIds.length > 0) {
+      const fsItemsMap = await getMenuItemsByIdsFromFirestore(missingIds);
+      const fsShopIds = Array.from(
+        new Set(
+          Object.values(fsItemsMap).map((it) => it?.shopId).filter((sId) => typeof sId === "string" && sId.trim().length > 0)
+        )
+      );
+      const sqliteShopMap = /* @__PURE__ */ new Map();
+      if (fsShopIds.length > 0) {
+        const shopPlaceholders = fsShopIds.map(() => "?").join(",");
+        const sqliteShops = db.prepare(`SELECT * FROM shops WHERE id IN (${shopPlaceholders})`).all(...fsShopIds);
+        for (const s of sqliteShops) {
+          sqliteShopMap.set(s.id, s);
+        }
+      }
+      const missingShopIds = fsShopIds.filter((id) => !sqliteShopMap.has(id));
+      const fsShopsMap = missingShopIds.length > 0 ? await getShopsByIdsFromFirestore(missingShopIds) : {};
+      const missingPlaceholders = missingIds.map(() => "?").join(",");
+      const countRows = db.prepare(
+        `SELECT item_id, COUNT(DISTINCT customer_id) as cnt
+           FROM saved_items
+           WHERE item_id IN (${missingPlaceholders})
+           GROUP BY item_id`
+      ).all(...missingIds);
+      const countMap = new Map(countRows.map((r) => [r.item_id, Math.max(0, Number(r.cnt) || 0)]));
+      for (const itemId of missingIds) {
+        const fsItem = fsItemsMap[itemId];
+        if (!fsItem) continue;
+        if (isWeeklyMenuItemExpired(fsItem)) continue;
+        const sqliteShop = fsItem.shopId ? sqliteShopMap.get(fsItem.shopId) : null;
+        const fsShop = fsItem.shopId ? fsShopsMap[fsItem.shopId] : null;
+        const isOpen = sqliteShop ? sqliteShop.is_open === null || sqliteShop.is_open === void 0 || Boolean(sqliteShop.is_open) : fsShop ? fsShop.isOpen !== false : true;
+        if (!isOpen) continue;
+        const sqliteCount = countMap.get(itemId) ?? 0;
+        const fsCount = typeof fsItem.saveCount === "number" && Number.isFinite(fsItem.saveCount) ? Math.max(0, Math.floor(fsItem.saveCount)) : 0;
+        formattedById.set(itemId, {
+          id: itemId,
+          shopId: fsItem.shopId || "",
+          shopName: fsItem.shopName || sqliteShop?.name || fsShop?.name || "Local Kitchen",
+          shopCountry: fsItem.shopCountry || sqliteShop?.country || fsShop?.country,
+          shopRegion: fsItem.shopRegion || sqliteShop?.region || fsShop?.region,
+          shopCity: fsItem.shopCity || sqliteShop?.city || fsShop?.city,
+          country: fsItem.country || fsItem.shopCountry || sqliteShop?.country || fsShop?.country,
+          title: fsItem.title || "Untitled Dish",
+          description: fsItem.description || "",
+          image: fsItem.image || "",
+          imageStoragePath: fsItem.imageStoragePath || void 0,
+          price: Number(fsItem.price) || 0,
+          category: fsItem.category || "Noodles & Broth",
+          menuType: fsItem.menuType || "PERMANENT",
+          isVegetarian: Boolean(fsItem.isVegetarian),
+          isHalal: Boolean(fsItem.isHalal),
+          specialDate: fsItem.specialDate || void 0,
+          availableDays: fsItem.availableDays || void 0,
+          unitLabel: fsItem.unitLabel || void 0,
+          stockStatus: fsItem.stockStatus || void 0,
+          createdAt: fsItem.createdAt || (/* @__PURE__ */ new Date()).toISOString(),
+          expiresAt: fsItem.expiresAt || void 0,
+          contactLinks: sqliteShop ? {
+            whatsappPhone: sqliteShop.whatsapp_phone,
+            viberPhone: sqliteShop.viber_phone,
+            lineId: sqliteShop.line_id,
+            facebookUrl: sqliteShop.facebook_url,
+            phoneNumber: sqliteShop.phone_number
+          } : fsShop ? {
+            whatsappPhone: fsShop.whatsappPhone,
+            viberPhone: fsShop.viberPhone,
+            lineId: fsShop.lineId,
+            facebookUrl: fsShop.facebookUrl,
+            phoneNumber: fsShop.phoneNumber
+          } : void 0,
+          isSaved: true,
+          saveCount: Math.max(sqliteCount, fsCount)
+        });
+      }
+    }
+    const orderedResult = orderedSavedIds.map((id) => formattedById.get(id)).filter(Boolean);
+    return res.json(orderedResult);
   } catch (err) {
     console.error("Error fetching saved items:", err);
     return res.status(500).json({ error: "Failed to fetch saved items" });
+  }
+});
+app3.get("/api/user/social-ids", async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    const followRows = db.prepare("SELECT shop_id FROM follows WHERE customer_id = ? ORDER BY created_at DESC").all(user.id);
+    const savedRows = db.prepare("SELECT item_id FROM saved_items WHERE customer_id = ? ORDER BY created_at DESC").all(user.id);
+    const [fsFollowIds, fsSavedIds] = await Promise.all([
+      getFollowedShopIdsFromFirestore(user.id, user.email).catch(() => null),
+      getSavedItemIdsFromFirestore(user.id, user.email).catch(() => null)
+    ]);
+    const followedShopIds = Array.from(
+      /* @__PURE__ */ new Set([
+        ...followRows.map((r) => r.shop_id).filter(Boolean),
+        ...Array.isArray(fsFollowIds) ? fsFollowIds : []
+      ])
+    );
+    const savedItemIds = Array.from(
+      /* @__PURE__ */ new Set([
+        ...savedRows.map((r) => r.item_id).filter(Boolean),
+        ...Array.isArray(fsSavedIds) ? fsSavedIds : []
+      ])
+    );
+    return res.json({
+      followedShopIds,
+      savedItemIds
+    });
+  } catch (err) {
+    console.error("Error fetching social IDs:", err);
+    return res.status(500).json({ error: "Failed to fetch user social IDs" });
+  }
+});
+app3.post("/api/user/social-sync", async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    const sanitizeIdList = (raw) => Array.isArray(raw) ? Array.from(
+      new Set(
+        raw.filter((id) => typeof id === "string" && id.trim().length > 0).map((id) => id.trim())
+      )
+    ).slice(0, 200) : [];
+    const followedShopIds = sanitizeIdList(req.body?.followedShopIds);
+    const savedItemIds = sanitizeIdList(req.body?.savedItemIds);
+    const unfollowedSet = new Set(sanitizeIdList(req.body?.unfollowedShopIds));
+    const unsavedSet = new Set(sanitizeIdList(req.body?.unsavedItemIds));
+    const unfollowedShopIds = Array.from(unfollowedSet);
+    const unsavedItemIds = Array.from(unsavedSet);
+    const existingUser = db.prepare("SELECT 1 FROM users WHERE id = ?").get(user.id);
+    if (!existingUser) {
+      db.prepare(`
+        INSERT OR IGNORE INTO users (id, email, password_hash, name, role, avatar_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        user.id,
+        user.email || "user@burmeal.app",
+        "$2b$10$dummyhashforfirebaseuserauthsincenosqlitepasswordwasprovided",
+        user.name || "User",
+        user.role || "CUSTOMER",
+        user.avatarUrl || "",
+        (/* @__PURE__ */ new Date()).toISOString()
+      );
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const addedFollows = [];
+    const removedFollows = [];
+    const addedSaves = [];
+    const removedSaves = [];
+    const applySocialTx = db.transaction(() => {
+      const insertFollowStmt = db.prepare(
+        "INSERT OR IGNORE INTO follows (customer_id, shop_id, created_at) VALUES (?, ?, ?)"
+      );
+      const deleteFollowStmt = db.prepare(
+        "DELETE FROM follows WHERE customer_id = ? AND shop_id = ?"
+      );
+      const insertSaveStmt = db.prepare(
+        "INSERT OR IGNORE INTO saved_items (customer_id, item_id, created_at) VALUES (?, ?, ?)"
+      );
+      const deleteSaveStmt = db.prepare(
+        "DELETE FROM saved_items WHERE customer_id = ? AND item_id = ?"
+      );
+      for (const sId of unfollowedShopIds) {
+        if (deleteFollowStmt.run(user.id, sId).changes > 0) {
+          removedFollows.push(sId);
+        }
+      }
+      for (const sId of followedShopIds) {
+        if (unfollowedSet.has(sId)) continue;
+        if (insertFollowStmt.run(user.id, sId, now).changes > 0) {
+          addedFollows.push(sId);
+        }
+      }
+      for (const iId of unsavedItemIds) {
+        if (deleteSaveStmt.run(user.id, iId).changes > 0) {
+          removedSaves.push(iId);
+        }
+      }
+      for (const iId of savedItemIds) {
+        if (unsavedSet.has(iId)) continue;
+        if (insertSaveStmt.run(user.id, iId, now).changes > 0) {
+          addedSaves.push(iId);
+        }
+      }
+    });
+    applySocialTx();
+    const updatedFollowRows = db.prepare("SELECT shop_id FROM follows WHERE customer_id = ? ORDER BY created_at DESC").all(user.id);
+    const updatedSavedRows = db.prepare("SELECT item_id FROM saved_items WHERE customer_id = ? ORDER BY created_at DESC").all(user.id);
+    for (const sId of addedFollows) {
+      const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM follows WHERE shop_id = ?").get(sId);
+      void syncFollowToFirestore(user.id, sId, true, user.email, {
+        delta: 1,
+        sqliteFollowerCount: Math.max(0, Number(countRow?.cnt) || 0)
+      });
+    }
+    for (const sId of removedFollows) {
+      const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM follows WHERE shop_id = ?").get(sId);
+      void syncFollowToFirestore(user.id, sId, false, user.email, {
+        delta: -1,
+        sqliteFollowerCount: Math.max(0, Number(countRow?.cnt) || 0)
+      });
+    }
+    for (const iId of addedSaves) {
+      const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM saved_items WHERE item_id = ?").get(iId);
+      void syncSavedItemToFirestore(user.id, iId, true, user.email, {
+        delta: 1,
+        sqliteSaveCount: Math.max(0, Number(countRow?.cnt) || 0)
+      });
+    }
+    for (const iId of removedSaves) {
+      const countRow = db.prepare("SELECT COUNT(DISTINCT customer_id) as cnt FROM saved_items WHERE item_id = ?").get(iId);
+      void syncSavedItemToFirestore(user.id, iId, false, user.email, {
+        delta: -1,
+        sqliteSaveCount: Math.max(0, Number(countRow?.cnt) || 0)
+      });
+    }
+    return res.json({
+      success: true,
+      followedShopIds: updatedFollowRows.map((r) => r.shop_id).filter(Boolean),
+      savedItemIds: updatedSavedRows.map((r) => r.item_id).filter(Boolean)
+    });
+  } catch (err) {
+    console.error("Error syncing user social IDs:", err);
+    return res.status(500).json({ error: "Failed to sync user social IDs" });
   }
 });
 function formatDailySpecialPostRow(row) {

@@ -80,7 +80,10 @@ export const ShopCard: React.FC<ShopCardProps> = React.memo(({ shop, knownShops,
           </div>
           <div className="flex items-center gap-1.5 text-stone-100 font-medium shrink-0 tabular-nums">
             {(() => {
-              const followerCount = shop.followerCount || 0;
+              const followerCount =
+                typeof shop.followerCount === 'number' && Number.isFinite(shop.followerCount)
+                  ? Math.max(0, Math.floor(shop.followerCount))
+                  : 0;
               return (
                 <span data-testid={`shop-card-follower-count-${shop.id}`}>
                   {followerCount} {followerCount === 1 ? t.followerSingular : t.followers}

@@ -137,8 +137,8 @@ function getLocalDb(): DbState {
     shops,
     menuItems,
     follows: delta.follows || DEFAULT_DELTA.follows,
-    savedItems: (delta.savedItems || DEFAULT_DELTA.savedItems).filter((s) =>
-      menuItems.some((m) => m.id === s.itemId)
+    savedItems: (delta.savedItems || DEFAULT_DELTA.savedItems).filter(
+      (s) => Boolean(s?.customerId && s?.itemId) && !deletedIds.has(s.itemId)
     ),
   };
   return cachedState;
@@ -221,7 +221,7 @@ function saveLocalDb(state: DbState) {
 function getUserIdFromToken(token?: string | null): string | null {
   if (!token) return null;
   const db = getLocalDb();
-  if (token.startsWith('tok_usr_')) {
+  if (token.startsWith('tok_')) {
     const id = token.replace('tok_', '');
     const user = db.users.find((u) => u.id === id);
     if (user) return user.id;
@@ -238,21 +238,41 @@ function getUserIdFromToken(token?: string | null): string | null {
 
 export const apiClient = {
   // Get all shops (with optional country & region filtering)
-  async getShops(params?: { country?: string; regionId?: string; status?: string; followedOnly?: boolean } | string | null, tokenParam?: string | null): Promise<Shop[]> {
-    const token = typeof params === 'string' ? params : tokenParam;
+  async getShops(
+    params?: { country?: string; regionId?: string; status?: string; followedOnly?: boolean } | string | null,
+    tokenParam?: string | null,
+    syncContext?: BackendSyncContext
+  ): Promise<Shop[]> {
+    let activeToken = (typeof params === 'string' ? params : tokenParam) || null;
     const filterParams = typeof params === 'object' && params !== null ? params : {};
 
-    try {
+    const buildUrl = () => {
       const sp = new URLSearchParams();
       if (filterParams.country) sp.append('country', filterParams.country);
       if (filterParams.regionId) sp.append('regionId', filterParams.regionId);
       if (filterParams.status) sp.append('status', filterParams.status);
       if (filterParams.followedOnly) sp.append('followedOnly', 'true');
+      return `/api/shops${sp.toString() ? `?${sp.toString()}` : ''}`;
+    };
 
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const url = `/api/shops${sp.toString() ? `?${sp.toString()}` : ''}`;
-      const res = await fetch(url, { headers });
+    try {
+      const url = buildUrl();
+      const attemptGet = async (bearer?: string | null) => {
+        const headers: Record<string, string> = {};
+        if (bearer) headers['Authorization'] = `Bearer ${bearer}`;
+        return fetch(url, { headers });
+      };
+
+      let res = await attemptGet(activeToken);
+      if (filterParams.followedOnly && shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+          res = await attemptGet(activeToken);
+        }
+      }
+
       if (res.ok) {
         const contentType = res.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
@@ -268,7 +288,7 @@ export const apiClient = {
 
     // Client persistent fallback
     const db = getLocalDb();
-    const userId = getUserIdFromToken(token);
+    const userId = getUserIdFromToken(activeToken);
     let shops = db.shops;
 
     // Apply followedOnly or region/country filtering and exclude closed shops in public lists
@@ -832,16 +852,41 @@ export const apiClient = {
   },
 
   // Get saved items for current user
-  async getSavedItems(token?: string | null): Promise<MenuItem[]> {
+  async getSavedItems(
+    token?: string | null,
+    syncContext?: BackendSyncContext
+  ): Promise<MenuItem[]> {
+    let activeToken = token || null;
     try {
-      if (token) {
-        const res = await fetch('/api/saved-items', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+      if (!activeToken && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+        }
+      }
+
+      if (activeToken) {
+        const attemptGet = (bearer: string) =>
+          fetch('/api/saved-items', {
+            headers: { Authorization: `Bearer ${bearer}` },
+          });
+        let res = await attemptGet(activeToken);
+        if (shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+          const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+          if (synced.token) {
+            activeToken = synced.token;
+            syncContext.onSessionSynced?.(synced);
+            res = await attemptGet(activeToken);
+          }
+        }
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
-            return await res.json();
+            const items = await res.json();
+            if (Array.isArray(items)) {
+              return items;
+            }
           }
         }
       }
@@ -849,7 +894,7 @@ export const apiClient = {
 
     cachedState = null;
     const db = getLocalDb();
-    const userId = getUserIdFromToken(token);
+    const userId = getUserIdFromToken(activeToken) || syncContext?.user?.id || null;
     if (!userId) return [];
 
     const savedIds = db.savedItems.filter((s) => s.customerId === userId).map((s) => s.itemId);
@@ -872,26 +917,130 @@ export const apiClient = {
   },
 
   async getUserSocialIds(
-    token?: string | null
-  ): Promise<{ followedShopIds: string[]; savedItemIds: string[] }> {
+    token?: string | null,
+    syncContext?: BackendSyncContext
+  ): Promise<{ followedShopIds: string[]; savedItemIds: string[]; ok: boolean }> {
+    let activeToken = token || null;
     try {
-      if (token) {
-        const res = await fetch('/api/user/social-ids', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+      if (!activeToken && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+        }
+      }
+
+      if (activeToken) {
+        const attemptGet = (bearer: string) =>
+          fetch('/api/user/social-ids', {
+            headers: { Authorization: `Bearer ${bearer}` },
+          });
+        let res = await attemptGet(activeToken);
+        if (shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+          const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+          if (synced.token) {
+            activeToken = synced.token;
+            syncContext.onSessionSynced?.(synced);
+            res = await attemptGet(activeToken);
+          }
+        }
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
             const data = await res.json();
+            const followedShopIds = Array.isArray(data?.followedShopIds)
+              ? data.followedShopIds.filter((id: unknown): id is string => typeof id === 'string' && Boolean(id))
+              : [];
+            const savedItemIds = Array.isArray(data?.savedItemIds)
+              ? data.savedItemIds.filter((id: unknown): id is string => typeof id === 'string' && Boolean(id))
+              : [];
+
+            const userId = getUserIdFromToken(activeToken) || syncContext?.user?.id || null;
+            if (userId) {
+              const db = getLocalDb();
+              db.follows = [
+                ...db.follows.filter((f) => f.customerId !== userId),
+                ...followedShopIds.map((shopId: string) => ({ customerId: userId, shopId })),
+              ];
+              db.savedItems = [
+                ...db.savedItems.filter((s) => s.customerId !== userId),
+                ...savedItemIds.map((itemId: string) => ({ customerId: userId, itemId })),
+              ];
+              saveLocalDb(db);
+            }
+
             return {
-              followedShopIds: Array.isArray(data?.followedShopIds) ? data.followedShopIds : [],
-              savedItemIds: Array.isArray(data?.savedItemIds) ? data.savedItemIds : [],
+              followedShopIds,
+              savedItemIds,
+              ok: true,
             };
           }
         }
       }
     } catch {}
-    return { followedShopIds: [], savedItemIds: [] };
+
+    const db = getLocalDb();
+    const userId = getUserIdFromToken(activeToken) || syncContext?.user?.id || null;
+    if (!userId) {
+      return { followedShopIds: [], savedItemIds: [], ok: false };
+    }
+    return {
+      followedShopIds: db.follows.filter((f) => f.customerId === userId).map((f) => f.shopId),
+      savedItemIds: db.savedItems.filter((s) => s.customerId === userId).map((s) => s.itemId),
+      ok: false,
+    };
+  },
+
+  async syncUserSocialIds(
+    payload: {
+      followedShopIds?: string[];
+      savedItemIds?: string[];
+      unfollowedShopIds?: string[];
+      unsavedItemIds?: string[];
+    },
+    token?: string | null,
+    syncContext?: BackendSyncContext
+  ): Promise<{ ok: boolean; followedShopIds?: string[]; savedItemIds?: string[] }> {
+    try {
+      let activeToken = token || null;
+      if (!activeToken && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+        }
+      }
+      if (!activeToken) return { ok: false };
+
+      const attemptPost = (bearer: string) =>
+        fetch('/api/user/social-sync', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${bearer}`,
+          },
+          body: JSON.stringify(payload),
+        });
+
+      let res = await attemptPost(activeToken);
+      if (shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+          res = await attemptPost(activeToken);
+        }
+      }
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        return {
+          ok: true,
+          followedShopIds: Array.isArray(data?.followedShopIds) ? data.followedShopIds : undefined,
+          savedItemIds: Array.isArray(data?.savedItemIds) ? data.savedItemIds : undefined,
+        };
+      }
+    } catch {}
+    return { ok: false };
   },
 
   // Toggle save
@@ -899,30 +1048,55 @@ export const apiClient = {
     itemId: string,
     token?: string | null,
     desiredState?: boolean,
-    options?: { skipFirestoreCounterSync?: boolean }
-  ): Promise<{ saved: boolean; saveCount?: number }> {
+    options?: { skipFirestoreCounterSync?: boolean },
+    syncContext?: BackendSyncContext
+  ): Promise<{ saved: boolean; saveCount?: number; serverSynced?: boolean }> {
+    let serverSynced = false;
+    let serverSaved: boolean | undefined;
+    let serverSaveCount: number | undefined;
+    let activeToken = token || null;
+
     try {
-      if (token) {
-        const res = await fetch(`/api/menu-items/${itemId}/save`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            ...(desiredState !== undefined ? { desiredState } : {}),
-            ...(options?.skipFirestoreCounterSync ? { skipFirestoreCounterSync: true } : {}),
-          }),
-        });
+      if (!activeToken && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+        }
+      }
+
+      if (activeToken) {
+        const attemptPost = (bearer: string) =>
+          fetch(`/api/menu-items/${itemId}/save`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${bearer}`,
+            },
+            body: JSON.stringify({
+              ...(desiredState !== undefined ? { desiredState } : {}),
+              ...(options?.skipFirestoreCounterSync ? { skipFirestoreCounterSync: true } : {}),
+            }),
+          });
+
+        let res = await attemptPost(activeToken);
+        if (shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+          const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+          if (synced.token) {
+            activeToken = synced.token;
+            syncContext.onSessionSynced?.(synced);
+            res = await attemptPost(activeToken);
+          }
+        }
+
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
             const data = await res.json();
             if (typeof data?.saved === 'boolean') {
-              return {
-                saved: data.saved,
-                saveCount: typeof data.saveCount === 'number' ? data.saveCount : undefined,
-              };
+              serverSynced = true;
+              serverSaved = data.saved;
+              serverSaveCount = typeof data.saveCount === 'number' ? data.saveCount : undefined;
             }
           }
         }
@@ -930,10 +1104,19 @@ export const apiClient = {
     } catch {}
 
     const db = getLocalDb();
-    const userId = getUserIdFromToken(token);
-    if (!userId) return { saved: false };
+    const userId = getUserIdFromToken(activeToken) || syncContext?.user?.id || null;
+    if (!userId) {
+      return serverSynced
+        ? { saved: Boolean(serverSaved), saveCount: serverSaveCount, serverSynced: true }
+        : { saved: false, serverSynced: false };
+    }
     const exists = db.savedItems.some((s) => s.customerId === userId && s.itemId === itemId);
-    const nextSaved = desiredState !== undefined ? desiredState : !exists;
+    const nextSaved =
+      typeof serverSaved === 'boolean'
+        ? serverSaved
+        : desiredState !== undefined
+        ? desiredState
+        : !exists;
     if (!nextSaved) {
       db.savedItems = db.savedItems.filter((s) => !(s.customerId === userId && s.itemId === itemId));
     } else if (!exists) {
@@ -942,7 +1125,11 @@ export const apiClient = {
     saveLocalDb(db);
     return {
       saved: nextSaved,
-      saveCount: db.savedItems.filter((s) => s.itemId === itemId).length,
+      saveCount:
+        typeof serverSaveCount === 'number'
+          ? serverSaveCount
+          : db.savedItems.filter((s) => s.itemId === itemId).length,
+      serverSynced,
     };
   },
 
@@ -951,30 +1138,56 @@ export const apiClient = {
     shopId: string,
     token?: string | null,
     desiredState?: boolean,
-    options?: { skipFirestoreCounterSync?: boolean }
-  ): Promise<{ followed: boolean; followerCount?: number }> {
+    options?: { skipFirestoreCounterSync?: boolean },
+    syncContext?: BackendSyncContext
+  ): Promise<{ followed: boolean; followerCount?: number; serverSynced?: boolean }> {
+    let serverSynced = false;
+    let serverFollowed: boolean | undefined;
+    let serverFollowerCount: number | undefined;
+    let activeToken = token || null;
+
     try {
-      if (token) {
-        const res = await fetch(`/api/shops/${shopId}/follow`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            ...(desiredState !== undefined ? { desiredState } : {}),
-            ...(options?.skipFirestoreCounterSync ? { skipFirestoreCounterSync: true } : {}),
-          }),
-        });
+      if (!activeToken && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+        }
+      }
+
+      if (activeToken) {
+        const attemptPost = (bearer: string) =>
+          fetch(`/api/shops/${shopId}/follow`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${bearer}`,
+            },
+            body: JSON.stringify({
+              ...(desiredState !== undefined ? { desiredState } : {}),
+              ...(options?.skipFirestoreCounterSync ? { skipFirestoreCounterSync: true } : {}),
+            }),
+          });
+
+        let res = await attemptPost(activeToken);
+        if (shouldRetryWithBackendSync(res.status) && syncContext?.user) {
+          const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+          if (synced.token) {
+            activeToken = synced.token;
+            syncContext.onSessionSynced?.(synced);
+            res = await attemptPost(activeToken);
+          }
+        }
+
         if (res.ok) {
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
             const data = await res.json();
             if (typeof data?.followed === 'boolean') {
-              return {
-                followed: data.followed,
-                followerCount: typeof data.followerCount === 'number' ? data.followerCount : undefined,
-              };
+              serverSynced = true;
+              serverFollowed = data.followed;
+              serverFollowerCount =
+                typeof data.followerCount === 'number' ? data.followerCount : undefined;
             }
           }
         }
@@ -982,10 +1195,19 @@ export const apiClient = {
     } catch {}
 
     const db = getLocalDb();
-    const userId = getUserIdFromToken(token);
-    if (!userId) return { followed: false };
+    const userId = getUserIdFromToken(activeToken) || syncContext?.user?.id || null;
+    if (!userId) {
+      return serverSynced
+        ? { followed: Boolean(serverFollowed), followerCount: serverFollowerCount, serverSynced: true }
+        : { followed: false, serverSynced: false };
+    }
     const exists = db.follows.some((f) => f.customerId === userId && f.shopId === shopId);
-    const nextFollowed = desiredState !== undefined ? desiredState : !exists;
+    const nextFollowed =
+      typeof serverFollowed === 'boolean'
+        ? serverFollowed
+        : desiredState !== undefined
+        ? desiredState
+        : !exists;
     if (!nextFollowed) {
       db.follows = db.follows.filter((f) => !(f.customerId === userId && f.shopId === shopId));
     } else if (!exists) {
@@ -994,7 +1216,11 @@ export const apiClient = {
     saveLocalDb(db);
     return {
       followed: nextFollowed,
-      followerCount: db.follows.filter((f) => f.shopId === shopId).length,
+      followerCount:
+        typeof serverFollowerCount === 'number'
+          ? serverFollowerCount
+          : db.follows.filter((f) => f.shopId === shopId).length,
+      serverSynced,
     };
   },
 
@@ -1127,6 +1353,12 @@ export const apiClient = {
         const ct = res.headers.get('content-type') || '';
         if (ct.includes('application/json')) {
           const data = await res.json();
+          if (data?.token) {
+            localStorage.setItem(TOKEN_KEY, data.token);
+            if (data.shopId) {
+              localStorage.setItem(SHOP_ID_KEY, data.shopId);
+            }
+          }
           return { token: data.token, shopId: data.shopId };
         }
       }

@@ -82,6 +82,14 @@ import {
   loadProfileActivities,
   recordProfileActivity,
 } from './utils/profileHelpers';
+import {
+  applyLocalSocialToggle,
+  applyPendingSocialMutations,
+  computeIdsNeedingSync,
+  loadLocalSocialState,
+  markLocalSocialSynced,
+  reconcileRemoteSocialIds,
+} from './utils/socialPersistenceHelpers';
 
 const FollowedShopRow = lazyWithRetry(() =>
   import('./components/FollowedShopRow').then((m) => ({ default: m.FollowedShopRow }))
@@ -561,8 +569,69 @@ export default function App() {
   effectiveFollowedIdsRef.current = effectiveFollowedIds;
   const effectiveSavedIdsRef = useRef(effectiveSavedIds);
   effectiveSavedIdsRef.current = effectiveSavedIds;
+  const firestoreFollowedIdsRef = useRef(firestoreFollowedIds);
+  firestoreFollowedIdsRef.current = firestoreFollowedIds;
+  const firestoreSavedIdsRef = useRef(firestoreSavedIds);
+  firestoreSavedIdsRef.current = firestoreSavedIds;
+  const backendFollowedIdsRef = useRef(backendFollowedIds);
+  backendFollowedIdsRef.current = backendFollowedIds;
+  const backendSavedIdsRef = useRef(backendSavedIds);
+  backendSavedIdsRef.current = backendSavedIds;
   const currentTabRef = useRef(currentTab);
   currentTabRef.current = currentTab;
+
+  const hasAuthoritativeFirestoreFollowsRef = useRef(false);
+  const hasAuthoritativeFirestoreSavedRef = useRef(false);
+  const prevAuthoritativeFirestoreFollowsRef = useRef<Set<string>>(new Set());
+  const prevAuthoritativeFirestoreSavedRef = useRef<Set<string>>(new Set());
+  const hasBackendSocialLoadedRef = useRef(false);
+  const syncedRemoteDiffKeyRef = useRef<string>('');
+  const getBrowserStorage = () =>
+    typeof window !== 'undefined' ? window.localStorage : null;
+
+  // Hydrate per-user cached social IDs synchronously on sign-in / reload so Followed Shops & Saved Items never flash empty
+  useEffect(() => {
+    const storage = getBrowserStorage();
+    if (!isSignedIn || !user?.id) {
+      hasAuthoritativeFirestoreFollowsRef.current = false;
+      hasAuthoritativeFirestoreSavedRef.current = false;
+      prevAuthoritativeFirestoreFollowsRef.current = new Set();
+      prevAuthoritativeFirestoreSavedRef.current = new Set();
+      hasBackendSocialLoadedRef.current = false;
+      syncedRemoteDiffKeyRef.current = '';
+      if (!isSignedIn) {
+        setFirestoreFollowedIds([]);
+        setFirestoreSavedIds([]);
+        setBackendFollowedIds([]);
+        setBackendSavedIds([]);
+      }
+      return;
+    }
+
+    const cached = loadLocalSocialState(storage, user.id);
+    const initialFollowed = applyPendingSocialMutations(cached.followedShopIds, cached.pendingFollows);
+    const initialSaved = applyPendingSocialMutations(cached.savedItemIds, cached.pendingSaves);
+    const deletedFollows = new Set(
+      Object.entries(cached.pendingFollows)
+        .filter(([, desired]) => desired === false)
+        .map(([id]) => id)
+    );
+    const deletedSaves = new Set(
+      Object.entries(cached.pendingSaves)
+        .filter(([, desired]) => desired === false)
+        .map(([id]) => id)
+    );
+    if (initialFollowed.length > 0 || deletedFollows.size > 0) {
+      setBackendFollowedIds((prev) =>
+        mergeUniqueIds(prev, initialFollowed).filter((id) => !deletedFollows.has(id))
+      );
+    }
+    if (initialSaved.length > 0 || deletedSaves.size > 0) {
+      setBackendSavedIds((prev) =>
+        mergeUniqueIds(prev, initialSaved).filter((id) => !deletedSaves.has(id))
+      );
+    }
+  }, [isSignedIn, user?.id]);
 
   // Subscribe to global Firestore shops, menu_items, & daily_special_posts caches
   useEffect(() => {
@@ -587,25 +656,276 @@ export default function App() {
   // Subscribe to Firestore follows & saved_items once Firebase Auth is ready
   useEffect(() => {
     if (!firebaseUid || (!user?.id && !user?.email)) {
+      hasAuthoritativeFirestoreFollowsRef.current = false;
+      hasAuthoritativeFirestoreSavedRef.current = false;
+      prevAuthoritativeFirestoreFollowsRef.current = new Set();
+      prevAuthoritativeFirestoreSavedRef.current = new Set();
       setFirestoreFollowedIds([]);
       setFirestoreSavedIds([]);
       return;
     }
+
+    const storage = getBrowserStorage();
+    const activeUserId = user.id || firebaseUid;
+
     const unsubFollows = firestoreService.subscribeFollows(
       user.id || '',
-      (ids) => setFirestoreFollowedIds(ids),
+      (ids, isAuthoritative) => {
+        const reconciled = reconcileRemoteSocialIds(storage, activeUserId, 'follow', ids, {
+          authoritative: Boolean(isAuthoritative),
+          currentIds: firestoreFollowedIdsRef.current,
+          clearMatchedPending: false,
+        });
+        setFirestoreFollowedIds(reconciled.resolvedIds);
+
+        if (isAuthoritative) {
+          const prevSet = prevAuthoritativeFirestoreFollowsRef.current;
+          const nextSet = new Set(ids);
+          const removedRemotely = Array.from(prevSet).filter(
+            (id) => !nextSet.has(id) && reconciled.state.pendingFollows[id] !== true
+          );
+          if (removedRemotely.length > 0) {
+            const removedSet = new Set(removedRemotely);
+            setBackendFollowedIds((prev) => prev.filter((id) => !removedSet.has(id)));
+            if (token) {
+              void apiClient.syncUserSocialIds(
+                { unfollowedShopIds: removedRemotely },
+                token,
+                {
+                  user,
+                  shop: ownerShop,
+                  onSessionSynced: () => {
+                    void syncBackendSession(user, ownerShop);
+                  },
+                }
+              );
+            }
+          }
+          prevAuthoritativeFirestoreFollowsRef.current = nextSet;
+          hasAuthoritativeFirestoreFollowsRef.current = true;
+
+          for (const shopToPush of reconciled.pendingToPush) {
+            void firestoreService.toggleFollow(activeUserId, shopToPush, user.email, true).catch(() => {});
+          }
+          for (const shopToDelete of reconciled.pendingToDelete) {
+            void firestoreService.toggleFollow(activeUserId, shopToDelete, user.email, false).catch(() => {});
+          }
+        }
+      },
       user.email
     );
+
     const unsubSaved = firestoreService.subscribeSavedItems(
       user.id || '',
-      (ids) => setFirestoreSavedIds(ids),
+      (ids, isAuthoritative) => {
+        const reconciled = reconcileRemoteSocialIds(storage, activeUserId, 'save', ids, {
+          authoritative: Boolean(isAuthoritative),
+          currentIds: firestoreSavedIdsRef.current,
+          clearMatchedPending: false,
+        });
+        setFirestoreSavedIds(reconciled.resolvedIds);
+
+        if (isAuthoritative) {
+          const prevSet = prevAuthoritativeFirestoreSavedRef.current;
+          const nextSet = new Set(ids);
+          const removedRemotely = Array.from(prevSet).filter(
+            (id) => !nextSet.has(id) && reconciled.state.pendingSaves[id] !== true
+          );
+          if (removedRemotely.length > 0) {
+            const removedSet = new Set(removedRemotely);
+            setBackendSavedIds((prev) => prev.filter((id) => !removedSet.has(id)));
+            if (token) {
+              void apiClient.syncUserSocialIds(
+                { unsavedItemIds: removedRemotely },
+                token,
+                {
+                  user,
+                  shop: ownerShop,
+                  onSessionSynced: () => {
+                    void syncBackendSession(user, ownerShop);
+                  },
+                }
+              );
+            }
+          }
+          prevAuthoritativeFirestoreSavedRef.current = nextSet;
+          hasAuthoritativeFirestoreSavedRef.current = true;
+
+          for (const itemToPush of reconciled.pendingToPush) {
+            void firestoreService.toggleSaveItem(activeUserId, itemToPush, user.email, true).catch(() => {});
+          }
+          for (const itemToDelete of reconciled.pendingToDelete) {
+            void firestoreService.toggleSaveItem(activeUserId, itemToDelete, user.email, false).catch(() => {});
+          }
+        }
+      },
       user.email
     );
+
     return () => {
       unsubFollows();
       unsubSaved();
     };
-  }, [firebaseUid, user?.id, user?.email]);
+  }, [firebaseUid, user?.id, user?.email, token]);
+
+  // Bidirectional catch-up once Firestore & Backend social states are loaded
+  useEffect(() => {
+    if (!isSignedIn || !user?.id || !hasAuthoritativeFirestoreFollowsRef.current || !hasAuthoritativeFirestoreSavedRef.current) {
+      return;
+    }
+    if (!hasBackendSocialLoadedRef.current) return;
+
+    const storage = getBrowserStorage();
+    const localState = loadLocalSocialState(storage, user.id);
+
+    const rawFsFollowSet = prevAuthoritativeFirestoreFollowsRef.current;
+    const rawFsSavedSet = prevAuthoritativeFirestoreSavedRef.current;
+    const backendFollowSet = new Set(backendFollowedIds);
+    const backendSavedSet = new Set(backendSavedIds);
+
+    const pendingFollowsToPushFs: string[] = [];
+    const pendingFollowsToDeleteFs: string[] = [];
+    const pendingFollowsToPushBe: string[] = [];
+    const pendingFollowsToDeleteBe: string[] = [];
+
+    for (const [id, desired] of Object.entries(localState.pendingFollows)) {
+      const inFs = rawFsFollowSet.has(id);
+      const inBe = backendFollowSet.has(id);
+      if (inFs === desired && inBe === desired) {
+        markLocalSocialSynced(storage, user.id, 'follow', id, desired);
+        continue;
+      }
+      if (desired) {
+        if (!inFs && firebaseUid) pendingFollowsToPushFs.push(id);
+        if (!inBe && token) pendingFollowsToPushBe.push(id);
+      } else {
+        if (inFs && firebaseUid) pendingFollowsToDeleteFs.push(id);
+        if (inBe && token) pendingFollowsToDeleteBe.push(id);
+      }
+    }
+
+    const pendingSavesToPushFs: string[] = [];
+    const pendingSavesToDeleteFs: string[] = [];
+    const pendingSavesToPushBe: string[] = [];
+    const pendingSavesToDeleteBe: string[] = [];
+
+    for (const [id, desired] of Object.entries(localState.pendingSaves)) {
+      const inFs = rawFsSavedSet.has(id);
+      const inBe = backendSavedSet.has(id);
+      if (inFs === desired && inBe === desired) {
+        markLocalSocialSynced(storage, user.id, 'save', id, desired);
+        continue;
+      }
+      if (desired) {
+        if (!inFs && firebaseUid) pendingSavesToPushFs.push(id);
+        if (!inBe && token) pendingSavesToPushBe.push(id);
+      } else {
+        if (inFs && firebaseUid) pendingSavesToDeleteFs.push(id);
+        if (inBe && token) pendingSavesToDeleteBe.push(id);
+      }
+    }
+
+    const fsFollowArr = Array.from(rawFsFollowSet);
+    const fsSavedArr = Array.from(rawFsSavedSet);
+
+    const followsMissingInFirestore = firebaseUid
+      ? mergeUniqueIds(
+          computeIdsNeedingSync(backendFollowedIds, fsFollowArr, localState.pendingFollows),
+          pendingFollowsToPushFs
+        )
+      : [];
+    const savesMissingInFirestore = firebaseUid
+      ? mergeUniqueIds(
+          computeIdsNeedingSync(backendSavedIds, fsSavedArr, localState.pendingSaves),
+          pendingSavesToPushFs
+        )
+      : [];
+    const followsMissingInBackend = token
+      ? mergeUniqueIds(
+          computeIdsNeedingSync(fsFollowArr, backendFollowedIds, localState.pendingFollows),
+          pendingFollowsToPushBe
+        )
+      : [];
+    const savesMissingInBackend = token
+      ? mergeUniqueIds(
+          computeIdsNeedingSync(fsSavedArr, backendSavedIds, localState.pendingSaves),
+          pendingSavesToPushBe
+        )
+      : [];
+
+    const syncSignature = JSON.stringify([
+      user.id,
+      followsMissingInFirestore,
+      pendingFollowsToDeleteFs,
+      savesMissingInFirestore,
+      pendingSavesToDeleteFs,
+      followsMissingInBackend,
+      pendingFollowsToDeleteBe,
+      savesMissingInBackend,
+      pendingSavesToDeleteBe,
+    ]);
+    if (
+      followsMissingInFirestore.length === 0 &&
+      pendingFollowsToDeleteFs.length === 0 &&
+      savesMissingInFirestore.length === 0 &&
+      pendingSavesToDeleteFs.length === 0 &&
+      followsMissingInBackend.length === 0 &&
+      pendingFollowsToDeleteBe.length === 0 &&
+      savesMissingInBackend.length === 0 &&
+      pendingSavesToDeleteBe.length === 0
+    ) {
+      return;
+    }
+    if (syncedRemoteDiffKeyRef.current === syncSignature) return;
+    syncedRemoteDiffKeyRef.current = syncSignature;
+
+    for (const sId of followsMissingInFirestore) {
+      void firestoreService.toggleFollow(user.id, sId, user.email, true).catch(() => {});
+    }
+    for (const sId of pendingFollowsToDeleteFs) {
+      void firestoreService.toggleFollow(user.id, sId, user.email, false).catch(() => {});
+    }
+    for (const iId of savesMissingInFirestore) {
+      void firestoreService.toggleSaveItem(user.id, iId, user.email, true).catch(() => {});
+    }
+    for (const iId of pendingSavesToDeleteFs) {
+      void firestoreService.toggleSaveItem(user.id, iId, user.email, false).catch(() => {});
+    }
+    if (
+      (followsMissingInBackend.length > 0 ||
+        pendingFollowsToDeleteBe.length > 0 ||
+        savesMissingInBackend.length > 0 ||
+        pendingSavesToDeleteBe.length > 0) &&
+      token
+    ) {
+      void apiClient.syncUserSocialIds(
+        {
+          followedShopIds: followsMissingInBackend,
+          unfollowedShopIds: pendingFollowsToDeleteBe,
+          savedItemIds: savesMissingInBackend,
+          unsavedItemIds: pendingSavesToDeleteBe,
+        },
+        token,
+        {
+          user,
+          shop: ownerShop,
+          onSessionSynced: () => {
+            void syncBackendSession(user, ownerShop);
+          },
+        }
+      );
+    }
+  }, [
+    isSignedIn,
+    firebaseUid,
+    user?.id,
+    user?.email,
+    token,
+    firestoreFollowedIds,
+    firestoreSavedIds,
+    backendFollowedIds,
+    backendSavedIds,
+  ]);
 
   // Load Shops scoped to user's selected Country & Region
   const loadShops = async () => {
@@ -665,19 +985,75 @@ export default function App() {
     }
   };
 
-  // Load Saved Items (only fetch unfiltered cross-region SQLite catalog when on Saved tab or when saved items aren't yet cached)
+  // Load Saved Items (non-destructive when backend/401/offline; preserves Firestore & local pending state)
   const loadSavedItems = async (includeGlobalCatalog: boolean = currentTabRef.current === 'saved') => {
     if (!isSignedIn) {
       setSavedItems([]);
       setBackendSavedIds([]);
       return;
     }
+    const storage = getBrowserStorage();
+    const syncCtx = user
+      ? {
+          user,
+          shop: ownerShop,
+          onSessionSynced: () => {
+            void syncBackendSession(user, ownerShop);
+          },
+        }
+      : undefined;
     try {
-      const [backendSaved, socialIds] = token
-        ? await Promise.all([apiClient.getSavedItems(token), apiClient.getUserSocialIds(token)])
-        : [[], { followedShopIds: [], savedItemIds: [] }];
-      setSavedItems(backendSaved);
-      setBackendSavedIds(mergeUniqueIds(socialIds.savedItemIds, backendSaved.map((i) => i.id)));
+      const [backendSaved, socialIds] =
+        token || user
+          ? await Promise.all([
+              apiClient.getSavedItems(token, syncCtx),
+              apiClient.getUserSocialIds(token, syncCtx),
+            ])
+          : [[], { followedShopIds: [], savedItemIds: [], ok: false }];
+
+      if (backendSaved.length > 0) {
+        setSavedItems(backendSaved);
+        setAllBackendItemsCache((prev) => mergeUniqueMenuItems(prev, backendSaved));
+      }
+
+      if (socialIds.ok) {
+        hasBackendSocialLoadedRef.current = true;
+      }
+
+      const rawRemoteSavedIds = mergeUniqueIds(
+        socialIds.savedItemIds,
+        backendSaved.map((i) => i.id)
+      );
+      const isLegacySqliteOnlyUser = !firebaseUid && Boolean(user?.id?.startsWith('usr_'));
+      const reconciled = reconcileRemoteSocialIds(storage, user?.id, 'save', rawRemoteSavedIds, {
+        authoritative: Boolean(socialIds.ok),
+        currentIds: backendSavedIdsRef.current,
+        clearMatchedPending: isLegacySqliteOnlyUser,
+      });
+      setBackendSavedIds(reconciled.resolvedIds);
+
+      if (socialIds.ok && (reconciled.pendingToPush.length > 0 || reconciled.pendingToDelete.length > 0)) {
+        void apiClient
+          .syncUserSocialIds(
+            {
+              savedItemIds: reconciled.pendingToPush,
+              unsavedItemIds: reconciled.pendingToDelete,
+            },
+            token,
+            syncCtx
+          )
+          .then((syncResult) => {
+            if (syncResult.ok && isLegacySqliteOnlyUser && user?.id) {
+              for (const id of reconciled.pendingToPush) {
+                markLocalSocialSynced(storage, user.id, 'save', id, true);
+              }
+              for (const id of reconciled.pendingToDelete) {
+                markLocalSocialSynced(storage, user.id, 'save', id, false);
+              }
+            }
+          });
+      }
+
       if (includeGlobalCatalog) {
         const allItemsRes = await apiClient.getMenuItems({}, token);
         if (allItemsRes?.items) {
@@ -694,14 +1070,67 @@ export default function App() {
       setBackendFollowedIds([]);
       return;
     }
+    const storage = getBrowserStorage();
+    const syncCtx = user
+      ? {
+          user,
+          shop: ownerShop,
+          onSessionSynced: () => {
+            void syncBackendSession(user, ownerShop);
+          },
+        }
+      : undefined;
     try {
-      const [backendFollowed, socialIds] = token
-        ? await Promise.all([
-            apiClient.getShops({ followedOnly: true }, token),
-            apiClient.getUserSocialIds(token),
-          ])
-        : [[], { followedShopIds: [], savedItemIds: [] }];
-      setBackendFollowedIds(mergeUniqueIds(socialIds.followedShopIds, backendFollowed.map((s) => s.id)));
+      const [backendFollowed, socialIds] =
+        token || user
+          ? await Promise.all([
+              apiClient.getShops({ followedOnly: true }, token, syncCtx),
+              apiClient.getUserSocialIds(token, syncCtx),
+            ])
+          : [[], { followedShopIds: [], savedItemIds: [], ok: false }];
+
+      if (backendFollowed.length > 0) {
+        setAllBackendShopsCache((prev) => mergeUniqueShops(prev, backendFollowed));
+      }
+
+      if (socialIds.ok) {
+        hasBackendSocialLoadedRef.current = true;
+      }
+
+      const rawRemoteFollowIds = mergeUniqueIds(
+        socialIds.followedShopIds,
+        backendFollowed.map((s) => s.id)
+      );
+      const isLegacySqliteOnlyUser = !firebaseUid && Boolean(user?.id?.startsWith('usr_'));
+      const reconciled = reconcileRemoteSocialIds(storage, user?.id, 'follow', rawRemoteFollowIds, {
+        authoritative: Boolean(socialIds.ok),
+        currentIds: backendFollowedIdsRef.current,
+        clearMatchedPending: isLegacySqliteOnlyUser,
+      });
+      setBackendFollowedIds(reconciled.resolvedIds);
+
+      if (socialIds.ok && (reconciled.pendingToPush.length > 0 || reconciled.pendingToDelete.length > 0)) {
+        void apiClient
+          .syncUserSocialIds(
+            {
+              followedShopIds: reconciled.pendingToPush,
+              unfollowedShopIds: reconciled.pendingToDelete,
+            },
+            token,
+            syncCtx
+          )
+          .then((syncResult) => {
+            if (syncResult.ok && isLegacySqliteOnlyUser && user?.id) {
+              for (const id of reconciled.pendingToPush) {
+                markLocalSocialSynced(storage, user.id, 'follow', id, true);
+              }
+              for (const id of reconciled.pendingToDelete) {
+                markLocalSocialSynced(storage, user.id, 'follow', id, false);
+              }
+            }
+          });
+      }
+
       if (includeGlobalCatalog) {
         const [allShops, allSpecials] = await Promise.all([
           apiClient.getShops(null, token),
@@ -807,7 +1236,7 @@ export default function App() {
     }
   }, [isSignedIn, currentTab, token]);
 
-  // Handle follow toggle (optimistic UI + race-free sync to Firestore & backend SQLite)
+  // Handle follow toggle (optimistic UI + persistent cache + race-free sync to Firestore & backend SQLite)
   const handleToggleFollow = useCallback(
     async (targetShopId: string) => {
       if (!isSignedIn) {
@@ -818,6 +1247,11 @@ export default function App() {
       const nextFollowed = !effectiveFollowedIdsRef.current.has(targetShopId);
       const updateIds = (prev: string[]) =>
         nextFollowed ? mergeUniqueIds(prev, [targetShopId]) : prev.filter((id) => id !== targetShopId);
+
+      const storage = getBrowserStorage();
+      if (user?.id) {
+        applyLocalSocialToggle(storage, user.id, 'follow', targetShopId, nextFollowed);
+      }
 
       const targetShop = allKnownShopsRef.current.find((s) => s.id === targetShopId);
       const optimisticFollowerCount = applyCountDelta(targetShop?.followerCount, nextFollowed ? 1 : -1);
@@ -841,23 +1275,20 @@ export default function App() {
 
       if (user?.id) {
         setProfileActivities(
-          recordProfileActivity(
-            typeof window !== 'undefined' ? window.localStorage : null,
-            user.id,
-            {
-              type: nextFollowed ? 'followed_shop' : 'unfollowed_shop',
-              label: nextFollowed
-                ? `Followed ${targetShop?.name || 'a kitchen'}`
-                : `Unfollowed ${targetShop?.name || 'a kitchen'}`,
-              sublabel: targetShop?.locationArea || targetShop?.city || undefined,
-              targetId: targetShopId,
-            }
-          )
+          recordProfileActivity(storage, user.id, {
+            type: nextFollowed ? 'followed_shop' : 'unfollowed_shop',
+            label: nextFollowed
+              ? `Followed ${targetShop?.name || 'a kitchen'}`
+              : `Unfollowed ${targetShop?.name || 'a kitchen'}`,
+            sublabel: targetShop?.locationArea || targetShop?.city || undefined,
+            targetId: targetShopId,
+          })
         );
       }
 
       try {
         let firestoreChanged = false;
+        let firestoreSynced = false;
         let resolvedFollowerCount: number | undefined;
 
         if (user?.id && auth.currentUser) {
@@ -868,6 +1299,7 @@ export default function App() {
               return null;
             });
           if (fsRes) {
+            firestoreSynced = true;
             firestoreChanged = fsRes.changed;
             if (typeof fsRes.followerCount === 'number') {
               resolvedFollowerCount = fsRes.followerCount;
@@ -875,14 +1307,37 @@ export default function App() {
           }
         }
 
-        if (token) {
-          const apiRes = await apiClient
-            .toggleFollow(targetShopId, token, nextFollowed, {
-              skipFirestoreCounterSync: firestoreChanged,
-            })
-            .catch(() => null);
-          if (resolvedFollowerCount === undefined && typeof apiRes?.followerCount === 'number') {
-            resolvedFollowerCount = Math.max(apiRes.followerCount, optimisticFollowerCount);
+        const apiRes =
+          token || user
+            ? await apiClient
+                .toggleFollow(
+                  targetShopId,
+                  token,
+                  nextFollowed,
+                  { skipFirestoreCounterSync: firestoreChanged },
+                  user
+                    ? {
+                        user,
+                        shop: ownerShop,
+                        onSessionSynced: () => {
+                          void syncBackendSession(user, ownerShop);
+                        },
+                      }
+                    : undefined
+                )
+                .catch(() => null)
+            : null;
+
+        if (resolvedFollowerCount === undefined && typeof apiRes?.followerCount === 'number') {
+          resolvedFollowerCount = Math.max(apiRes.followerCount, optimisticFollowerCount);
+        }
+
+        if (user?.id) {
+          const expectsFirestore = Boolean(auth.currentUser || firebaseUid || !user.id.startsWith('usr_'));
+          const allTargetsSynced =
+            (!expectsFirestore || firestoreSynced) && Boolean(apiRes?.serverSynced);
+          if (allTargetsSynced) {
+            markLocalSocialSynced(storage, user.id, 'follow', targetShopId, nextFollowed);
           }
         }
 
@@ -903,18 +1358,14 @@ export default function App() {
               : prev
           );
         }
-
-        Promise.all([loadShops(), loadFollowedShops()]).catch((syncErr) => {
-          console.warn('Background shop follow refresh notice:', syncErr);
-        });
       } catch (err) {
         console.error('Follow error:', err);
       }
     },
-    [isSignedIn, user?.id, user?.email, token]
+    [isSignedIn, user, token, ownerShop, syncBackendSession]
   );
 
-  // Handle save bookmark toggle (optimistic UI + race-free sync to Firestore & backend SQLite)
+  // Handle save bookmark toggle (optimistic UI + persistent cache + race-free sync to Firestore & backend SQLite)
   const handleToggleSave = useCallback(
     async (item: MenuItem) => {
       if (!isSignedIn) {
@@ -925,6 +1376,11 @@ export default function App() {
       const nextSaved = !effectiveSavedIdsRef.current.has(item.id);
       const updateIds = (prev: string[]) =>
         nextSaved ? mergeUniqueIds(prev, [item.id]) : prev.filter((id) => id !== item.id);
+
+      const storage = getBrowserStorage();
+      if (user?.id) {
+        applyLocalSocialToggle(storage, user.id, 'save', item.id, nextSaved);
+      }
 
       const knownItem = allKnownItemsRef.current.find((i) => i.id === item.id) || item;
       const optimisticSaveCount = applyCountDelta(knownItem.saveCount, nextSaved ? 1 : -1);
@@ -957,21 +1413,18 @@ export default function App() {
       );
       if (user?.id) {
         setProfileActivities(
-          recordProfileActivity(
-            typeof window !== 'undefined' ? window.localStorage : null,
-            user.id,
-            {
-              type: nextSaved ? 'saved_item' : 'unsaved_item',
-              label: nextSaved ? `Saved ${item.title}` : `Removed ${item.title}`,
-              sublabel: item.shopName || undefined,
-              targetId: item.id,
-            }
-          )
+          recordProfileActivity(storage, user.id, {
+            type: nextSaved ? 'saved_item' : 'unsaved_item',
+            label: nextSaved ? `Saved ${item.title}` : `Removed ${item.title}`,
+            sublabel: item.shopName || undefined,
+            targetId: item.id,
+          })
         );
       }
 
       try {
         let firestoreChanged = false;
+        let firestoreSynced = false;
         let resolvedSaveCount: number | undefined;
 
         if (user?.id && auth.currentUser) {
@@ -982,6 +1435,7 @@ export default function App() {
               return null;
             });
           if (fsRes) {
+            firestoreSynced = true;
             firestoreChanged = fsRes.changed;
             if (typeof fsRes.saveCount === 'number') {
               resolvedSaveCount = fsRes.saveCount;
@@ -989,14 +1443,37 @@ export default function App() {
           }
         }
 
-        if (token) {
-          const apiRes = await apiClient
-            .toggleSave(item.id, token, nextSaved, {
-              skipFirestoreCounterSync: firestoreChanged,
-            })
-            .catch(() => null);
-          if (resolvedSaveCount === undefined && typeof apiRes?.saveCount === 'number') {
-            resolvedSaveCount = Math.max(apiRes.saveCount, optimisticSaveCount);
+        const apiRes =
+          token || user
+            ? await apiClient
+                .toggleSave(
+                  item.id,
+                  token,
+                  nextSaved,
+                  { skipFirestoreCounterSync: firestoreChanged },
+                  user
+                    ? {
+                        user,
+                        shop: ownerShop,
+                        onSessionSynced: () => {
+                          void syncBackendSession(user, ownerShop);
+                        },
+                      }
+                    : undefined
+                )
+                .catch(() => null)
+            : null;
+
+        if (resolvedSaveCount === undefined && typeof apiRes?.saveCount === 'number') {
+          resolvedSaveCount = Math.max(apiRes.saveCount, optimisticSaveCount);
+        }
+
+        if (user?.id) {
+          const expectsFirestore = Boolean(auth.currentUser || firebaseUid || !user.id.startsWith('usr_'));
+          const allTargetsSynced =
+            (!expectsFirestore || firestoreSynced) && Boolean(apiRes?.serverSynced);
+          if (allTargetsSynced) {
+            markLocalSocialSynced(storage, user.id, 'save', item.id, nextSaved);
           }
         }
 
@@ -1023,15 +1500,11 @@ export default function App() {
               : prev
           );
         }
-
-        if (currentTabRef.current === 'saved' || currentTabRef.current === 'profile') {
-          loadSavedItems().catch(() => {});
-        }
       } catch (err) {
         console.error('Save error:', err);
       }
     },
-    [isSignedIn, user?.id, user?.email, token]
+    [isSignedIn, user, token, ownerShop, syncBackendSession]
   );
 
   const handleSelectItem = useCallback((it: MenuItem) => {

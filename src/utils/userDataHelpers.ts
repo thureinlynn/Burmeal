@@ -37,18 +37,21 @@ export function mergeUniqueShops(...shopLists: Array<Shop[] | undefined | null>)
     for (const shop of list) {
       if (!shop?.id) continue;
       const prev = map.get(shop.id);
+      const normalizedCount =
+        typeof shop.followerCount === 'number' && Number.isFinite(shop.followerCount)
+          ? Math.max(0, Math.floor(shop.followerCount))
+          : undefined;
       map.set(
         shop.id,
         prev
           ? {
               ...prev,
               ...shop,
-              followerCount:
-                typeof shop.followerCount === 'number' && Number.isFinite(shop.followerCount)
-                  ? Math.max(0, Math.floor(shop.followerCount))
-                  : prev.followerCount,
+              followerCount: normalizedCount !== undefined ? normalizedCount : prev.followerCount,
               isPremium: Boolean(prev.isPremium || shop.isPremium),
             }
+          : normalizedCount !== undefined
+          ? { ...shop, followerCount: normalizedCount }
           : shop
       );
     }
@@ -63,17 +66,20 @@ export function mergeUniqueMenuItems(...itemLists: Array<MenuItem[] | undefined 
     for (const item of list) {
       if (!item?.id) continue;
       const prev = map.get(item.id);
+      const normalizedCount =
+        typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
+          ? Math.max(0, Math.floor(item.saveCount))
+          : undefined;
       map.set(
         item.id,
         prev
           ? {
               ...prev,
               ...item,
-              saveCount:
-                typeof item.saveCount === 'number' && Number.isFinite(item.saveCount)
-                  ? Math.max(0, Math.floor(item.saveCount))
-                  : prev.saveCount,
+              saveCount: normalizedCount !== undefined ? normalizedCount : prev.saveCount,
             }
+          : normalizedCount !== undefined
+          ? { ...item, saveCount: normalizedCount }
           : item
       );
     }

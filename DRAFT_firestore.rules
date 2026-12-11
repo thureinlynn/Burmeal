@@ -1,0 +1,180 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: block unlisted collections by default (never expires)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidDocId(docId) {
+      return docId is string && docId.size() >= 1 && docId.size() <= 256;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidFollow(data, followId) {
+      return isValidDocId(followId)
+        && data.keys().hasAll(['customerId', 'shopId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'customerEmail', 'shopId', 'createdAt'])
+        && isNonEmptyString(data.customerId, 128)
+        && isNonEmptyString(data.shopId, 128)
+        && isNonEmptyString(data.createdAt, 64)
+        && followId == data.customerId + '_' + data.shopId
+        && isOptionalString(data, 'id', 256)
+        && (!('id' in data) || data.id == followId)
+        && isOptionalString(data, 'customerEmail', 256);
+    }
+
+    function isValidSavedItem(data, savedId) {
+      return isValidDocId(savedId)
+        && data.keys().hasAll(['customerId', 'itemId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'customerEmail', 'itemId', 'createdAt'])
+        && isNonEmptyString(data.customerId, 128)
+        && isNonEmptyString(data.itemId, 128)
+        && isNonEmptyString(data.createdAt, 64)
+        && savedId == data.customerId + '_' + data.itemId
+        && isOptionalString(data, 'id', 256)
+        && (!('id' in data) || data.id == savedId)
+        && isOptionalString(data, 'customerEmail', 256);
+    }
+
+    // User profiles & accounts
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update: if isValidDocId(userId);
+      allow delete: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    match /accounts/{userId} {
+      allow read: if true;
+      allow create, update: if isValidDocId(userId);
+      allow delete: if false;
+    }
+
+    match /user_accounts/{userId} {
+      allow read: if true;
+      allow create, update: if isValidDocId(userId);
+      allow delete: if false;
+    }
+
+    // Shops & future shop subcollections (e.g. hours, gallery, announcements)
+    match /shops/{shopId} {
+      allow read: if true;
+      allow create, update: if isValidDocId(shopId);
+      allow delete: if isSignedIn();
+
+      match /{subcollection=**} {
+        allow read: if true;
+        allow create, update, delete: if isSignedIn();
+      }
+    }
+
+    // Menu Items & legacy Items mirror (includes background 48h weekly cleanup deletes)
+    match /menu_items/{itemId} {
+      allow read: if true;
+      allow create, update, delete: if isValidDocId(itemId);
+    }
+
+    match /items/{itemId} {
+      allow read: if true;
+      allow create, update, delete: if isValidDocId(itemId);
+    }
+
+    // Daily Special posts (48h auto-expiry + cleanup)
+    match /daily_special_posts/{postId} {
+      allow read: if true;
+      allow create, update, delete: if isValidDocId(postId);
+    }
+
+    // Customer Saved Items & Followed Shops
+    // Read & schema-validated create/update/delete support both authenticated clients and serverDb sync.
+    match /saved_items/{savedId} {
+      allow read: if true;
+      allow create, update: if isValidSavedItem(incoming(), savedId);
+      allow delete: if isValidDocId(savedId);
+    }
+
+    match /follows/{followId} {
+      allow read: if true;
+      allow create, update: if isValidFollow(incoming(), followId);
+      allow delete: if isValidDocId(followId);
+    }
+
+    // System connection & app config docs
+    match /system/{docId} {
+      allow read, write: if isValidDocId(docId);
+    }
+
+    match /app_config/{docId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
+
+    // Future public catalog & community features (categories, banners, promotions, reviews)
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
+
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
+
+    match /promotions/{promoId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create, update: if isValidDocId(reviewId);
+      allow delete: if isSignedIn();
+    }
+
+    match /shop_reviews/{reviewId} {
+      allow read: if true;
+      allow create, update: if isValidDocId(reviewId);
+      allow delete: if isSignedIn();
+    }
+
+    // Future signed-in user features (orders, notifications, reports)
+    match /orders/{orderId} {
+      allow read, create, update: if isSignedIn() && isValidDocId(orderId);
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read, create, update: if isSignedIn() && isValidDocId(notificationId);
+      allow delete: if isSignedIn();
+    }
+
+    match /reports/{reportId} {
+      allow create: if isValidDocId(reportId);
+      allow read, update, delete: if isSignedIn();
+    }
+  }
+}

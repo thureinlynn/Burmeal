@@ -8,6 +8,8 @@ import {
   updateDoc,
   deleteDoc,
   increment,
+  arrayUnion,
+  arrayRemove,
   collection,
   query,
   where,
@@ -68,30 +70,43 @@ function normalizeEmail(email?: string | null): string {
   return email ? email.trim().toLowerCase() : '';
 }
 
-export const firestoreService = {
-  // Helper to dynamically calculate follower counts from follows collection when signed in
-  async calculateFollowerCounts(shops: Shop[]): Promise<Shop[]> {
-    if (!shops.length || !auth.currentUser) return shops;
-    try {
-      const followsSnap = await getDocs(collection(db, 'follows'));
-      const counts = new Map<string, number>();
-      followsSnap.forEach((d) => {
-        const data = d.data();
-        const sId = data?.shopId;
-        if (sId) {
-          counts.set(sId, (counts.get(sId) || 0) + 1);
-        }
-      });
-      return shops.map((s) => ({
-        ...s,
-        followerCount:
-          typeof s.followerCount === 'number'
-            ? Math.max(s.followerCount, counts.get(s.id) || 0)
-            : counts.get(s.id) || 0,
-      }));
-    } catch {
-      return shops;
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = typeof (err as any)?.code === 'string' ? (err as any).code : '';
+  const msg = typeof (err as any)?.message === 'string' ? (err as any).message : '';
+  return (
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+function extractIdArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
     }
+  }
+  return out;
+}
+
+export const firestoreService = {
+  // Normalize shop follower counts directly from shop docs without querying private top-level follows collection
+  async calculateFollowerCounts(shops: Shop[]): Promise<Shop[]> {
+    if (!shops.length) return shops;
+    return shops.map((s) => ({
+      ...s,
+      followerCount:
+        typeof s.followerCount === 'number' && Number.isFinite(s.followerCount)
+          ? Math.max(0, Math.floor(s.followerCount))
+          : 0,
+    }));
   },
 
   // 1. Subscribe to all approved shops with realtime updates (uses stored shop followerCount without scanning private follows)
@@ -103,8 +118,8 @@ export const firestoreService = {
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Shop;
           list.push(
-            typeof data.followerCount === 'number'
-              ? data
+            typeof data.followerCount === 'number' && Number.isFinite(data.followerCount)
+              ? { ...data, followerCount: Math.max(0, Math.floor(data.followerCount)) }
               : { ...data, followerCount: undefined }
           );
         });
@@ -147,65 +162,102 @@ export const firestoreService = {
     );
   },
 
-  // 3. Subscribe to customer followed shops (by UID and normalized email for cross-device continuity)
+  // 3. Subscribe to customer followed shops via user-owned /users/{uid} doc + /users/{uid}/follows subcollection
   subscribeFollows(
     customerId: string,
-    onUpdate: (shopIds: string[]) => void,
+    onUpdate: (shopIds: string[], isAuthoritative?: boolean) => void,
     customerEmail?: string | null
   ): () => void {
-    const cleanEmail = normalizeEmail(customerEmail);
-    if (!auth.currentUser || (!customerId && !cleanEmail)) {
-      onUpdate([]);
+    const authUid = auth.currentUser?.uid || '';
+    const targetUid = authUid || customerId;
+    if (!auth.currentUser || !targetUid) {
       return () => {};
     }
 
-    let byUidIds: string[] = [];
-    let byEmailIds: string[] = [];
-    const emit = () => onUpdate(mergeUniqueIds(byUidIds, byEmailIds));
+    let userDocIds: string[] = [];
+    let subcolIds: string[] = [];
+    let legacyUserDocIds: string[] = [];
+
+    let userDocReady = false;
+    let subcolReady = !authUid;
+    let legacyDocReady = !customerId || customerId === targetUid;
+    let userDocOk = false;
+    let subcolOk = false;
+
+    const emit = () => {
+      const ready = userDocReady && subcolReady && legacyDocReady;
+      const authoritative = ready && (userDocOk || subcolOk);
+      onUpdate(mergeUniqueIds(userDocIds, subcolIds, legacyUserDocIds), authoritative);
+    };
 
     const unsubs: Array<() => void> = [];
 
-    if (customerId) {
-      const qUid = query(collection(db, 'follows'), where('customerId', '==', customerId));
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'users', targetUid),
+        (snapshot) => {
+          userDocIds = snapshot.exists() ? extractIdArray(snapshot.data()?.followedShopIds) : [];
+          userDocReady = true;
+          userDocOk = true;
+          emit();
+        },
+        (error) => {
+          if (!isPermissionDeniedError(error)) {
+            handleFirestoreError(error, OperationType.GET, `users/${targetUid}`);
+          }
+          userDocReady = true;
+          emit();
+        }
+      )
+    );
+
+    if (authUid) {
       unsubs.push(
         onSnapshot(
-          qUid,
+          collection(db, 'users', authUid, 'follows'),
           (snapshot) => {
             const ids: string[] = [];
             snapshot.forEach((docSnap) => {
-              const data = docSnap.data();
-              if (data && data.shopId) ids.push(data.shopId);
+              const sId = docSnap.data()?.shopId || docSnap.id;
+              if (typeof sId === 'string' && sId.trim()) ids.push(sId.trim());
             });
-            byUidIds = ids;
+            subcolIds = ids;
+            subcolReady = true;
+            subcolOk = true;
             emit();
           },
           (error) => {
-            handleFirestoreError(error, OperationType.GET, 'follows');
+            if (!isPermissionDeniedError(error)) {
+              handleFirestoreError(error, OperationType.GET, `users/${authUid}/follows`);
+            }
+            subcolReady = true;
+            emit();
           }
         )
       );
     }
 
-    if (cleanEmail) {
-      const qEmail = query(collection(db, 'follows'), where('customerEmail', '==', cleanEmail));
+    if (customerId && customerId !== targetUid) {
       unsubs.push(
         onSnapshot(
-          qEmail,
+          doc(db, 'users', customerId),
           (snapshot) => {
-            const ids: string[] = [];
-            snapshot.forEach((docSnap) => {
-              const data = docSnap.data();
-              if (data && data.shopId) ids.push(data.shopId);
-            });
-            byEmailIds = ids;
+            legacyUserDocIds = snapshot.exists()
+              ? extractIdArray(snapshot.data()?.followedShopIds)
+              : [];
+            legacyDocReady = true;
             emit();
           },
-          (error) => {
-            handleFirestoreError(error, OperationType.GET, 'follows');
+          () => {
+            legacyDocReady = true;
+            emit();
           }
         )
       );
     }
+
+    // customerEmail retained in signature for backwards compatibility
+    void customerEmail;
 
     return () => {
       unsubs.forEach((fn) => fn());
@@ -213,84 +265,131 @@ export const firestoreService = {
   },
 
   async getFollowedShopIds(customerId: string, customerEmail?: string | null): Promise<string[]> {
-    const cleanEmail = normalizeEmail(customerEmail);
-    if (!auth.currentUser || (!customerId && !cleanEmail)) return [];
+    const authUid = auth.currentUser?.uid || '';
+    const targetUid = authUid || customerId;
+    if (!auth.currentUser || !targetUid) return [];
+
     const lists: string[][] = [];
-    try {
-      if (customerId) {
-        const snap = await getDocs(query(collection(db, 'follows'), where('customerId', '==', customerId)));
-        lists.push(snap.docs.map((d) => d.data()?.shopId).filter(Boolean));
-      }
-      if (cleanEmail) {
-        const snap = await getDocs(query(collection(db, 'follows'), where('customerEmail', '==', cleanEmail)));
-        lists.push(snap.docs.map((d) => d.data()?.shopId).filter(Boolean));
-      }
-      return mergeUniqueIds(...lists);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, 'follows');
-      return [];
+    const [userSnap, subSnap, legacySnap] = await Promise.all([
+      getDoc(doc(db, 'users', targetUid)).catch(() => null),
+      authUid ? getDocs(collection(db, 'users', authUid, 'follows')).catch(() => null) : Promise.resolve(null),
+      customerId && customerId !== targetUid
+        ? getDoc(doc(db, 'users', customerId)).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (userSnap?.exists()) {
+      lists.push(extractIdArray(userSnap.data()?.followedShopIds));
     }
+    if (subSnap) {
+      lists.push(
+        subSnap.docs
+          .map((d) => d.data()?.shopId || d.id)
+          .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+      );
+    }
+    if (legacySnap?.exists()) {
+      lists.push(extractIdArray(legacySnap.data()?.followedShopIds));
+    }
+    void customerEmail;
+    return mergeUniqueIds(...lists);
   },
 
-  // 4. Subscribe to customer saved items (bookmarks) by UID and normalized email
+  // 4. Subscribe to customer saved items via user-owned /users/{uid} doc + /users/{uid}/saved_items subcollection
   subscribeSavedItems(
     customerId: string,
-    onUpdate: (itemIds: string[]) => void,
+    onUpdate: (itemIds: string[], isAuthoritative?: boolean) => void,
     customerEmail?: string | null
   ): () => void {
-    const cleanEmail = normalizeEmail(customerEmail);
-    if (!auth.currentUser || (!customerId && !cleanEmail)) {
-      onUpdate([]);
+    const authUid = auth.currentUser?.uid || '';
+    const targetUid = authUid || customerId;
+    if (!auth.currentUser || !targetUid) {
       return () => {};
     }
 
-    let byUidIds: string[] = [];
-    let byEmailIds: string[] = [];
-    const emit = () => onUpdate(mergeUniqueIds(byUidIds, byEmailIds));
+    let userDocIds: string[] = [];
+    let subcolIds: string[] = [];
+    let legacyUserDocIds: string[] = [];
+
+    let userDocReady = false;
+    let subcolReady = !authUid;
+    let legacyDocReady = !customerId || customerId === targetUid;
+    let userDocOk = false;
+    let subcolOk = false;
+
+    const emit = () => {
+      const ready = userDocReady && subcolReady && legacyDocReady;
+      const authoritative = ready && (userDocOk || subcolOk);
+      onUpdate(mergeUniqueIds(userDocIds, subcolIds, legacyUserDocIds), authoritative);
+    };
 
     const unsubs: Array<() => void> = [];
 
-    if (customerId) {
-      const qUid = query(collection(db, 'saved_items'), where('customerId', '==', customerId));
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'users', targetUid),
+        (snapshot) => {
+          userDocIds = snapshot.exists() ? extractIdArray(snapshot.data()?.savedItemIds) : [];
+          userDocReady = true;
+          userDocOk = true;
+          emit();
+        },
+        (error) => {
+          if (!isPermissionDeniedError(error)) {
+            handleFirestoreError(error, OperationType.GET, `users/${targetUid}`);
+          }
+          userDocReady = true;
+          emit();
+        }
+      )
+    );
+
+    if (authUid) {
       unsubs.push(
         onSnapshot(
-          qUid,
+          collection(db, 'users', authUid, 'saved_items'),
           (snapshot) => {
             const ids: string[] = [];
             snapshot.forEach((docSnap) => {
-              const data = docSnap.data();
-              if (data && data.itemId) ids.push(data.itemId);
+              const iId = docSnap.data()?.itemId || docSnap.id;
+              if (typeof iId === 'string' && iId.trim()) ids.push(iId.trim());
             });
-            byUidIds = ids;
+            subcolIds = ids;
+            subcolReady = true;
+            subcolOk = true;
             emit();
           },
           (error) => {
-            handleFirestoreError(error, OperationType.GET, 'saved_items');
+            if (!isPermissionDeniedError(error)) {
+              handleFirestoreError(error, OperationType.GET, `users/${authUid}/saved_items`);
+            }
+            subcolReady = true;
+            emit();
           }
         )
       );
     }
 
-    if (cleanEmail) {
-      const qEmail = query(collection(db, 'saved_items'), where('customerEmail', '==', cleanEmail));
+    if (customerId && customerId !== targetUid) {
       unsubs.push(
         onSnapshot(
-          qEmail,
+          doc(db, 'users', customerId),
           (snapshot) => {
-            const ids: string[] = [];
-            snapshot.forEach((docSnap) => {
-              const data = docSnap.data();
-              if (data && data.itemId) ids.push(data.itemId);
-            });
-            byEmailIds = ids;
+            legacyUserDocIds = snapshot.exists()
+              ? extractIdArray(snapshot.data()?.savedItemIds)
+              : [];
+            legacyDocReady = true;
             emit();
           },
-          (error) => {
-            handleFirestoreError(error, OperationType.GET, 'saved_items');
+          () => {
+            legacyDocReady = true;
+            emit();
           }
         )
       );
     }
+
+    void customerEmail;
 
     return () => {
       unsubs.forEach((fn) => fn());
@@ -298,26 +397,37 @@ export const firestoreService = {
   },
 
   async getSavedItemIds(customerId: string, customerEmail?: string | null): Promise<string[]> {
-    const cleanEmail = normalizeEmail(customerEmail);
-    if (!auth.currentUser || (!customerId && !cleanEmail)) return [];
+    const authUid = auth.currentUser?.uid || '';
+    const targetUid = authUid || customerId;
+    if (!auth.currentUser || !targetUid) return [];
+
     const lists: string[][] = [];
-    try {
-      if (customerId) {
-        const snap = await getDocs(query(collection(db, 'saved_items'), where('customerId', '==', customerId)));
-        lists.push(snap.docs.map((d) => d.data()?.itemId).filter(Boolean));
-      }
-      if (cleanEmail) {
-        const snap = await getDocs(query(collection(db, 'saved_items'), where('customerEmail', '==', cleanEmail)));
-        lists.push(snap.docs.map((d) => d.data()?.itemId).filter(Boolean));
-      }
-      return mergeUniqueIds(...lists);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, 'saved_items');
-      return [];
+    const [userSnap, subSnap, legacySnap] = await Promise.all([
+      getDoc(doc(db, 'users', targetUid)).catch(() => null),
+      authUid ? getDocs(collection(db, 'users', authUid, 'saved_items')).catch(() => null) : Promise.resolve(null),
+      customerId && customerId !== targetUid
+        ? getDoc(doc(db, 'users', customerId)).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (userSnap?.exists()) {
+      lists.push(extractIdArray(userSnap.data()?.savedItemIds));
     }
+    if (subSnap) {
+      lists.push(
+        subSnap.docs
+          .map((d) => d.data()?.itemId || d.id)
+          .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+      );
+    }
+    if (legacySnap?.exists()) {
+      lists.push(extractIdArray(legacySnap.data()?.savedItemIds));
+    }
+    void customerEmail;
+    return mergeUniqueIds(...lists);
   },
 
-  // 5. Toggle Follow shop (stores customerId + customerEmail and updates shops/{shopId}.followerCount)
+  // 5. Toggle Follow shop (persists atomically on /users/{uid} + /users/{uid}/follows + best-effort /follows/{id} & followerCount)
   async toggleFollow(
     customerId: string,
     shopId: string,
@@ -325,95 +435,108 @@ export const firestoreService = {
     desiredState?: boolean
   ): Promise<{ followed: boolean; changed: boolean; followerCount?: number }> {
     const cleanEmail = normalizeEmail(customerEmail);
-    const followId = `${customerId}_${shopId}`;
-    const ref = doc(db, 'follows', followId);
+    const targetUid = auth.currentUser?.uid || customerId;
+    const followId = `${targetUid}_${shopId}`;
+    const legacyFollowId =
+      customerId && customerId !== targetUid ? `${customerId}_${shopId}` : null;
+
+    const userRef = doc(db, 'users', targetUid);
+    const accountRef = doc(db, 'accounts', targetUid);
+    const subFollowRef = doc(db, 'users', targetUid, 'follows', shopId);
+    const topFollowRef = doc(db, 'follows', followId);
+    const legacyTopFollowRef = legacyFollowId ? doc(db, 'follows', legacyFollowId) : null;
+
     try {
-      const matchingRefs = new Map<string, ReturnType<typeof doc>>();
-      const directSnap = await getDoc(ref);
-      if (directSnap.exists()) {
-        matchingRefs.set(ref.id, ref);
-      }
+      const [userSnap, subSnap, topSnap, legacyTopSnap] = await Promise.all([
+        getDoc(userRef).catch(() => null),
+        getDoc(subFollowRef).catch(() => null),
+        getDoc(topFollowRef).catch(() => null),
+        legacyTopFollowRef ? getDoc(legacyTopFollowRef).catch(() => null) : Promise.resolve(null),
+      ]);
 
-      if (customerId) {
-        const uidSnap = await getDocs(query(collection(db, 'follows'), where('customerId', '==', customerId)));
-        uidSnap.forEach((d) => {
-          if (d.data()?.shopId === shopId) {
-            matchingRefs.set(d.id, d.ref);
-          }
-        });
-      }
+      const inUserDoc = userSnap?.exists()
+        ? extractIdArray(userSnap.data()?.followedShopIds).includes(shopId)
+        : false;
+      const inSubcol = Boolean(subSnap?.exists());
+      const inTopDoc = Boolean(topSnap?.exists() || legacyTopSnap?.exists());
+      const alreadyFollowed = inUserDoc || inSubcol || inTopDoc;
 
-      if (cleanEmail) {
-        const emailSnap = await getDocs(query(collection(db, 'follows'), where('customerEmail', '==', cleanEmail)));
-        emailSnap.forEach((d) => {
-          if (d.data()?.shopId === shopId) {
-            matchingRefs.set(d.id, d.ref);
-          }
-        });
-      }
-
-      const targetState = typeof desiredState === 'boolean' ? desiredState : matchingRefs.size === 0;
+      const targetState = typeof desiredState === 'boolean' ? desiredState : !alreadyFollowed;
+      const changed = (targetState && !alreadyFollowed) || (!targetState && alreadyFollowed);
       const shopRef = doc(db, 'shops', shopId);
+      const nowIso = new Date().toISOString();
 
       if (!targetState) {
-        const changed = matchingRefs.size > 0;
-        if (changed) {
-          await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
-        }
+        await Promise.all([
+          setDoc(userRef, { followedShopIds: arrayRemove(shopId) }, { merge: true }),
+          setDoc(accountRef, { followedShopIds: arrayRemove(shopId) }, { merge: true }).catch(() => {}),
+          deleteDoc(subFollowRef),
+          deleteDoc(topFollowRef).catch(() => {}),
+          ...(legacyTopFollowRef ? [deleteDoc(legacyTopFollowRef).catch(() => {})] : []),
+        ]);
+
         let nextFollowerCount: number | undefined;
         if (changed) {
           try {
             const shopSnap = await getDoc(shopRef);
             if (shopSnap.exists()) {
+              const rawCount = shopSnap.data()?.followerCount;
               const cur =
-                typeof shopSnap.data()?.followerCount === 'number'
-                  ? Math.floor(shopSnap.data()!.followerCount)
+                typeof rawCount === 'number' && Number.isFinite(rawCount)
+                  ? Math.max(0, Math.floor(rawCount))
                   : 0;
               nextFollowerCount = Math.max(0, cur - 1);
-              if (cur <= 0) {
-                await updateDoc(shopRef, { followerCount: 0 });
-              } else {
-                await updateDoc(shopRef, { followerCount: increment(-1) });
-              }
+              await updateDoc(shopRef, { followerCount: nextFollowerCount });
             }
           } catch {}
         }
         return { followed: false, changed, followerCount: nextFollowerCount };
       } else {
-        const changed = matchingRefs.size === 0;
-        await setDoc(
-          ref,
-          stripUndefined({
-            id: followId,
-            customerId,
-            customerEmail: cleanEmail || undefined,
-            shopId,
-            createdAt: new Date().toISOString(),
-          })
-        );
+        const subPayload = stripUndefined({
+          shopId,
+          customerId: targetUid,
+          customerEmail: cleanEmail || undefined,
+          createdAt: nowIso,
+        });
+        const topPayload = stripUndefined({
+          id: followId,
+          customerId: targetUid,
+          customerEmail: cleanEmail || undefined,
+          shopId,
+          createdAt: nowIso,
+        });
+
+        await Promise.all([
+          setDoc(userRef, { followedShopIds: arrayUnion(shopId) }, { merge: true }),
+          setDoc(accountRef, { followedShopIds: arrayUnion(shopId) }, { merge: true }).catch(() => {}),
+          setDoc(subFollowRef, subPayload),
+          setDoc(topFollowRef, topPayload).catch(() => {}),
+        ]);
+
         let nextFollowerCount: number | undefined;
         if (changed) {
           try {
             const shopSnap = await getDoc(shopRef);
             if (shopSnap.exists()) {
+              const rawCount = shopSnap.data()?.followerCount;
               const cur =
-                typeof shopSnap.data()?.followerCount === 'number'
-                  ? Math.max(0, Math.floor(shopSnap.data()!.followerCount))
+                typeof rawCount === 'number' && Number.isFinite(rawCount)
+                  ? Math.max(0, Math.floor(rawCount))
                   : 0;
               nextFollowerCount = cur + 1;
-              await updateDoc(shopRef, { followerCount: increment(1) });
+              await updateDoc(shopRef, { followerCount: nextFollowerCount });
             }
           } catch {}
         }
         return { followed: true, changed, followerCount: nextFollowerCount };
       }
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `follows/${followId}`);
+      handleFirestoreError(error, OperationType.WRITE, `users/${targetUid}/follows/${shopId}`);
       throw error;
     }
   },
 
-  // 6. Toggle Save menu item (bookmark) and update saveCount on /menu_items and /items
+  // 6. Toggle Save menu item (persists atomically on /users/{uid} + /users/{uid}/saved_items + best-effort /saved_items/{id} & saveCount)
   async toggleSaveItem(
     customerId: string,
     itemId: string,
@@ -421,36 +544,37 @@ export const firestoreService = {
     desiredState?: boolean
   ): Promise<{ saved: boolean; changed: boolean; saveCount?: number }> {
     const cleanEmail = normalizeEmail(customerEmail);
-    const savedId = `${customerId}_${itemId}`;
-    const ref = doc(db, 'saved_items', savedId);
+    const targetUid = auth.currentUser?.uid || customerId;
+    const savedId = `${targetUid}_${itemId}`;
+    const legacySavedId =
+      customerId && customerId !== targetUid ? `${customerId}_${itemId}` : null;
+
+    const userRef = doc(db, 'users', targetUid);
+    const accountRef = doc(db, 'accounts', targetUid);
+    const subSaveRef = doc(db, 'users', targetUid, 'saved_items', itemId);
+    const topSaveRef = doc(db, 'saved_items', savedId);
+    const legacyTopSaveRef = legacySavedId ? doc(db, 'saved_items', legacySavedId) : null;
+
     try {
-      const matchingRefs = new Map<string, ReturnType<typeof doc>>();
-      const directSnap = await getDoc(ref);
-      if (directSnap.exists()) {
-        matchingRefs.set(ref.id, ref);
-      }
+      const [userSnap, subSnap, topSnap, legacyTopSnap] = await Promise.all([
+        getDoc(userRef).catch(() => null),
+        getDoc(subSaveRef).catch(() => null),
+        getDoc(topSaveRef).catch(() => null),
+        legacyTopSaveRef ? getDoc(legacyTopSaveRef).catch(() => null) : Promise.resolve(null),
+      ]);
 
-      if (customerId) {
-        const uidSnap = await getDocs(query(collection(db, 'saved_items'), where('customerId', '==', customerId)));
-        uidSnap.forEach((d) => {
-          if (d.data()?.itemId === itemId) {
-            matchingRefs.set(d.id, d.ref);
-          }
-        });
-      }
+      const inUserDoc = userSnap?.exists()
+        ? extractIdArray(userSnap.data()?.savedItemIds).includes(itemId)
+        : false;
+      const inSubcol = Boolean(subSnap?.exists());
+      const inTopDoc = Boolean(topSnap?.exists() || legacyTopSnap?.exists());
+      const alreadySaved = inUserDoc || inSubcol || inTopDoc;
 
-      if (cleanEmail) {
-        const emailSnap = await getDocs(query(collection(db, 'saved_items'), where('customerEmail', '==', cleanEmail)));
-        emailSnap.forEach((d) => {
-          if (d.data()?.itemId === itemId) {
-            matchingRefs.set(d.id, d.ref);
-          }
-        });
-      }
-
-      const targetState = typeof desiredState === 'boolean' ? desiredState : matchingRefs.size === 0;
+      const targetState = typeof desiredState === 'boolean' ? desiredState : !alreadySaved;
+      const changed = (targetState && !alreadySaved) || (!targetState && alreadySaved);
       const menuItemRef = doc(db, 'menu_items', itemId);
       const legacyItemRef = doc(db, 'items', itemId);
+      const nowIso = new Date().toISOString();
 
       const updateItemSaveCounter = async (delta: number): Promise<number | undefined> => {
         try {
@@ -463,13 +587,13 @@ export const firestoreService = {
             : legacySnap?.exists()
             ? legacySnap
             : null;
+          const rawCount = activeSnap?.data()?.saveCount;
           const base =
-            activeSnap && typeof activeSnap.data()?.saveCount === 'number'
-              ? Math.max(0, Math.floor(activeSnap.data()!.saveCount))
+            typeof rawCount === 'number' && Number.isFinite(rawCount)
+              ? Math.max(0, Math.floor(rawCount))
               : 0;
           const nextCount = Math.max(0, base + delta);
-          const payload =
-            nextCount === 0 || base < 0 ? { saveCount: nextCount } : { saveCount: increment(delta) };
+          const payload = { saveCount: nextCount };
           await Promise.all([
             primarySnap?.exists() ? updateDoc(menuItemRef, payload).catch(() => {}) : Promise.resolve(),
             legacySnap?.exists() ? updateDoc(legacyItemRef, payload).catch(() => {}) : Promise.resolve(),
@@ -481,29 +605,41 @@ export const firestoreService = {
       };
 
       if (!targetState) {
-        const changed = matchingRefs.size > 0;
-        if (changed) {
-          await Promise.all(Array.from(matchingRefs.values()).map((r) => deleteDoc(r)));
-        }
+        await Promise.all([
+          setDoc(userRef, { savedItemIds: arrayRemove(itemId) }, { merge: true }),
+          setDoc(accountRef, { savedItemIds: arrayRemove(itemId) }, { merge: true }).catch(() => {}),
+          deleteDoc(subSaveRef),
+          deleteDoc(topSaveRef).catch(() => {}),
+          ...(legacyTopSaveRef ? [deleteDoc(legacyTopSaveRef).catch(() => {})] : []),
+        ]);
         const nextSaveCount = changed ? await updateItemSaveCounter(-1) : undefined;
         return { saved: false, changed, saveCount: nextSaveCount };
       } else {
-        const changed = matchingRefs.size === 0;
-        await setDoc(
-          ref,
-          stripUndefined({
-            id: savedId,
-            customerId,
-            customerEmail: cleanEmail || undefined,
-            itemId,
-            createdAt: new Date().toISOString(),
-          })
-        );
+        const subPayload = stripUndefined({
+          itemId,
+          customerId: targetUid,
+          customerEmail: cleanEmail || undefined,
+          createdAt: nowIso,
+        });
+        const topPayload = stripUndefined({
+          id: savedId,
+          customerId: targetUid,
+          customerEmail: cleanEmail || undefined,
+          itemId,
+          createdAt: nowIso,
+        });
+
+        await Promise.all([
+          setDoc(userRef, { savedItemIds: arrayUnion(itemId) }, { merge: true }),
+          setDoc(accountRef, { savedItemIds: arrayUnion(itemId) }, { merge: true }).catch(() => {}),
+          setDoc(subSaveRef, subPayload),
+          setDoc(topSaveRef, topPayload).catch(() => {}),
+        ]);
         const nextSaveCount = changed ? await updateItemSaveCounter(1) : undefined;
         return { saved: true, changed, saveCount: nextSaveCount };
       }
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `saved_items/${savedId}`);
+      handleFirestoreError(error, OperationType.WRITE, `users/${targetUid}/saved_items/${itemId}`);
       throw error;
     }
   },
