@@ -312,12 +312,7 @@ function triggerWeeklyMenuCleanupBackground(force = false): void {
   void cleanupExpiredWeeklyMenuItems();
 }
 
-triggerDailySpecialCleanupBackground(true);
-triggerWeeklyMenuCleanupBackground(true);
-setInterval(() => {
-  triggerDailySpecialCleanupBackground(true);
-  triggerWeeklyMenuCleanupBackground(true);
-}, 5 * 60 * 1000);
+// Initial cleanup is scheduled after HTTP server startup so port 3000 binds immediately.
 
 const app = express();
 const PORT = 3000;
@@ -3112,9 +3107,13 @@ async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
 
   if (!isProduction) {
-    const vite = await createViteServer({
+    const vitePromise = createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    vitePromise.catch((err) => {
+      console.error('Failed to initialize Vite dev middleware:', err);
+      process.exit(1);
     });
 
     app.use(async (req, res, next) => {
@@ -3130,6 +3129,7 @@ async function startServer() {
         return next();
       }
       try {
+        const vite = await vitePromise;
         const indexPath = path.resolve(process.cwd(), 'index.html');
         const rawHtml = fs.readFileSync(indexPath, 'utf-8');
         const requestOrigin = resolveRequestOrigin(req.headers);
@@ -3141,7 +3141,11 @@ async function startServer() {
       }
     });
 
-    app.use(vite.middlewares);
+    app.use((req, res, next) => {
+      vitePromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
+    });
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     const distIndexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
@@ -3155,6 +3159,14 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`BurMeal server running on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      triggerDailySpecialCleanupBackground(true);
+      triggerWeeklyMenuCleanupBackground(true);
+    }, 5000);
+    setInterval(() => {
+      triggerDailySpecialCleanupBackground(true);
+      triggerWeeklyMenuCleanupBackground(true);
+    }, 5 * 60 * 1000);
   });
 }
 
