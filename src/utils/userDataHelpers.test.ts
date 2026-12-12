@@ -16,6 +16,7 @@ import {
   applyCountDelta,
   applyFollowDeltaToShops,
   applySaveDeltaToMenuItems,
+  selectFollowedShopPreviewDishes,
 } from './userDataHelpers.ts';
 import { MenuItem, Shop } from '../types';
 
@@ -511,6 +512,103 @@ test('mergeUniqueShops and mergeUniqueMenuItems clamp negative followerCount and
   const mergedItems = mergeUniqueMenuItems([negativeItem], []);
   assert.equal(mergedItems[0].saveCount, 0);
 });
+
+test('selectFollowedShopPreviewDishes prioritizes Weekly Menu first and falls back to Regular Menu', () => {
+  const shopPool: MenuItem[] = [
+    {
+      ...items[1],
+      id: 'g_old',
+      shopId: 'shop_x',
+      title: 'Grocery Oil',
+      menuType: 'GROCERY',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      ...items[1],
+      id: 'reg_1',
+      shopId: 'shop_x',
+      title: 'Regular Mohinga',
+      menuType: 'PERMANENT',
+      createdAt: '2026-01-02T00:00:00.000Z',
+    },
+    {
+      ...items[1],
+      id: 'reg_2',
+      shopId: 'shop_x',
+      title: 'Regular Coconut Noodles',
+      menuType: 'PERMANENT',
+      createdAt: '2026-01-03T00:00:00.000Z',
+    },
+    {
+      ...items[1],
+      id: 'reg_3',
+      shopId: 'shop_x',
+      title: 'Regular Biryani',
+      menuType: 'PERMANENT',
+      createdAt: '2026-01-04T00:00:00.000Z',
+    },
+    {
+      ...items[1],
+      id: 'wk_1',
+      shopId: 'shop_x',
+      title: 'Weekly Shan Noodles',
+      menuType: 'WEEKLY',
+      createdAt: '2026-01-05T00:00:00.000Z',
+    },
+    {
+      ...items[1],
+      id: 'other_shop',
+      shopId: 'shop_other',
+      title: 'Other Shop Weekly',
+      menuType: 'WEEKLY',
+      createdAt: '2026-01-06T00:00:00.000Z',
+    },
+  ];
+
+  // 1 Weekly + 3 Regular + 1 Grocery -> Weekly first, then newest 2 Regular
+  const partialWeekly = selectFollowedShopPreviewDishes(shopPool, 'shop_x', 3);
+  assert.equal(partialWeekly.totalCount, 5);
+  assert.deepEqual(
+    partialWeekly.previewDishes.map((d) => d.id),
+    ['wk_1', 'reg_3', 'reg_2']
+  );
+
+  // 3+ Weekly items -> all 3 preview slots are Weekly (newest first)
+  const manyWeeklyPool: MenuItem[] = [
+    ...shopPool,
+    { ...items[1], id: 'wk_2', shopId: 'shop_x', menuType: 'WEEKLY', createdAt: '2026-01-07T00:00:00.000Z' },
+    { ...items[1], id: 'wk_3', shopId: 'shop_x', menuType: 'WEEKLY', createdAt: '2026-01-08T00:00:00.000Z' },
+    { ...items[1], id: 'wk_4', shopId: 'shop_x', menuType: 'WEEKLY', createdAt: '2026-01-09T00:00:00.000Z' },
+  ];
+  const fullWeekly = selectFollowedShopPreviewDishes(manyWeeklyPool, 'shop_x', 3);
+  assert.deepEqual(
+    fullWeekly.previewDishes.map((d) => d.id),
+    ['wk_4', 'wk_3', 'wk_2']
+  );
+
+  // 0 Weekly items -> shows Regular Menu (never pushed behind Grocery)
+  const noWeeklyPool = shopPool.filter((d) => d.menuType !== 'WEEKLY');
+  const regularFallback = selectFollowedShopPreviewDishes(noWeeklyPool, 'shop_x', 3);
+  assert.equal(regularFallback.totalCount, 4);
+  assert.deepEqual(
+    regularFallback.previewDishes.map((d) => d.id),
+    ['reg_3', 'reg_2', 'reg_1']
+  );
+
+  // 0 Weekly and 0 Regular -> falls back to remaining active items (e.g. Grocery)
+  const groceryOnlyPool = shopPool.filter((d) => d.menuType === 'GROCERY');
+  const groceryFallback = selectFollowedShopPreviewDishes(groceryOnlyPool, 'shop_x', 3);
+  assert.deepEqual(
+    groceryFallback.previewDishes.map((d) => d.id),
+    ['g_old']
+  );
+
+  // Empty shop
+  const emptyResult = selectFollowedShopPreviewDishes(shopPool, 'missing_shop', 3);
+  assert.equal(emptyResult.totalCount, 0);
+  assert.deepEqual(emptyResult.previewDishes, []);
+});
+
 
 
 

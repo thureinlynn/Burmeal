@@ -407,61 +407,22 @@ function isMediaTargetStillReferencedInDb(targetUrlOrPath) {
 }
 
 // src/server/firestoreSync.ts
-import { initializeApp as initializeApp2, getApps as getApps2, getApp as getApp2 } from "firebase/app";
-import {
-  getFirestore as getFirestore2,
-  doc as doc2,
-  getDoc as getDoc2,
-  getDocs as getDocs2,
-  setDoc as setDoc2,
-  deleteDoc as deleteDoc2,
-  arrayUnion as arrayUnion2,
-  arrayRemove as arrayRemove2,
-  collection as collection2,
-  query as query2,
-  where as where2
-} from "firebase/firestore";
-
-// src/firebase.ts
 import { initializeApp, getApps, getApp } from "firebase/app";
 import {
-  getAuth,
-  initializeAuth,
-  indexedDBLocalPersistence,
-  browserLocalPersistence,
-  browserPopupRedirectResolver,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut as firebaseSignOut,
-  onAuthStateChanged,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  updateProfile,
-  updatePassword,
-  reauthenticateWithCredential,
-  EmailAuthProvider
-} from "firebase/auth";
-import {
-  initializeFirestore,
   getFirestore,
   doc,
   getDoc,
-  getDocFromServer,
+  getDocs,
   setDoc,
-  updateDoc,
   deleteDoc,
+  arrayUnion,
+  arrayRemove,
   collection,
   query,
-  where,
-  orderBy,
-  getDocs,
-  onSnapshot,
-  writeBatch,
-  serverTimestamp,
-  increment,
-  arrayUnion,
-  arrayRemove
+  where
 } from "firebase/firestore";
+
+// src/firebaseConfig.ts
 var firebaseConfig = {
   apiKey: "AIzaSyDWO3qOyvvUsQ4igX1RFpqYJwblHF5zfD0",
   authDomain: "burmeal-48966.firebaseapp.com",
@@ -471,45 +432,6 @@ var firebaseConfig = {
   appId: "1:1034717391066:web:e8c51b067880ad41de9de3",
   measurementId: "G-K4824DNVJV"
 };
-var app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-function createAuthClient() {
-  if (typeof window === "undefined") {
-    return getAuth(app);
-  }
-  try {
-    return initializeAuth(app, {
-      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
-      popupRedirectResolver: browserPopupRedirectResolver
-    });
-  } catch {
-    return getAuth(app);
-  }
-}
-var auth = createAuthClient();
-function createFirestoreClient() {
-  try {
-    return initializeFirestore(app, {
-      experimentalAutoDetectLongPolling: true
-    });
-  } catch {
-    return getFirestore(app);
-  }
-}
-var db2 = createFirestoreClient();
-var googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
-async function testFirestoreConnection() {
-  try {
-    await getDocFromServer(doc(db2, "system", "connection"));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.warn("Firebase client is offline. Verify network connection and project rules.");
-    }
-    return false;
-  }
-}
-testFirestoreConnection();
 
 // src/utils/shopServiceBadges.ts
 var SHOP_SERVICE_BADGES = [
@@ -601,8 +523,8 @@ function serializeShopServiceBadges(raw) {
 }
 
 // src/server/firestoreSync.ts
-var app2 = getApps2().length > 0 ? getApp2() : initializeApp2(firebaseConfig);
-var serverDb = getFirestore2(app2);
+var app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+var serverDb = getFirestore(app);
 function isFirestorePermissionError(err) {
   const code = typeof err?.code === "string" ? err.code : "";
   const msg = typeof err?.message === "string" ? err.message : "";
@@ -617,7 +539,7 @@ async function getShopsByIdsFromFirestore(shopIds) {
   await Promise.all(
     uniqueIds.map(async (id) => {
       try {
-        const snap = await getDoc2(doc2(serverDb, "shops", id));
+        const snap = await getDoc(doc(serverDb, "shops", id));
         if (snap.exists()) {
           result[id] = { id, ...snap.data() };
         }
@@ -639,12 +561,12 @@ async function getMenuItemsByIdsFromFirestore(itemIds) {
   await Promise.all(
     uniqueIds.map(async (id) => {
       try {
-        const primarySnap = await getDoc2(doc2(serverDb, "menu_items", id));
+        const primarySnap = await getDoc(doc(serverDb, "menu_items", id));
         if (primarySnap.exists()) {
           result[id] = { id, ...primarySnap.data() };
           return;
         }
-        const legacySnap = await getDoc2(doc2(serverDb, "items", id));
+        const legacySnap = await getDoc(doc(serverDb, "items", id));
         if (legacySnap.exists()) {
           result[id] = { id, ...legacySnap.data() };
         }
@@ -679,15 +601,15 @@ async function getFollowedShopIdsFromFirestore(customerId, customerEmail) {
     const ids = /* @__PURE__ */ new Set();
     let anySucceeded = false;
     const [userSnap, accountSnap, emailUsersSnap] = await Promise.all([
-      customerId ? getDoc2(doc2(serverDb, "users", customerId)).then((s) => {
+      customerId ? getDoc(doc(serverDb, "users", customerId)).then((s) => {
         anySucceeded = true;
         return s;
       }).catch(() => null) : Promise.resolve(null),
-      customerId ? getDoc2(doc2(serverDb, "accounts", customerId)).then((s) => {
+      customerId ? getDoc(doc(serverDb, "accounts", customerId)).then((s) => {
         anySucceeded = true;
         return s;
       }).catch(() => null) : Promise.resolve(null),
-      cleanEmail ? getDocs2(query2(collection2(serverDb, "users"), where2("email", "==", cleanEmail))).then((s) => {
+      cleanEmail ? getDocs(query(collection(serverDb, "users"), where("email", "==", cleanEmail))).then((s) => {
         anySucceeded = true;
         return s;
       }).catch(() => null) : Promise.resolve(null)
@@ -718,15 +640,15 @@ async function getSavedItemIdsFromFirestore(customerId, customerEmail) {
     const ids = /* @__PURE__ */ new Set();
     let anySucceeded = false;
     const [userSnap, accountSnap, emailUsersSnap] = await Promise.all([
-      customerId ? getDoc2(doc2(serverDb, "users", customerId)).then((s) => {
+      customerId ? getDoc(doc(serverDb, "users", customerId)).then((s) => {
         anySucceeded = true;
         return s;
       }).catch(() => null) : Promise.resolve(null),
-      customerId ? getDoc2(doc2(serverDb, "accounts", customerId)).then((s) => {
+      customerId ? getDoc(doc(serverDb, "accounts", customerId)).then((s) => {
         anySucceeded = true;
         return s;
       }).catch(() => null) : Promise.resolve(null),
-      cleanEmail ? getDocs2(query2(collection2(serverDb, "users"), where2("email", "==", cleanEmail))).then((s) => {
+      cleanEmail ? getDocs(query(collection(serverDb, "users"), where("email", "==", cleanEmail))).then((s) => {
         anySucceeded = true;
         return s;
       }).catch(() => null) : Promise.resolve(null)
@@ -752,7 +674,7 @@ async function getSavedItemIdsFromFirestore(customerId, customerEmail) {
 }
 async function syncShopToFirestore(shop) {
   try {
-    const ref = doc2(serverDb, "shops", shop.id);
+    const ref = doc(serverDb, "shops", shop.id);
     const lat = shop.latitude ?? null;
     const lng = shop.longitude ?? null;
     const payload = {
@@ -789,7 +711,7 @@ async function syncShopToFirestore(shop) {
     if (typeof lng === "number" && Number.isFinite(lng)) {
       payload.longitude = lng;
     }
-    await setDoc2(ref, payload, { merge: true });
+    await setDoc(ref, payload, { merge: true });
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
       console.warn("syncShopToFirestore error:", err);
@@ -827,8 +749,8 @@ async function syncMenuItemToFirestore(item, shop) {
       expiresAt
     };
     await Promise.all([
-      setDoc2(doc2(serverDb, "menu_items", item.id), payload, { merge: true }),
-      setDoc2(doc2(serverDb, "items", item.id), payload, { merge: true })
+      setDoc(doc(serverDb, "menu_items", item.id), payload, { merge: true }),
+      setDoc(doc(serverDb, "items", item.id), payload, { merge: true })
     ]);
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
@@ -838,7 +760,7 @@ async function syncMenuItemToFirestore(item, shop) {
 }
 async function getMenuItemFromFirestore(itemId) {
   try {
-    const snap = await getDoc2(doc2(serverDb, "menu_items", itemId));
+    const snap = await getDoc(doc(serverDb, "menu_items", itemId));
     return snap.exists() ? snap.data() : null;
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
@@ -850,8 +772,8 @@ async function getMenuItemFromFirestore(itemId) {
 async function deleteMenuItemFromFirestore(itemId) {
   try {
     await Promise.all([
-      deleteDoc2(doc2(serverDb, "menu_items", itemId)),
-      deleteDoc2(doc2(serverDb, "items", itemId))
+      deleteDoc(doc(serverDb, "menu_items", itemId)),
+      deleteDoc(doc(serverDb, "items", itemId))
     ]);
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
@@ -876,7 +798,7 @@ async function syncDailySpecialToFirestore(post) {
       createdAt: post.createdAt || post.created_at || (/* @__PURE__ */ new Date()).toISOString(),
       expiresAt: post.expiresAt || post.expires_at
     };
-    await setDoc2(doc2(serverDb, "daily_special_posts", post.id), payload, { merge: true });
+    await setDoc(doc(serverDb, "daily_special_posts", post.id), payload, { merge: true });
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
       console.warn("syncDailySpecialToFirestore error:", err);
@@ -885,7 +807,7 @@ async function syncDailySpecialToFirestore(post) {
 }
 async function deleteDailySpecialFromFirestore(postId) {
   try {
-    await deleteDoc2(doc2(serverDb, "daily_special_posts", postId));
+    await deleteDoc(doc(serverDb, "daily_special_posts", postId));
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
       console.warn("deleteDailySpecialFromFirestore error:", err);
@@ -903,9 +825,9 @@ async function syncUserToFirestore(user) {
       createdAt: user.createdAt || user.created_at || (/* @__PURE__ */ new Date()).toISOString()
     };
     await Promise.all([
-      setDoc2(doc2(serverDb, "users", user.id), payload, { merge: true }),
-      setDoc2(doc2(serverDb, "accounts", user.id), payload, { merge: true }),
-      setDoc2(doc2(serverDb, "user_accounts", user.id), payload, { merge: true })
+      setDoc(doc(serverDb, "users", user.id), payload, { merge: true }),
+      setDoc(doc(serverDb, "accounts", user.id), payload, { merge: true }),
+      setDoc(doc(serverDb, "user_accounts", user.id), payload, { merge: true })
     ]);
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
@@ -916,18 +838,18 @@ async function syncUserToFirestore(user) {
 async function syncFollowToFirestore(customerId, shopId, isFollowed, customerEmail, countUpdate) {
   try {
     const followId = `${customerId}_${shopId}`;
-    const ref = doc2(serverDb, "follows", followId);
-    const userRef = doc2(serverDb, "users", customerId);
-    const accountRef = doc2(serverDb, "accounts", customerId);
-    const followArrayOp = isFollowed ? arrayUnion2(shopId) : arrayRemove2(shopId);
+    const ref = doc(serverDb, "follows", followId);
+    const userRef = doc(serverDb, "users", customerId);
+    const accountRef = doc(serverDb, "accounts", customerId);
+    const followArrayOp = isFollowed ? arrayUnion(shopId) : arrayRemove(shopId);
     await Promise.all([
-      setDoc2(userRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {
+      setDoc(userRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {
       }),
-      setDoc2(accountRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {
+      setDoc(accountRef, { followedShopIds: followArrayOp }, { merge: true }).catch(() => {
       })
     ]);
     if (isFollowed) {
-      await setDoc2(ref, {
+      await setDoc(ref, {
         id: followId,
         customerId,
         customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : "",
@@ -936,16 +858,16 @@ async function syncFollowToFirestore(customerId, shopId, isFollowed, customerEma
       }).catch(() => {
       });
     } else {
-      await deleteDoc2(ref).catch(() => {
+      await deleteDoc(ref).catch(() => {
       });
     }
     if (countUpdate && countUpdate.delta !== 0) {
-      const shopRef = doc2(serverDb, "shops", shopId);
-      const shopSnap = await getDoc2(shopRef).catch(() => null);
+      const shopRef = doc(serverDb, "shops", shopId);
+      const shopSnap = await getDoc(shopRef).catch(() => null);
       if (shopSnap?.exists()) {
         const currentFsCount = typeof shopSnap.data()?.followerCount === "number" ? Math.max(0, Math.floor(shopSnap.data().followerCount)) : 0;
         const nextCount = countUpdate.delta > 0 ? Math.max(countUpdate.sqliteFollowerCount ?? 0, currentFsCount + countUpdate.delta) : Math.max(0, currentFsCount + countUpdate.delta);
-        await setDoc2(shopRef, { followerCount: nextCount }, { merge: true }).catch(() => {
+        await setDoc(shopRef, { followerCount: nextCount }, { merge: true }).catch(() => {
         });
       }
     }
@@ -958,18 +880,18 @@ async function syncFollowToFirestore(customerId, shopId, isFollowed, customerEma
 async function syncSavedItemToFirestore(customerId, itemId, isSaved, customerEmail, countUpdate) {
   try {
     const savedId = `${customerId}_${itemId}`;
-    const ref = doc2(serverDb, "saved_items", savedId);
-    const userRef = doc2(serverDb, "users", customerId);
-    const accountRef = doc2(serverDb, "accounts", customerId);
-    const savedArrayOp = isSaved ? arrayUnion2(itemId) : arrayRemove2(itemId);
+    const ref = doc(serverDb, "saved_items", savedId);
+    const userRef = doc(serverDb, "users", customerId);
+    const accountRef = doc(serverDb, "accounts", customerId);
+    const savedArrayOp = isSaved ? arrayUnion(itemId) : arrayRemove(itemId);
     await Promise.all([
-      setDoc2(userRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {
+      setDoc(userRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {
       }),
-      setDoc2(accountRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {
+      setDoc(accountRef, { savedItemIds: savedArrayOp }, { merge: true }).catch(() => {
       })
     ]);
     if (isSaved) {
-      await setDoc2(ref, {
+      await setDoc(ref, {
         id: savedId,
         customerId,
         customerEmail: customerEmail ? customerEmail.trim().toLowerCase() : "",
@@ -978,24 +900,24 @@ async function syncSavedItemToFirestore(customerId, itemId, isSaved, customerEma
       }).catch(() => {
       });
     } else {
-      await deleteDoc2(ref).catch(() => {
+      await deleteDoc(ref).catch(() => {
       });
     }
     if (countUpdate && countUpdate.delta !== 0) {
-      const menuItemRef = doc2(serverDb, "menu_items", itemId);
-      const legacyItemRef = doc2(serverDb, "items", itemId);
+      const menuItemRef = doc(serverDb, "menu_items", itemId);
+      const legacyItemRef = doc(serverDb, "items", itemId);
       const [primarySnap, legacySnap] = await Promise.all([
-        getDoc2(menuItemRef).catch(() => null),
-        getDoc2(legacyItemRef).catch(() => null)
+        getDoc(menuItemRef).catch(() => null),
+        getDoc(legacyItemRef).catch(() => null)
       ]);
       const activeSnap = primarySnap?.exists() ? primarySnap : legacySnap?.exists() ? legacySnap : null;
       if (activeSnap) {
         const currentFsCount = typeof activeSnap.data()?.saveCount === "number" ? Math.max(0, Math.floor(activeSnap.data().saveCount)) : 0;
         const nextCount = countUpdate.delta > 0 ? Math.max(countUpdate.sqliteSaveCount ?? 0, currentFsCount + countUpdate.delta) : Math.max(0, currentFsCount + countUpdate.delta);
         await Promise.all([
-          primarySnap?.exists() ? setDoc2(menuItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {
+          primarySnap?.exists() ? setDoc(menuItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {
           }) : Promise.resolve(),
-          legacySnap?.exists() ? setDoc2(legacyItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {
+          legacySnap?.exists() ? setDoc(legacyItemRef, { saveCount: nextCount }, { merge: true }).catch(() => {
           }) : Promise.resolve()
         ]);
       }
@@ -1456,8 +1378,8 @@ function evaluateDocumentList(docs, rawQuery) {
   for (const term of parsed.terms) {
     const termStem = stemWord(term);
     let df = 0;
-    for (const doc3 of docs) {
-      const present = doc3.fields.some(
+    for (const doc2 of docs) {
+      const present = doc2.fields.some(
         (f) => f.tokens.some((tok, i) => tok === term || f.stems[i] === termStem || term.length >= 3 && tok.startsWith(term))
       );
       if (present) df++;
@@ -1466,14 +1388,14 @@ function evaluateDocumentList(docs, rawQuery) {
   }
   const rawMatches = [];
   for (let origIndex = 0; origIndex < docs.length; origIndex++) {
-    const doc3 = docs[origIndex];
-    const combinedNormalized = doc3.fields.map((f) => f.normalizedText).join(" ");
+    const doc2 = docs[origIndex];
+    const combinedNormalized = doc2.fields.map((f) => f.normalizedText).join(" ");
     if (parsed.negatedPhrases.some((np) => combinedNormalized.includes(np))) {
       continue;
     }
     if (parsed.negatedTerms.some((nt) => {
       const nStem = stemWord(nt);
-      return doc3.fields.some((f) => f.tokens.some((tok, i) => tok === nt || f.stems[i] === nStem));
+      return doc2.fields.some((f) => f.tokens.some((tok, i) => tok === nt || f.stems[i] === nStem));
     })) {
       continue;
     }
@@ -1483,7 +1405,7 @@ function evaluateDocumentList(docs, rawQuery) {
     const matchedTermsSet = /* @__PURE__ */ new Set();
     for (const phrase of parsed.exactPhrases) {
       let foundPhrase = false;
-      for (const field of doc3.fields) {
+      for (const field of doc2.fields) {
         if (field.normalizedText.includes(phrase)) {
           foundPhrase = true;
           matchedFieldsSet.add(field.field);
@@ -1500,11 +1422,11 @@ function evaluateDocumentList(docs, rawQuery) {
     if (parsed.terms.length === 0) {
       rawMatches.push({
         match: {
-          item: doc3.item,
+          item: doc2.item,
           score: 10 + phraseBonus,
           matchedFields: Array.from(matchedFieldsSet),
           matchedTerms: Array.from(matchedTermsSet),
-          descriptionSnippet: matchedFieldsSet.has("description") && doc3.descriptionText ? buildDescriptionSnippet(doc3.descriptionText, parsed.exactPhrases) : void 0
+          descriptionSnippet: matchedFieldsSet.has("description") && doc2.descriptionText ? buildDescriptionSnippet(doc2.descriptionText, parsed.exactPhrases) : void 0
         },
         coverageRatio: 1,
         hasNonFuzzyExactTerm: true,
@@ -1524,7 +1446,7 @@ function evaluateDocumentList(docs, rawQuery) {
       let bestTermStrength = 0;
       let termScore = 0;
       let termIsNonFuzzy = false;
-      for (const field of doc3.fields) {
+      for (const field of doc2.fields) {
         const evalRes = evaluateTermInField(qTerm, qStem, synonyms, field);
         if (evalRes.strength <= 0) continue;
         const avgLen = 8;
@@ -1547,7 +1469,7 @@ function evaluateDocumentList(docs, rawQuery) {
     }
     if (matchedTermCount === 0) continue;
     const queryBigramSynonyms = parsed.terms.length >= 2 ? SYNONYM_LOOKUP.get(parsed.terms.join(" ")) || [] : [];
-    for (const field of doc3.fields) {
+    for (const field of doc2.fields) {
       if (parsed.normalizedFull.length >= 3) {
         if (field.normalizedText === parsed.normalizedFull) {
           totalScore += field.weight * 5;
@@ -1567,11 +1489,11 @@ function evaluateDocumentList(docs, rawQuery) {
     totalScore *= 0.45 + coverageRatio * coverageRatio * 1.15;
     rawMatches.push({
       match: {
-        item: doc3.item,
+        item: doc2.item,
         score: Number(totalScore.toFixed(4)),
         matchedFields: Array.from(matchedFieldsSet),
         matchedTerms: Array.from(matchedTermsSet),
-        descriptionSnippet: matchedFieldsSet.has("description") && doc3.descriptionText ? buildDescriptionSnippet(doc3.descriptionText, parsed.terms) : void 0
+        descriptionSnippet: matchedFieldsSet.has("description") && doc2.descriptionText ? buildDescriptionSnippet(doc2.descriptionText, parsed.terms) : void 0
       },
       coverageRatio,
       hasNonFuzzyExactTerm,
@@ -1593,8 +1515,8 @@ function evaluateDocumentList(docs, rawQuery) {
   });
   return finalPool.map((m) => m.match);
 }
-function searchMenuItems(items, query3, shopsLookup = []) {
-  if (!query3 || !query3.trim()) {
+function searchMenuItems(items, query2, shopsLookup = []) {
+  if (!query2 || !query2.trim()) {
     return items.map((item) => ({
       item,
       score: 1,
@@ -1608,7 +1530,7 @@ function searchMenuItems(items, query3, shopsLookup = []) {
     fields: buildMenuItemFields(item, shopMap.get(item.shopId)),
     descriptionText: item.description
   }));
-  return evaluateDocumentList(docs, query3);
+  return evaluateDocumentList(docs, query2);
 }
 
 // src/utils/shopLocationHelpers.ts
@@ -2142,15 +2064,9 @@ function triggerWeeklyMenuCleanupBackground(force = false) {
   lastWeeklyCleanupRunMs = nowMs;
   void cleanupExpiredWeeklyMenuItems();
 }
-triggerDailySpecialCleanupBackground(true);
-triggerWeeklyMenuCleanupBackground(true);
-setInterval(() => {
-  triggerDailySpecialCleanupBackground(true);
-  triggerWeeklyMenuCleanupBackground(true);
-}, 5 * 60 * 1e3);
-var app3 = express();
+var app2 = express();
 var PORT = 3e3;
-app3.use(express.json({ limit: "10mb" }));
+app2.use(express.json({ limit: "10mb" }));
 function getAuthenticatedUser(req) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -2176,7 +2092,7 @@ function getAuthenticatedUser(req) {
     avatarUrl: session.avatar_url
   };
 }
-app3.post("/api/auth/register", (req, res) => {
+app2.post("/api/auth/register", (req, res) => {
   try {
     const { email, password, name, role, shopName, cuisineType, locationArea } = req.body;
     if (!email || !password || !name) {
@@ -2255,7 +2171,7 @@ app3.post("/api/auth/register", (req, res) => {
     return res.status(500).json({ error: "Server error during registration." });
   }
 });
-app3.post("/api/auth/login", (req, res) => {
+app2.post("/api/auth/login", (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) {
@@ -2304,7 +2220,7 @@ app3.post("/api/auth/login", (req, res) => {
     return res.status(500).json({ error: "Server error during login." });
   }
 });
-app3.post("/api/auth/firebase-login", (req, res) => {
+app2.post("/api/auth/firebase-login", (req, res) => {
   try {
     const { uid, email, name, avatarUrl, provider } = req.body;
     if (!uid) {
@@ -2362,7 +2278,7 @@ app3.post("/api/auth/firebase-login", (req, res) => {
     return res.status(500).json({ error: "Failed to process Firebase login" });
   }
 });
-app3.post("/api/auth/firebase-sync", (req, res) => {
+app2.post("/api/auth/firebase-sync", (req, res) => {
   try {
     const { user: incomingUser, shop: incomingShop } = req.body;
     if (!incomingUser?.id) {
@@ -2547,7 +2463,7 @@ app3.post("/api/auth/firebase-sync", (req, res) => {
     return res.status(500).json({ error: "Failed to sync Firebase account" });
   }
 });
-app3.get("/api/auth/me", (req, res) => {
+app2.get("/api/auth/me", (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) {
     return res.status(401).json({ error: "Unauthorized" });
@@ -2559,7 +2475,7 @@ app3.get("/api/auth/me", (req, res) => {
   }
   return res.json({ user, shopId });
 });
-app3.post("/api/auth/logout", (req, res) => {
+app2.post("/api/auth/logout", (req, res) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.substring(7);
@@ -2567,7 +2483,7 @@ app3.post("/api/auth/logout", (req, res) => {
   }
   return res.json({ success: true });
 });
-app3.patch("/api/auth/profile", (req, res) => {
+app2.patch("/api/auth/profile", (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) {
@@ -2596,7 +2512,7 @@ app3.patch("/api/auth/profile", (req, res) => {
     return res.status(500).json({ error: "Server error while updating profile." });
   }
 });
-app3.post("/api/auth/change-password", (req, res) => {
+app2.post("/api/auth/change-password", (req, res) => {
   try {
     const authHeader = req.headers.authorization;
     const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7) : null;
@@ -2631,7 +2547,7 @@ app3.post("/api/auth/change-password", (req, res) => {
     return res.status(500).json({ error: "Server error during password update." });
   }
 });
-app3.post("/api/auth/change-password", (req, res) => {
+app2.post("/api/auth/change-password", (req, res) => {
   try {
     const authHeader = req.headers.authorization;
     const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7) : null;
@@ -2676,7 +2592,9 @@ var REGION_PREFIX_TO_COUNTRY = {
   "EU": "European Union",
   "GB": "United Kingdom",
   "KR": "South Korea",
-  "AU": "Australia"
+  "AU": "Australia",
+  "AE": "UAE",
+  "VN": "Vietnam"
 };
 function getCountryFromRegionId(regionId) {
   if (!regionId) return void 0;
@@ -2692,6 +2610,8 @@ function buildRegionSqlClause(regionId, country) {
   if (effectiveCountry) {
     if (effectiveCountry.toLowerCase() === "european union") {
       clause += ` AND (LOWER(s.country) IN ('european union', 'germany', 'france', 'netherlands', 'italy', 'spain', 'sweden', 'belgium', 'europe'))`;
+    } else if (effectiveCountry.toLowerCase() === "uae" || effectiveCountry.toLowerCase() === "united arab emirates") {
+      clause += ` AND LOWER(s.country) IN ('uae', 'united arab emirates', 'ae')`;
     } else {
       const cleanCountry = effectiveCountry.replace(/'/g, "''");
       clause += ` AND LOWER(s.country) = LOWER('${cleanCountry}')`;
@@ -2723,6 +2643,16 @@ function buildRegionSqlClause(regionId, country) {
     else if (r === "AU-MEL") clause += ` AND (LOWER(s.city) LIKE '%melbourne%' OR LOWER(s.location_area) LIKE '%richmond%')`;
     else if (r === "KR-SEL") clause += ` AND (LOWER(s.city) LIKE '%seoul%' OR LOWER(s.location_area) LIKE '%itaewon%' OR LOWER(s.location_area) LIKE '%hongdae%')`;
     else if (r === "KR-INC") clause += ` AND (LOWER(s.city) LIKE '%incheon%' OR LOWER(s.location_area) LIKE '%bupyeong%')`;
+    else if (r === "AE-DXB") clause += ` AND (LOWER(s.region) LIKE '%dubai%' OR LOWER(s.city) LIKE '%dubai%' OR LOWER(s.location_area) LIKE '%deira%' OR LOWER(s.location_area) LIKE '%satwa%')`;
+    else if (r === "AE-AUH") clause += ` AND (LOWER(s.region) LIKE '%abu dhabi%' OR LOWER(s.city) LIKE '%abu dhabi%' OR LOWER(s.location_area) LIKE '%mussafah%')`;
+    else if (r === "AE-SHJ") clause += ` AND (LOWER(s.region) LIKE '%sharjah%' OR LOWER(s.city) LIKE '%sharjah%')`;
+    else if (r === "AE-AJM") clause += ` AND (LOWER(s.region) LIKE '%ajman%' OR LOWER(s.city) LIKE '%ajman%')`;
+    else if (r === "AE-AAN") clause += ` AND (LOWER(s.region) LIKE '%al ain%' OR LOWER(s.city) LIKE '%al ain%')`;
+    else if (r === "VN-SGN") clause += ` AND (LOWER(s.region) LIKE '%ho chi minh%' OR LOWER(s.city) LIKE '%ho chi minh%' OR LOWER(s.city) LIKE '%saigon%' OR LOWER(s.location_area) LIKE '%thao dien%')`;
+    else if (r === "VN-HAN") clause += ` AND (LOWER(s.region) LIKE '%hanoi%' OR LOWER(s.city) LIKE '%hanoi%' OR LOWER(s.location_area) LIKE '%old quarter%')`;
+    else if (r === "VN-DAD") clause += ` AND (LOWER(s.region) LIKE '%da nang%' OR LOWER(s.city) LIKE '%da nang%' OR LOWER(s.city) LIKE '%hoi an%')`;
+    else if (r === "VN-NHA") clause += ` AND (LOWER(s.region) LIKE '%nha trang%' OR LOWER(s.city) LIKE '%nha trang%')`;
+    else if (r === "VN-HPH") clause += ` AND (LOWER(s.region) LIKE '%hai phong%' OR LOWER(s.city) LIKE '%hai phong%')`;
   }
   return clause;
 }
@@ -2762,7 +2692,7 @@ function formatFirestoreShopForApi(fsShop, isFollowed, sqliteFollowerCount = 0) 
     isFollowed
   };
 }
-app3.get("/api/shops", async (req, res) => {
+app2.get("/api/shops", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
@@ -2784,7 +2714,7 @@ app3.get("/api/shops", async (req, res) => {
     if (followedOnlyFilter && !user) {
       return res.json([]);
     }
-    let query3 = `
+    let query2 = `
       SELECT s.*, u.email as owner_email,
         (SELECT COUNT(*) FROM follows WHERE shop_id = s.id) as follower_count,
         (SELECT COUNT(*) FROM menu_items WHERE shop_id = s.id) as item_count
@@ -2793,25 +2723,25 @@ app3.get("/api/shops", async (req, res) => {
     `;
     const queryParams = [];
     if (statusFilter && user?.role === "ADMIN") {
-      query3 += ` WHERE s.status = ?`;
+      query2 += ` WHERE s.status = ?`;
       queryParams.push(statusFilter);
     } else if (user?.role === "ADMIN") {
-      query3 += ` WHERE 1=1`;
+      query2 += ` WHERE 1=1`;
     } else {
-      query3 += ` WHERE s.status = 'APPROVED' AND (s.is_open IS NULL OR s.is_open = 1)`;
+      query2 += ` WHERE s.status = 'APPROVED' AND (s.is_open IS NULL OR s.is_open = 1)`;
     }
     if (followedOnlyFilter && user) {
       if (userFollows.length === 0) {
         return res.json([]);
       }
       const placeholders = userFollows.map(() => "?").join(",");
-      query3 += ` AND s.id IN (${placeholders})`;
+      query2 += ` AND s.id IN (${placeholders})`;
       queryParams.push(...userFollows);
     } else {
-      query3 += buildRegionSqlClause(regionIdFilter, countryFilter);
+      query2 += buildRegionSqlClause(regionIdFilter, countryFilter);
     }
-    query3 += ` ORDER BY s.created_at DESC`;
-    const shops = db.prepare(query3).all(...queryParams);
+    query2 += ` ORDER BY s.created_at DESC`;
+    const shops = db.prepare(query2).all(...queryParams);
     const userFollowSet = new Set(userFollows);
     const formatted = shops.map((s) => ({
       id: s.id,
@@ -2868,7 +2798,7 @@ app3.get("/api/shops", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch shops" });
   }
 });
-app3.get("/api/owner/shop", async (req, res) => {
+app2.get("/api/owner/shop", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
@@ -2923,7 +2853,7 @@ app3.get("/api/owner/shop", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch owner shop" });
   }
 });
-app3.get("/api/shops/:id", async (req, res) => {
+app2.get("/api/shops/:id", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
@@ -2989,7 +2919,7 @@ app3.get("/api/shops/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch shop details" });
   }
 });
-app3.put("/api/shops/:id", async (req, res) => {
+app2.put("/api/shops/:id", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -3118,7 +3048,7 @@ app3.put("/api/shops/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to update shop profile." });
   }
 });
-app3.patch("/api/admin/shops/:id/status", (req, res) => {
+app2.patch("/api/admin/shops/:id/status", (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user || user.role !== "ADMIN") {
@@ -3137,11 +3067,11 @@ app3.patch("/api/admin/shops/:id/status", (req, res) => {
     return res.status(500).json({ error: "Failed to update shop status." });
   }
 });
-app3.get("/api/menu-items", async (req, res) => {
+app2.get("/api/menu-items", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
-    const { shopId, menuType, category, isVegetarian, isHalal, query: query3, feedType, country, regionId } = req.query;
+    const { shopId, menuType, category, isVegetarian, isHalal, query: query2, feedType, country, regionId } = req.query;
     let sql = `
       SELECT m.*, s.name as shop_name, s.status as shop_status,
              s.country as shop_country, s.region as shop_region, s.city as shop_city,
@@ -3196,7 +3126,7 @@ app3.get("/api/menu-items", async (req, res) => {
     }
     const applySmartQuery = (rawRows, currentUserId) => {
       const formatted = formatMenuItems(rawRows, currentUserId);
-      const qStr = typeof query3 === "string" ? query3.trim() : "";
+      const qStr = typeof query2 === "string" ? query2.trim() : "";
       if (!qStr) return formatted;
       const syntheticShops = Array.from(
         new Map(
@@ -3316,7 +3246,7 @@ function formatMenuItems(items, userId) {
     saveCount: saveCountMap.get(m.id) ?? 0
   }));
 }
-app3.post("/api/menu-items", async (req, res) => {
+app2.post("/api/menu-items", async (req, res) => {
   try {
     await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
@@ -3419,7 +3349,7 @@ app3.post("/api/menu-items", async (req, res) => {
     return res.status(500).json({ error: "Failed to create menu item" });
   }
 });
-app3.put("/api/menu-items/:id", async (req, res) => {
+app2.put("/api/menu-items/:id", async (req, res) => {
   try {
     await cleanupExpiredWeeklyMenuItems();
     const user = getAuthenticatedUser(req);
@@ -3602,7 +3532,7 @@ app3.put("/api/menu-items/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to update menu item" });
   }
 });
-app3.delete("/api/menu-items/:id", async (req, res) => {
+app2.delete("/api/menu-items/:id", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -3632,7 +3562,7 @@ app3.delete("/api/menu-items/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to delete menu item" });
   }
 });
-app3.post("/api/menu-items/purge-expired", async (req, res) => {
+app2.post("/api/menu-items/purge-expired", async (req, res) => {
   try {
     await cleanupExpiredWeeklyMenuItems();
     const rawIds = Array.isArray(req.body?.ids) ? req.body.ids.filter((id) => typeof id === "string" && id.trim().length > 0).slice(0, 50) : [];
@@ -3674,7 +3604,7 @@ app3.post("/api/menu-items/purge-expired", async (req, res) => {
     return res.status(500).json({ error: "Failed to purge expired weekly menu items" });
   }
 });
-app3.post("/api/shops/:id/follow", async (req, res) => {
+app2.post("/api/shops/:id/follow", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Please log in to follow shops." });
@@ -3725,7 +3655,7 @@ app3.post("/api/shops/:id/follow", async (req, res) => {
     return res.status(500).json({ error: "Failed to update follow state" });
   }
 });
-app3.post("/api/menu-items/:id/save", async (req, res) => {
+app2.post("/api/menu-items/:id/save", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Please log in to save items." });
@@ -3776,7 +3706,7 @@ app3.post("/api/menu-items/:id/save", async (req, res) => {
     return res.status(500).json({ error: "Failed to save item" });
   }
 });
-app3.get("/api/saved-items", async (req, res) => {
+app2.get("/api/saved-items", async (req, res) => {
   try {
     triggerWeeklyMenuCleanupBackground();
     const user = getAuthenticatedUser(req);
@@ -3889,7 +3819,7 @@ app3.get("/api/saved-items", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch saved items" });
   }
 });
-app3.get("/api/user/social-ids", async (req, res) => {
+app2.get("/api/user/social-ids", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -3920,7 +3850,7 @@ app3.get("/api/user/social-ids", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch user social IDs" });
   }
 });
-app3.post("/api/user/social-sync", async (req, res) => {
+app2.post("/api/user/social-sync", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -4049,7 +3979,7 @@ function formatDailySpecialPostRow(row) {
     expiresAt: row.expires_at
   };
 }
-app3.get("/api/daily-specials", async (req, res) => {
+app2.get("/api/daily-specials", async (req, res) => {
   try {
     triggerDailySpecialCleanupBackground();
     const user = getAuthenticatedUser(req);
@@ -4118,7 +4048,7 @@ app3.get("/api/daily-specials", async (req, res) => {
     return res.status(500).json({ error: "Failed to fetch daily special posts" });
   }
 });
-app3.post("/api/daily-specials", async (req, res) => {
+app2.post("/api/daily-specials", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -4193,7 +4123,7 @@ app3.post("/api/daily-specials", async (req, res) => {
     return res.status(500).json({ error: "Failed to publish daily special post" });
   }
 });
-app3.patch("/api/daily-specials/:id", async (req, res) => {
+app2.patch("/api/daily-specials/:id", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -4257,7 +4187,7 @@ app3.patch("/api/daily-specials/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to update daily special post" });
   }
 });
-app3.delete("/api/daily-specials/:id", async (req, res) => {
+app2.delete("/api/daily-specials/:id", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -4287,7 +4217,7 @@ app3.delete("/api/daily-specials/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to delete daily special post" });
   }
 });
-app3.post("/api/storage/cleanup", async (req, res) => {
+app2.post("/api/storage/cleanup", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -4317,7 +4247,7 @@ app3.post("/api/storage/cleanup", async (req, res) => {
     return res.status(500).json({ error: "Failed to clean up storage objects." });
   }
 });
-app3.post("/api/storage/mirror-url", async (req, res) => {
+app2.post("/api/storage/mirror-url", async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ error: "Unauthorized" });
@@ -4370,14 +4300,14 @@ app3.post("/api/storage/mirror-url", async (req, res) => {
     return res.status(500).json({ error: "Failed to mirror external image to Supabase." });
   }
 });
-app3.post("/api/admin/seed", (req, res) => {
+app2.post("/api/admin/seed", (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user || user.role !== "ADMIN") {
     return res.status(403).json({ error: "Admin only" });
   }
   return res.json({ success: true, message: "Live database active (mock seeding disabled)." });
 });
-app3.get("/robots.txt", (_req, res) => {
+app2.get("/robots.txt", (_req, res) => {
   res.type("text/plain");
   res.send(`User-agent: *
 Allow: /
@@ -4385,22 +4315,27 @@ Allow: /
 Sitemap: https://burmeal.astronerd.me/sitemap.xml
 `);
 });
-app3.get("/sitemap.xml", (_req, res) => {
+app2.get("/sitemap.xml", (_req, res) => {
   res.type("application/xml");
   res.sendFile(path2.resolve(process.cwd(), "public", "sitemap.xml"));
 });
 async function startServer() {
   const isProduction = process.env.NODE_ENV === "production";
   if (!isProduction) {
-    const vite = await createViteServer({
+    const vitePromise = createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa"
     });
-    app3.use(async (req, res, next) => {
+    vitePromise.catch((err) => {
+      console.error("Failed to initialize Vite dev middleware:", err);
+      process.exit(1);
+    });
+    app2.use(async (req, res, next) => {
       if (req.method !== "GET" || req.path.startsWith("/api") || req.path.startsWith("/@") || req.path.startsWith("/src/") || req.path.startsWith("/node_modules/") || req.path.startsWith("/assets/") || /\.[a-z0-9]{1,12}$/i.test(req.path)) {
         return next();
       }
       try {
+        const vite = await vitePromise;
         const indexPath = path2.resolve(process.cwd(), "index.html");
         const rawHtml = fs2.readFileSync(indexPath, "utf-8");
         const requestOrigin = resolveRequestOrigin(req.headers);
@@ -4411,19 +4346,29 @@ async function startServer() {
         return next(err);
       }
     });
-    app3.use(vite.middlewares);
+    app2.use((req, res, next) => {
+      vitePromise.then((vite) => vite.middlewares(req, res, next)).catch(next);
+    });
   } else {
     const distDir = path2.resolve(process.cwd(), "dist");
     const distIndexHtml = fs2.readFileSync(path2.join(distDir, "index.html"), "utf-8");
-    app3.use(express.static(distDir, { index: false }));
-    app3.get("*", (req, res) => {
+    app2.use(express.static(distDir, { index: false }));
+    app2.get("*", (req, res) => {
       const requestOrigin = resolveRequestOrigin(req.headers);
       const html = rewriteHtmlShareMetaForOrigin(distIndexHtml, requestOrigin);
       res.status(200).set({ "Content-Type": "text/html" }).send(html);
     });
   }
-  app3.listen(PORT, "0.0.0.0", () => {
+  app2.listen(PORT, "0.0.0.0", () => {
     console.log(`BurMeal server running on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      triggerDailySpecialCleanupBackground(true);
+      triggerWeeklyMenuCleanupBackground(true);
+    }, 5e3);
+    setInterval(() => {
+      triggerDailySpecialCleanupBackground(true);
+      triggerWeeklyMenuCleanupBackground(true);
+    }, 5 * 60 * 1e3);
   });
 }
 startServer();

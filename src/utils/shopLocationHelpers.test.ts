@@ -46,6 +46,10 @@ test('getDefaultCenterForCountry prioritizes city then country fallback', () => 
   assert.deepEqual(getDefaultCenterForCountry('Myanmar', 'Mandalay'), { lat: 21.9588, lng: 96.0891 });
   assert.deepEqual(getDefaultCenterForCountry('Thailand', 'Chiang Mai'), { lat: 18.7883, lng: 98.9853 });
   assert.deepEqual(getDefaultCenterForCountry('Singapore', ''), { lat: 1.3521, lng: 103.8198 });
+  assert.deepEqual(getDefaultCenterForCountry('UAE', 'Abu Dhabi'), { lat: 24.4539, lng: 54.3773 });
+  assert.deepEqual(getDefaultCenterForCountry('UAE', ''), { lat: 25.2048, lng: 55.2708 });
+  assert.deepEqual(getDefaultCenterForCountry('Vietnam', 'Hanoi'), { lat: 21.0285, lng: 105.8542 });
+  assert.deepEqual(getDefaultCenterForCountry('Vietnam', ''), { lat: 10.8231, lng: 106.6297 });
   assert.deepEqual(getDefaultCenterForCountry('Unknown', ''), { lat: 16.8409, lng: 96.1735 });
 });
 

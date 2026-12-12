@@ -12,7 +12,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { firebaseConfig } from '../firebase';
+import { firebaseConfig } from '../firebaseConfig';
 import { normalizeShopServiceBadges } from '../utils/shopServiceBadges';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);

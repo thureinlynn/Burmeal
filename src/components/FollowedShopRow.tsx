@@ -7,6 +7,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { resolveCoverDesign, getLocalCountryCoverDesign } from '../utils/coverDesigns';
 import { getShopProfileImage } from '../utils/shopLocationHelpers';
 import { LightboxImageData, normalizeLightboxImage } from '../utils/imageLightboxHelpers';
+import { selectFollowedShopPreviewDishes } from '../utils/userDataHelpers';
 
 interface FollowedShopRowProps {
   shop: Shop;
@@ -50,7 +51,10 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = React.memo(({
     shopName: shop.name,
   });
 
-  const shopDishes = dishes.filter((d) => d.shopId === shop.id).slice(0, 3);
+  const { previewDishes: shopDishes, totalCount: totalShopDishCount } = React.useMemo(
+    () => selectFollowedShopPreviewDishes(dishes, shop.id, 3),
+    [dishes, shop.id]
+  );
 
   return (
     <div className="card-render-opt bg-white dark:bg-stone-900 rounded-2xl sm:rounded-3xl border border-stone-200/75 dark:border-stone-800/90 p-4 sm:p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-amber-300 dark:hover:border-amber-500/70 hover:shadow-sm transition-all duration-150 flex flex-col gap-4 group">
@@ -223,7 +227,7 @@ export const FollowedShopRow: React.FC<FollowedShopRowProps> = React.memo(({
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider flex items-center gap-1">
               <Utensils className="w-3 h-3 text-amber-600" />
-              <span>Active Kitchen Dishes ({shop.itemCount || shopDishes.length})</span>
+              <span>Active Kitchen Dishes ({shop.itemCount || totalShopDishCount})</span>
             </span>
             <button
               onClick={() => onSelectShop(shop.id)}

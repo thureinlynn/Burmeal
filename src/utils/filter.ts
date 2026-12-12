@@ -13,6 +13,8 @@ export const REGION_PREFIX_TO_COUNTRY: Record<string, string> = {
   GB: 'United Kingdom',
   KR: 'South Korea',
   AU: 'Australia',
+  AE: 'UAE',
+  VN: 'Vietnam',
 };
 
 export function getCountryFromRegionId(regionId?: string): string | undefined {
@@ -48,6 +50,8 @@ export function matchesRegionFilter(
         'europe',
       ];
       if (!euCountries.includes(sc)) return false;
+    } else if (ec === 'uae' || ec === 'united arab emirates') {
+      if (sc !== 'uae' && sc !== 'united arab emirates' && sc !== 'ae') return false;
     } else if (sc !== ec) {
       return false;
     }
@@ -98,6 +102,18 @@ export function matchesRegionFilter(
     if (r === 'KR-INC') return text.includes('incheon') || text.includes('bupyeong');
     if (r === 'KR-ANS') return text.includes('ansan');
     if (r === 'KR-BUS') return text.includes('busan');
+
+    if (r === 'AE-DXB') return text.includes('dubai') || text.includes('deira') || text.includes('al rigga') || text.includes('satwa');
+    if (r === 'AE-AUH') return text.includes('abu dhabi') || text.includes('mussafah');
+    if (r === 'AE-SHJ') return text.includes('sharjah') || text.includes('al nahda') || text.includes('rolla');
+    if (r === 'AE-AJM') return text.includes('ajman') || text.includes('ras al khaimah') || text.includes('fujairah');
+    if (r === 'AE-AAN') return text.includes('al ain');
+
+    if (r === 'VN-SGN') return text.includes('ho chi minh') || text.includes('saigon') || text.includes('district 1') || text.includes('district 7') || text.includes('thao dien');
+    if (r === 'VN-HAN') return text.includes('hanoi') || text.includes('old quarter') || text.includes('tay ho') || text.includes('ba dinh');
+    if (r === 'VN-DAD') return text.includes('da nang') || text.includes('danang') || text.includes('hoi an');
+    if (r === 'VN-NHA') return text.includes('nha trang');
+    if (r === 'VN-HPH') return text.includes('hai phong') || text.includes('haiphong');
 
     return true;
   }
@@ -280,6 +296,13 @@ export function formatPrice(amount: number, countryOrRegion?: string): string {
   if (currency.code === 'AUD') {
     const val = num < 10 ? num * 1.5 : num;
     return `A$${val.toFixed(2)}`;
+  }
+  if (currency.code === 'AED') {
+    return `AED ${num.toFixed(2)}`;
+  }
+  if (currency.code === 'VND') {
+    const val = num < 50 ? Math.round(num * 25000) : Math.round(num);
+    return `${val.toLocaleString()} ₫`;
   }
   return `$${num.toFixed(2)}`;
 }

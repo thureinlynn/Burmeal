@@ -2,9 +2,10 @@ import { normalizeExternalImageUrl } from './shopLocationHelpers';
 
 export const DEFAULT_PLACEHOLDER_COVER = '/src/assets/images/burmeal_hero_spread_1793906769541.jpg';
 
-export type SupportedCountryCode = 'MM' | 'TH' | 'SG' | 'MY' | 'JP' | 'US' | 'EU' | 'GB' | 'KR' | 'AU';
+export type CoverArtCountryCode = 'MM' | 'TH' | 'SG' | 'MY' | 'JP' | 'US' | 'EU' | 'GB' | 'KR' | 'AU';
+export type SupportedCountryCode = CoverArtCountryCode | 'AE' | 'VN';
 
-export const LOCAL_COUNTRY_COVER_DESIGNS: Record<SupportedCountryCode, string> = {
+export const LOCAL_COUNTRY_COVER_DESIGNS: Record<CoverArtCountryCode, string> = {
   MM: '/src/assets/images/country_cover_mm_1794569770146.jpg',
   TH: '/src/assets/images/country_cover_th_1794569770140.jpg',
   SG: '/src/assets/images/country_cover_sg_1794569771078.jpg',
@@ -20,7 +21,7 @@ export const LOCAL_COUNTRY_COVER_DESIGNS: Record<SupportedCountryCode, string> =
 export const SUPABASE_REGIONAL_COVER_BASE =
   'https://oiyejybkorjvxsispjkg.supabase.co/storage/v1/object/public/shop-profiles/regional-covers';
 
-export const COUNTRY_COVER_DESIGNS: Record<SupportedCountryCode, string> = {
+export const COUNTRY_COVER_DESIGNS: Record<CoverArtCountryCode, string> = {
   MM: `${SUPABASE_REGIONAL_COVER_BASE}/country_cover_mm_1794569770146.jpg`,
   TH: `${SUPABASE_REGIONAL_COVER_BASE}/country_cover_th_1794569770140.jpg`,
   SG: `${SUPABASE_REGIONAL_COVER_BASE}/country_cover_sg_1794569771078.jpg`,
@@ -44,6 +45,8 @@ const COUNTRY_NAME_TO_CODE: Array<[RegExp, SupportedCountryCode]> = [
   [/^(gb|uk|united kingdom|great britain|england|scotland)$/i, 'GB'],
   [/^(kr|korea|south korea|republic of korea)$/i, 'KR'],
   [/^(au|australia)$/i, 'AU'],
+  [/^(ae|uae|united arab emirates)$/i, 'AE'],
+  [/^(vn|vietnam|viet nam)$/i, 'VN'],
 ];
 
 const REGION_HINT_TO_CODE: Array<[RegExp, SupportedCountryCode]> = [
@@ -57,6 +60,8 @@ const REGION_HINT_TO_CODE: Array<[RegExp, SupportedCountryCode]> = [
   [/^(gb-|uk-|london|manchester)/i, 'GB'],
   [/^(kr-|seoul|incheon|busan)/i, 'KR'],
   [/^(au-|sydney|melbourne|perth|brisbane)/i, 'AU'],
+  [/^(ae-|dubai|abu dhabi|sharjah|ajman|al ain)/i, 'AE'],
+  [/^(vn-|ho chi minh|saigon|hanoi|da nang|hoi an|nha trang|hai phong)/i, 'VN'],
 ];
 
 export function resolveCountryCode(country?: string | null, region?: string | null): SupportedCountryCode {
@@ -80,13 +85,20 @@ export function resolveCountryCode(country?: string | null, region?: string | nu
   return 'MM';
 }
 
+function toCoverArtCode(code: SupportedCountryCode): CoverArtCountryCode {
+  if (code in COUNTRY_COVER_DESIGNS) {
+    return code as CoverArtCountryCode;
+  }
+  return 'MM';
+}
+
 export function getCountryCoverDesign(country?: string | null, region?: string | null): string {
-  const code = resolveCountryCode(country, region);
+  const code = toCoverArtCode(resolveCountryCode(country, region));
   return COUNTRY_COVER_DESIGNS[code];
 }
 
 export function getLocalCountryCoverDesign(country?: string | null, region?: string | null): string {
-  const code = resolveCountryCode(country, region);
+  const code = toCoverArtCode(resolveCountryCode(country, region));
   return LOCAL_COUNTRY_COVER_DESIGNS[code];
 }
 

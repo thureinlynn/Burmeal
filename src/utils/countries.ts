@@ -16,6 +16,8 @@ export const COUNTRIES: CountryOption[] = [
   { code: 'GB', name: 'United Kingdom', flag: '🇬🇧' },
   { code: 'KR', name: 'South Korea', flag: '🇰🇷' },
   { code: 'AU', name: 'Australia', flag: '🇦🇺' },
+  { code: 'AE', name: 'UAE', flag: '🇦🇪' },
+  { code: 'VN', name: 'Vietnam', flag: '🇻🇳' },
 ];
 
 export function getCountryFlag(countryName?: string): string {
@@ -57,6 +59,11 @@ export const COUNTRY_CURRENCIES: Record<string, CurrencyInfo> = {
   KR: { code: 'KRW', symbol: '₩', name: 'South Korean Won', placeholder: '9500', step: '500', decimals: 0 },
   Australia: { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', placeholder: '14.50', step: '0.50', decimals: 2 },
   AU: { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', placeholder: '14.50', step: '0.50', decimals: 2 },
+  UAE: { code: 'AED', symbol: 'AED', name: 'UAE Dirham', placeholder: '35.00', step: '0.50', decimals: 2 },
+  'United Arab Emirates': { code: 'AED', symbol: 'AED', name: 'UAE Dirham', placeholder: '35.00', step: '0.50', decimals: 2 },
+  AE: { code: 'AED', symbol: 'AED', name: 'UAE Dirham', placeholder: '35.00', step: '0.50', decimals: 2 },
+  Vietnam: { code: 'VND', symbol: '₫', name: 'Vietnamese Dong', placeholder: '85000', step: '1000', decimals: 0 },
+  VN: { code: 'VND', symbol: '₫', name: 'Vietnamese Dong', placeholder: '85000', step: '1000', decimals: 0 },
 };
 
 export function getCurrencyForCountry(countryName?: string): CurrencyInfo {
@@ -165,6 +172,22 @@ export const REGIONS: RegionOption[] = [
   { id: 'KR-BUS', countryCode: 'KR', countryName: 'South Korea', name: 'Busan & South Coast', flag: '🇰🇷' },
   { id: 'KR-DAE', countryCode: 'KR', countryName: 'South Korea', name: 'Daegu & Central Korea', flag: '🇰🇷' },
   { id: 'KR-SUW', countryCode: 'KR', countryName: 'South Korea', name: 'Suwon & Southern Gyeonggi', flag: '🇰🇷' },
+
+  // 11. UAE
+  { id: 'AE-ALL', countryCode: 'AE', countryName: 'UAE', name: 'All UAE', flag: '🇦🇪' },
+  { id: 'AE-DXB', countryCode: 'AE', countryName: 'UAE', name: 'Dubai (Deira, Al Rigga & Satwa)', flag: '🇦🇪' },
+  { id: 'AE-AUH', countryCode: 'AE', countryName: 'UAE', name: 'Abu Dhabi (Mussafah & Downtown)', flag: '🇦🇪' },
+  { id: 'AE-SHJ', countryCode: 'AE', countryName: 'UAE', name: 'Sharjah (Al Nahda & Rolla)', flag: '🇦🇪' },
+  { id: 'AE-AJM', countryCode: 'AE', countryName: 'UAE', name: 'Ajman & Northern Emirates', flag: '🇦🇪' },
+  { id: 'AE-AAN', countryCode: 'AE', countryName: 'UAE', name: 'Al Ain', flag: '🇦🇪' },
+
+  // 12. Vietnam
+  { id: 'VN-ALL', countryCode: 'VN', countryName: 'Vietnam', name: 'All Vietnam', flag: '🇻🇳' },
+  { id: 'VN-SGN', countryCode: 'VN', countryName: 'Vietnam', name: 'Ho Chi Minh City (District 1, District 7 & Thao Dien)', flag: '🇻🇳' },
+  { id: 'VN-HAN', countryCode: 'VN', countryName: 'Vietnam', name: 'Hanoi (Old Quarter, Tay Ho & Ba Dinh)', flag: '🇻🇳' },
+  { id: 'VN-DAD', countryCode: 'VN', countryName: 'Vietnam', name: 'Da Nang & Hoi An', flag: '🇻🇳' },
+  { id: 'VN-NHA', countryCode: 'VN', countryName: 'Vietnam', name: 'Nha Trang', flag: '🇻🇳' },
+  { id: 'VN-HPH', countryCode: 'VN', countryName: 'Vietnam', name: 'Hai Phong', flag: '🇻🇳' },
 ];
 
 export function getRegionsForCountry(countryName?: string): RegionOption[] {

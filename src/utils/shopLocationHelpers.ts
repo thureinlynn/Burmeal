@@ -79,6 +79,17 @@ const CITY_CENTERS: Array<{ match: string; center: Coordinates }> = [
   { match: 'sydney', center: { lat: -33.8688, lng: 151.2093 } },
   { match: 'melbourne', center: { lat: -37.8136, lng: 144.9631 } },
   { match: 'berlin', center: { lat: 52.52, lng: 13.405 } },
+  { match: 'dubai', center: { lat: 25.2048, lng: 55.2708 } },
+  { match: 'abu dhabi', center: { lat: 24.4539, lng: 54.3773 } },
+  { match: 'sharjah', center: { lat: 25.3463, lng: 55.4209 } },
+  { match: 'al ain', center: { lat: 24.1302, lng: 55.8023 } },
+  { match: 'ho chi minh', center: { lat: 10.8231, lng: 106.6297 } },
+  { match: 'saigon', center: { lat: 10.8231, lng: 106.6297 } },
+  { match: 'hanoi', center: { lat: 21.0285, lng: 105.8542 } },
+  { match: 'da nang', center: { lat: 16.0544, lng: 108.2022 } },
+  { match: 'hoi an', center: { lat: 15.8801, lng: 108.338 } },
+  { match: 'nha trang', center: { lat: 12.2388, lng: 109.1967 } },
+  { match: 'hai phong', center: { lat: 20.8449, lng: 106.6881 } },
 ];
 
 const COUNTRY_CENTERS: Record<string, Coordinates> = {
@@ -92,6 +103,9 @@ const COUNTRY_CENTERS: Record<string, Coordinates> = {
   'united kingdom': { lat: 51.5072, lng: -0.1276 },
   'south korea': { lat: 37.5665, lng: 126.978 },
   australia: { lat: -33.8688, lng: 151.2093 },
+  uae: { lat: 25.2048, lng: 55.2708 },
+  'united arab emirates': { lat: 25.2048, lng: 55.2708 },
+  vietnam: { lat: 10.8231, lng: 106.6297 },
 };
 
 export function getDefaultCenterForCountry(country?: string, city?: string): Coordinates {

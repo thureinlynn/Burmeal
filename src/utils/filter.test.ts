@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterMenuItems, buildContactLinks } from './filter';
+import { filterMenuItems, buildContactLinks, matchesRegionFilter, formatPrice } from './filter';
 import { MenuItem } from '../types';
 
 const mockItems: MenuItem[] = [
@@ -123,3 +123,33 @@ test('buildContactLinks formats whatsapp and tel links properly', () => {
   assert.ok(links.whatsappUrl?.includes('Traditional%20Mohinga'));
   assert.equal(links.telUrl, 'tel:+95912345678');
 });
+
+test('matchesRegionFilter and formatPrice support UAE and Vietnam cities, aliases, and currencies', () => {
+  const dubaiShop = {
+    name: 'Deira Burmese Kitchen',
+    country: 'United Arab Emirates',
+    region: 'Dubai (Deira, Al Rigga & Satwa)',
+    city: 'Dubai',
+    locationArea: 'Al Rigga',
+    address: 'Al Rigga St',
+  };
+  assert.equal(matchesRegionFilter(dubaiShop, 'AE-ALL', 'UAE'), true);
+  assert.equal(matchesRegionFilter(dubaiShop, 'AE-DXB', 'UAE'), true);
+  assert.equal(matchesRegionFilter(dubaiShop, 'AE-AUH', 'UAE'), false);
+
+  const saigonShop = {
+    name: 'Saigon Tea Leaf',
+    country: 'Vietnam',
+    region: 'Ho Chi Minh City (District 1, District 7 & Thao Dien)',
+    city: 'Ho Chi Minh City',
+    locationArea: 'Thao Dien',
+    address: 'District 2',
+  };
+  assert.equal(matchesRegionFilter(saigonShop, 'VN-ALL', 'Vietnam'), true);
+  assert.equal(matchesRegionFilter(saigonShop, 'VN-SGN', 'Vietnam'), true);
+  assert.equal(matchesRegionFilter(saigonShop, 'VN-HAN', 'Vietnam'), false);
+
+  assert.equal(formatPrice(35, 'UAE'), 'AED 35.00');
+  assert.equal(formatPrice(85000, 'Vietnam'), '85,000 ₫');
+});
+

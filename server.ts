@@ -938,6 +938,8 @@ const REGION_PREFIX_TO_COUNTRY: Record<string, string> = {
   'GB': 'United Kingdom',
   'KR': 'South Korea',
   'AU': 'Australia',
+  'AE': 'UAE',
+  'VN': 'Vietnam',
 };
 
 function getCountryFromRegionId(regionId?: string): string | undefined {
@@ -956,6 +958,11 @@ function buildRegionSqlClause(regionId?: string, country?: string): string {
   if (effectiveCountry) {
     if (effectiveCountry.toLowerCase() === 'european union') {
       clause += ` AND (LOWER(s.country) IN ('european union', 'germany', 'france', 'netherlands', 'italy', 'spain', 'sweden', 'belgium', 'europe'))`;
+    } else if (
+      effectiveCountry.toLowerCase() === 'uae' ||
+      effectiveCountry.toLowerCase() === 'united arab emirates'
+    ) {
+      clause += ` AND LOWER(s.country) IN ('uae', 'united arab emirates', 'ae')`;
     } else {
       const cleanCountry = effectiveCountry.replace(/'/g, "''");
       clause += ` AND LOWER(s.country) = LOWER('${cleanCountry}')`;
@@ -988,6 +995,16 @@ function buildRegionSqlClause(regionId?: string, country?: string): string {
     else if (r === 'AU-MEL') clause += ` AND (LOWER(s.city) LIKE '%melbourne%' OR LOWER(s.location_area) LIKE '%richmond%')`;
     else if (r === 'KR-SEL') clause += ` AND (LOWER(s.city) LIKE '%seoul%' OR LOWER(s.location_area) LIKE '%itaewon%' OR LOWER(s.location_area) LIKE '%hongdae%')`;
     else if (r === 'KR-INC') clause += ` AND (LOWER(s.city) LIKE '%incheon%' OR LOWER(s.location_area) LIKE '%bupyeong%')`;
+    else if (r === 'AE-DXB') clause += ` AND (LOWER(s.region) LIKE '%dubai%' OR LOWER(s.city) LIKE '%dubai%' OR LOWER(s.location_area) LIKE '%deira%' OR LOWER(s.location_area) LIKE '%satwa%')`;
+    else if (r === 'AE-AUH') clause += ` AND (LOWER(s.region) LIKE '%abu dhabi%' OR LOWER(s.city) LIKE '%abu dhabi%' OR LOWER(s.location_area) LIKE '%mussafah%')`;
+    else if (r === 'AE-SHJ') clause += ` AND (LOWER(s.region) LIKE '%sharjah%' OR LOWER(s.city) LIKE '%sharjah%')`;
+    else if (r === 'AE-AJM') clause += ` AND (LOWER(s.region) LIKE '%ajman%' OR LOWER(s.city) LIKE '%ajman%')`;
+    else if (r === 'AE-AAN') clause += ` AND (LOWER(s.region) LIKE '%al ain%' OR LOWER(s.city) LIKE '%al ain%')`;
+    else if (r === 'VN-SGN') clause += ` AND (LOWER(s.region) LIKE '%ho chi minh%' OR LOWER(s.city) LIKE '%ho chi minh%' OR LOWER(s.city) LIKE '%saigon%' OR LOWER(s.location_area) LIKE '%thao dien%')`;
+    else if (r === 'VN-HAN') clause += ` AND (LOWER(s.region) LIKE '%hanoi%' OR LOWER(s.city) LIKE '%hanoi%' OR LOWER(s.location_area) LIKE '%old quarter%')`;
+    else if (r === 'VN-DAD') clause += ` AND (LOWER(s.region) LIKE '%da nang%' OR LOWER(s.city) LIKE '%da nang%' OR LOWER(s.city) LIKE '%hoi an%')`;
+    else if (r === 'VN-NHA') clause += ` AND (LOWER(s.region) LIKE '%nha trang%' OR LOWER(s.city) LIKE '%nha trang%')`;
+    else if (r === 'VN-HPH') clause += ` AND (LOWER(s.region) LIKE '%hai phong%' OR LOWER(s.city) LIKE '%hai phong%')`;
   }
   return clause;
 }

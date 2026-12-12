@@ -376,3 +376,41 @@ export function filterSavedMenuItems(
   }
   return Array.from(result.values());
 }
+
+const FOLLOWED_PREVIEW_MENU_PRIORITY: Record<string, number> = {
+  WEEKLY: 0,
+  PERMANENT: 1,
+  SPECIAL: 2,
+  GROCERY: 3,
+};
+
+export function selectFollowedShopPreviewDishes(
+  dishes: MenuItem[],
+  shopId: string,
+  limit = 3
+): { previewDishes: MenuItem[]; totalCount: number } {
+  const shopAll = dishes.filter((d) => d.shopId === shopId);
+  if (shopAll.length === 0) {
+    return { previewDishes: [], totalCount: 0 };
+  }
+
+  const prioritized = shopAll
+    .map((item, idx) => ({
+      item,
+      idx,
+      priority: FOLLOWED_PREVIEW_MENU_PRIORITY[item.menuType] ?? 4,
+      createdMs: item.createdAt ? Date.parse(item.createdAt) || 0 : 0,
+    }))
+    .sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (b.createdMs !== a.createdMs) return b.createdMs - a.createdMs;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
+
+  return {
+    previewDishes: prioritized.slice(0, Math.max(0, limit)),
+    totalCount: shopAll.length,
+  };
+}
+

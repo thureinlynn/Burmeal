@@ -45,10 +45,18 @@ test('resolveCountryCode, getCountryCoverDesign, and getLocalCountryCoverDesign 
   assert.equal(resolveCountryCode('UK'), 'GB');
   assert.equal(resolveCountryCode('South Korea'), 'KR');
   assert.equal(resolveCountryCode('Australia'), 'AU');
+  assert.equal(resolveCountryCode('UAE'), 'AE');
+  assert.equal(resolveCountryCode('United Arab Emirates'), 'AE');
+  assert.equal(resolveCountryCode('Vietnam'), 'VN');
+  assert.equal(resolveCountryCode(undefined, 'AE-DXB'), 'AE');
+  assert.equal(resolveCountryCode(undefined, 'VN-SGN'), 'VN');
   assert.equal(resolveCountryCode(undefined, 'JP-TYO'), 'JP');
   assert.equal(getCountryCoverDesign('Japan'), COUNTRY_COVER_DESIGNS.JP);
+  assert.equal(getCountryCoverDesign('UAE'), COUNTRY_COVER_DESIGNS.MM);
+  assert.equal(getCountryCoverDesign('Vietnam'), COUNTRY_COVER_DESIGNS.MM);
   assert.equal(getCountryCoverDesign('Unknown Country'), COUNTRY_COVER_DESIGNS.MM);
   assert.equal(getLocalCountryCoverDesign('Japan'), LOCAL_COUNTRY_COVER_DESIGNS.JP);
+  assert.equal(getLocalCountryCoverDesign('UAE'), LOCAL_COUNTRY_COVER_DESIGNS.MM);
 });
 
 test('resolveCoverDesign applies Supabase regional flat design for default covers and preserves custom covers', () => {

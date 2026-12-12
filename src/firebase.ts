@@ -1,5 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import type { Analytics } from 'firebase/analytics';
+import { firebaseConfig } from './firebaseConfig';
 import { getStoredCookieConsent } from './utils/cookieConsentHelpers';
 import { shouldEnableFirebaseAnalytics } from './utils/analyticsHelpers';
 import {
@@ -71,15 +72,7 @@ export {
   type FirebaseUser,
 };
 
-export const firebaseConfig = {
-  apiKey: 'AIzaSyDWO3qOyvvUsQ4igX1RFpqYJwblHF5zfD0',
-  authDomain: 'burmeal-48966.firebaseapp.com',
-  projectId: 'burmeal-48966',
-  storageBucket: 'burmeal-48966.firebasestorage.app',
-  messagingSenderId: '1034717391066',
-  appId: '1:1034717391066:web:e8c51b067880ad41de9de3',
-  measurementId: 'G-K4824DNVJV',
-};
+export { firebaseConfig };
 
 // Initialize or reuse Firebase App instance
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -100,9 +93,12 @@ function createAuthClient() {
 
 export const auth = createAuthClient();
 function createFirestoreClient() {
+  if (typeof window === 'undefined') {
+    return getFirestore(app);
+  }
   try {
     return initializeFirestore(app, {
-      experimentalAutoDetectLongPolling: true,
+      experimentalForceLongPolling: true,
     });
   } catch {
     return getFirestore(app);
@@ -234,8 +230,10 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   return errInfo;
 }
 
-// Test Connection safely
+// Test Connection safely on demand
 export async function testFirestoreConnection(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   try {
     await getDocFromServer(doc(db, 'system', 'connection'));
     return true;
@@ -246,6 +244,3 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return false;
   }
 }
-
-// Initial boot connection check
-testFirestoreConnection();

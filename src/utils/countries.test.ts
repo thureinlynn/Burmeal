@@ -46,3 +46,23 @@ test('matchRegionOptionName normalizes partial or legacy region strings to canon
   assert.equal(matchRegionOptionName('Thailand', ''), '');
   assert.ok(REGIONS.length > 0);
 });
+
+test('UAE and Vietnam include famous cities/regions and canonical defaults', () => {
+  const uaeRegions = getRegionsForCountry('UAE');
+  assert.ok(uaeRegions.some((r) => r.id === 'AE-DXB' && r.name.includes('Dubai')));
+  assert.ok(uaeRegions.some((r) => r.id === 'AE-AUH' && r.name.includes('Abu Dhabi')));
+  assert.ok(uaeRegions.some((r) => r.id === 'AE-SHJ' && r.name.includes('Sharjah')));
+  assert.equal(getDefaultRegionNameForCountry('UAE'), 'Dubai (Deira, Al Rigga & Satwa)');
+  assert.equal(matchRegionOptionName('UAE', 'Dubai'), 'Dubai (Deira, Al Rigga & Satwa)');
+
+  const vnRegions = getRegionsForCountry('Vietnam');
+  assert.ok(vnRegions.some((r) => r.id === 'VN-SGN' && r.name.includes('Ho Chi Minh City')));
+  assert.ok(vnRegions.some((r) => r.id === 'VN-HAN' && r.name.includes('Hanoi')));
+  assert.ok(vnRegions.some((r) => r.id === 'VN-DAD' && r.name.includes('Da Nang')));
+  assert.equal(
+    getDefaultRegionNameForCountry('Vietnam'),
+    'Ho Chi Minh City (District 1, District 7 & Thao Dien)'
+  );
+  assert.equal(matchRegionOptionName('Vietnam', 'Hanoi'), 'Hanoi (Old Quarter, Tay Ho & Ba Dinh)');
+});
+
