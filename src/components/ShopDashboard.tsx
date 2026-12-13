@@ -71,6 +71,10 @@ import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
 import { PAGE_LIMITS } from '../utils/paginationHelpers';
 import { useInfiniteScrollLimit } from '../hooks/useInfiniteScrollLimit';
+import {
+  ShopProfileDraft,
+  mergeShopDraftFromPropUpdate,
+} from '../utils/shopProfileDraftHelpers';
 
 const ShopLocationPicker = lazyWithRetry(() =>
   import('./ShopLocationPicker').then((m) => ({ default: m.ShopLocationPicker }))
@@ -301,19 +305,19 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [deletingSpecialPostTarget, setDeletingSpecialPostTarget] = useState<DailySpecialPost | null>(null);
 
   // Shop Profile state (Tab 3: Page Info)
-  const [shopName, setShopName] = useState(shop.name);
-  const [bio, setBio] = useState(shop.bio);
-  const [cuisineType, setCuisineType] = useState(shop.cuisineType);
-  const [locationArea, setLocationArea] = useState(shop.locationArea);
+  const [shopName, setShopName] = useState(shop.name ?? '');
+  const [bio, setBio] = useState(shop.bio ?? '');
+  const [cuisineType, setCuisineType] = useState(shop.cuisineType ?? '');
+  const [locationArea, setLocationArea] = useState(shop.locationArea ?? '');
   const [operatingHours, setOperatingHours] = useState(shop.operatingHours || '7:00 AM - 8:30 PM');
   const [address, setAddress] = useState(shop.address || '');
   const [city, setCity] = useState(shop.city || '');
   const [region, setRegion] = useState(shop.region || '');
   const [country, setCountry] = useState(shop.country || 'Myanmar');
   const [coverImage, setCoverImage] = useState(
-    isDefaultCoverImage(shop.coverImage) ? '' : shop.coverImage
+    isDefaultCoverImage(shop.coverImage) ? '' : shop.coverImage || ''
   );
-  const [avatarImage, setAvatarImage] = useState(shop.avatarImage);
+  const [avatarImage, setAvatarImage] = useState(shop.avatarImage ?? '');
   const [profileImageUrl, setProfileImageUrl] = useState(shop.profileImageUrl || '');
   const [latitude, setLatitude] = useState<number | undefined>(shop.latitude);
   const [longitude, setLongitude] = useState<number | undefined>(shop.longitude);
@@ -333,6 +337,56 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSaveError, setProfileSaveError] = useState('');
   const profileSaveTimerRef = React.useRef<number | null>(null);
+  const prevShopRef = React.useRef<Shop>(shop);
+  const latestDraftRef = React.useRef<ShopProfileDraft>({
+    shopName,
+    bio,
+    cuisineType,
+    locationArea,
+    operatingHours,
+    address,
+    city,
+    region,
+    country,
+    coverImage,
+    avatarImage,
+    profileImageUrl,
+    latitude,
+    longitude,
+    facebookUrl,
+    website,
+    whatsappPhone,
+    viberPhone,
+    lineId,
+    phoneNumber,
+    serviceBadges,
+    isOpen,
+  });
+
+  latestDraftRef.current = {
+    shopName,
+    bio,
+    cuisineType,
+    locationArea,
+    operatingHours,
+    address,
+    city,
+    region,
+    country,
+    coverImage,
+    avatarImage,
+    profileImageUrl,
+    latitude,
+    longitude,
+    facebookUrl,
+    website,
+    whatsappPhone,
+    viberPhone,
+    lineId,
+    phoneNumber,
+    serviceBadges,
+    isOpen,
+  };
 
   React.useEffect(() => {
     return () => {
@@ -342,37 +396,44 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
     };
   }, []);
 
-  // Sync state if shop prop updates
+  // Sync state if shop prop updates without overwriting unsaved form edits (e.g. during photo upload)
   React.useEffect(() => {
-    setShopName(shop.name);
-    setBio(shop.bio);
-    setCuisineType(shop.cuisineType);
-    setLocationArea(shop.locationArea);
-    setOperatingHours(shop.operatingHours || '7:00 AM - 8:30 PM');
-    setAddress(shop.address || '');
-    setCity(shop.city || '');
-    setRegion(shop.region || '');
-    setCountry(shop.country || 'Myanmar');
-    setCoverImage(isDefaultCoverImage(shop.coverImage) ? '' : shop.coverImage);
-    setAvatarImage(shop.avatarImage);
-    setProfileImageUrl(shop.profileImageUrl || '');
-    setCoverPreviewError(false);
-    setProfilePreviewError(false);
-    setHeaderAvatarError(false);
-    setLatitude(shop.latitude);
-    setLongitude(shop.longitude);
-    setFacebookUrl(shop.facebookUrl || '');
-    setWebsite(shop.website || '');
-    setWhatsappPhone(shop.whatsappPhone || '');
-    setViberPhone(shop.viberPhone || '');
-    setLineId(shop.lineId || '');
-    setPhoneNumber(shop.phoneNumber || '');
-    setServiceBadges(
-      normalizeShopServiceBadges(shop.serviceBadges ?? (shop as any).service_badges)
-    );
-    if (shop.isOpen !== undefined) {
-      setIsOpen(shop.isOpen);
+    const prevShop = prevShopRef.current;
+    if (prevShop === shop) return;
+
+    const { nextDraft, resetCoverPreviewError, resetProfilePreviewError } =
+      mergeShopDraftFromPropUpdate(latestDraftRef.current, prevShop, shop);
+    prevShopRef.current = shop;
+
+    setShopName(nextDraft.shopName);
+    setBio(nextDraft.bio);
+    setCuisineType(nextDraft.cuisineType);
+    setLocationArea(nextDraft.locationArea);
+    setOperatingHours(nextDraft.operatingHours);
+    setAddress(nextDraft.address);
+    setCity(nextDraft.city);
+    setRegion(nextDraft.region);
+    setCountry(nextDraft.country);
+    setCoverImage(nextDraft.coverImage);
+    setAvatarImage(nextDraft.avatarImage);
+    setProfileImageUrl(nextDraft.profileImageUrl);
+    if (resetCoverPreviewError) {
+      setCoverPreviewError(false);
     }
+    if (resetProfilePreviewError) {
+      setProfilePreviewError(false);
+      setHeaderAvatarError(false);
+    }
+    setLatitude(nextDraft.latitude);
+    setLongitude(nextDraft.longitude);
+    setFacebookUrl(nextDraft.facebookUrl);
+    setWebsite(nextDraft.website);
+    setWhatsappPhone(nextDraft.whatsappPhone);
+    setViberPhone(nextDraft.viberPhone);
+    setLineId(nextDraft.lineId);
+    setPhoneNumber(nextDraft.phoneNumber);
+    setServiceBadges(nextDraft.serviceBadges);
+    setIsOpen(nextDraft.isOpen);
   }, [shop]);
 
   const shopCountry = country || shop.country || 'Myanmar';
