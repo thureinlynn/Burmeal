@@ -22,10 +22,10 @@ test('isDefaultCoverImage detects empty, legacy hero spread, local country cover
   assert.equal(isDefaultCoverImage('/custom/shop-banner.jpg'), false);
 });
 
-test('COUNTRY_COVER_DESIGNS maps each of the 10 supported regions/countries to a unique Supabase Storage URL', () => {
+test('COUNTRY_COVER_DESIGNS maps each of the 12 supported regions/countries to a unique Supabase Storage URL', () => {
   const values = Object.values(COUNTRY_COVER_DESIGNS);
-  assert.equal(values.length, 10);
-  assert.equal(new Set(values).size, 10);
+  assert.equal(values.length, 12);
+  assert.equal(new Set(values).size, 12);
   for (const url of values) {
     assert.ok(url.startsWith(`${SUPABASE_REGIONAL_COVER_BASE}/country_cover_`));
     assert.match(url, /\/country_cover_[a-z]{2}_\d+\.jpg$/);
@@ -52,11 +52,12 @@ test('resolveCountryCode, getCountryCoverDesign, and getLocalCountryCoverDesign 
   assert.equal(resolveCountryCode(undefined, 'VN-SGN'), 'VN');
   assert.equal(resolveCountryCode(undefined, 'JP-TYO'), 'JP');
   assert.equal(getCountryCoverDesign('Japan'), COUNTRY_COVER_DESIGNS.JP);
-  assert.equal(getCountryCoverDesign('UAE'), COUNTRY_COVER_DESIGNS.MM);
-  assert.equal(getCountryCoverDesign('Vietnam'), COUNTRY_COVER_DESIGNS.MM);
+  assert.equal(getCountryCoverDesign('UAE'), COUNTRY_COVER_DESIGNS.AE);
+  assert.equal(getCountryCoverDesign('Vietnam'), COUNTRY_COVER_DESIGNS.VN);
   assert.equal(getCountryCoverDesign('Unknown Country'), COUNTRY_COVER_DESIGNS.MM);
   assert.equal(getLocalCountryCoverDesign('Japan'), LOCAL_COUNTRY_COVER_DESIGNS.JP);
-  assert.equal(getLocalCountryCoverDesign('UAE'), LOCAL_COUNTRY_COVER_DESIGNS.MM);
+  assert.equal(getLocalCountryCoverDesign('UAE'), LOCAL_COUNTRY_COVER_DESIGNS.AE);
+  assert.equal(getLocalCountryCoverDesign('Vietnam'), LOCAL_COUNTRY_COVER_DESIGNS.VN);
 });
 
 test('resolveCoverDesign applies Supabase regional flat design for default covers and preserves custom covers', () => {
@@ -68,6 +69,14 @@ test('resolveCoverDesign applies Supabase regional flat design for default cover
     COUNTRY_COVER_DESIGNS.TH
   );
   assert.equal(
+    resolveCoverDesign(DEFAULT_PLACEHOLDER_COVER, 'Vietnam', 'Ho Chi Minh City'),
+    COUNTRY_COVER_DESIGNS.VN
+  );
+  assert.equal(
+    resolveCoverDesign(DEFAULT_PLACEHOLDER_COVER, 'UAE', 'Dubai'),
+    COUNTRY_COVER_DESIGNS.AE
+  );
+  assert.equal(
     resolveCoverDesign(LOCAL_COUNTRY_COVER_DESIGNS.MM, 'Myanmar', 'Yangon Region'),
     COUNTRY_COVER_DESIGNS.MM
   );
@@ -76,6 +85,8 @@ test('resolveCoverDesign applies Supabase regional flat design for default cover
     COUNTRY_COVER_DESIGNS.JP
   );
   assert.equal(isDefaultCoverImage(COUNTRY_COVER_DESIGNS.TH), true);
+  assert.equal(isDefaultCoverImage(COUNTRY_COVER_DESIGNS.VN), true);
+  assert.equal(isDefaultCoverImage(COUNTRY_COVER_DESIGNS.AE), true);
   assert.equal(
     resolveCoverDesign(
       'https://www.google.com/imgres?imgurl=https%3A%2F%2Fcdn.example.com%2Fmy-cover.jpg',
