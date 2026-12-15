@@ -131,3 +131,71 @@ export function filterOutDeletedShopScopedItems<T extends { shopId: string }>(
 ): T[] {
   return items.filter((entry) => entry.shopId !== deletedShopId);
 }
+
+export type ShopDeleteApiClassification =
+  | {
+      outcome: 'server_deleted';
+      deletedMenuItemIds: string[];
+      deletedDailySpecialIds: string[];
+    }
+  | {
+      outcome: 'retry_auth';
+    }
+  | {
+      outcome: 'retry_post';
+    }
+  | {
+      outcome: 'static_fallback';
+    }
+  | {
+      outcome: 'error';
+      error: string;
+    };
+
+export function classifyShopDeleteApiResponse(params: {
+  status: number;
+  contentType?: string | null;
+  body?: Record<string, any> | null;
+  method?: 'DELETE' | 'POST';
+}): ShopDeleteApiClassification {
+  const ct = (params.contentType || '').toLowerCase();
+  const isJson = ct.includes('application/json');
+  const body = params.body || null;
+  const method = params.method || 'DELETE';
+
+  if (isJson) {
+    if (params.status >= 200 && params.status < 300 && body?.success) {
+      return {
+        outcome: 'server_deleted',
+        deletedMenuItemIds: Array.isArray(body.deletedMenuItemIds) ? body.deletedMenuItemIds : [],
+        deletedDailySpecialIds: Array.isArray(body.deletedDailySpecialIds)
+          ? body.deletedDailySpecialIds
+          : [],
+      };
+    }
+    if (params.status === 401) {
+      return { outcome: 'retry_auth' };
+    }
+    if (params.status === 405 && method === 'DELETE') {
+      return { outcome: 'retry_post' };
+    }
+    return {
+      outcome: 'error',
+      error:
+        (typeof body?.error === 'string' && body.error.trim()) ||
+        `Failed to delete shop account (${params.status}).`,
+    };
+  }
+
+  // Non-JSON responses (e.g. Vercel / static CDN returning HTML 405 Method Not Allowed or 404/200 index.html)
+  if (params.status === 405) {
+    return method === 'DELETE' ? { outcome: 'retry_post' } : { outcome: 'static_fallback' };
+  }
+  if (params.status === 404 || (params.status >= 200 && params.status < 300)) {
+    return { outcome: 'static_fallback' };
+  }
+  return {
+    outcome: 'error',
+    error: `Failed to delete shop account (${params.status}).`,
+  };
+}

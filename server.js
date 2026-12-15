@@ -3154,7 +3154,7 @@ app2.put("/api/shops/:id", async (req, res) => {
     return res.status(500).json({ error: "Failed to update shop profile." });
   }
 });
-app2.delete("/api/shops/:id", async (req, res) => {
+var handleDeleteShopAccount = async (req, res) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) {
@@ -3245,7 +3245,9 @@ app2.delete("/api/shops/:id", async (req, res) => {
     console.error("Error deleting shop account:", err);
     return res.status(500).json({ error: "Failed to delete shop account." });
   }
-});
+};
+app2.delete("/api/shops/:id", handleDeleteShopAccount);
+app2.post("/api/shops/:id/delete", handleDeleteShopAccount);
 app2.patch("/api/admin/shops/:id/status", (req, res) => {
   try {
     const user = getAuthenticatedUser(req);

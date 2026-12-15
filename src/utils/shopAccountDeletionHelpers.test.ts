@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SHOP_DELETE_PHRASE,
   buildShopDeletionSummary,
+  classifyShopDeleteApiResponse,
   collectDeletableShopMediaPaths,
   filterOutDeletedShopEntities,
   filterOutDeletedShopScopedItems,
@@ -145,5 +146,95 @@ test('filterOutDeletedShopEntities and filterOutDeletedShopScopedItems strip onl
   assert.deepEqual(
     remainingItems.map((i) => i.id),
     ['item_other_shop']
+  );
+});
+
+test('classifyShopDeleteApiResponse handles server success, auth retry, 405 POST retry, static HTML fallback, and real 403 errors', () => {
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 200,
+      contentType: 'application/json; charset=utf-8',
+      body: { success: true, deletedMenuItemIds: ['i1'], deletedDailySpecialIds: ['d1'] },
+    }),
+    {
+      outcome: 'server_deleted',
+      deletedMenuItemIds: ['i1'],
+      deletedDailySpecialIds: ['d1'],
+    }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 401,
+      contentType: 'application/json',
+      body: { error: 'Unauthorized' },
+    }),
+    { outcome: 'retry_auth' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 403,
+      contentType: 'application/json',
+      body: { error: 'Not authorized to delete this shop account.' },
+    }),
+    { outcome: 'error', error: 'Not authorized to delete this shop account.' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 405,
+      contentType: 'text/html',
+      body: null,
+      method: 'DELETE',
+    }),
+    { outcome: 'retry_post' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 405,
+      contentType: 'text/html',
+      body: null,
+      method: 'POST',
+    }),
+    { outcome: 'static_fallback' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 405,
+      contentType: 'application/json',
+      body: { error: 'Method not allowed on API' },
+      method: 'POST',
+    }),
+    { outcome: 'error', error: 'Method not allowed on API' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 404,
+      contentType: 'text/html',
+      body: null,
+    }),
+    { outcome: 'static_fallback' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 200,
+      contentType: 'text/html',
+      body: null,
+    }),
+    { outcome: 'static_fallback' }
+  );
+
+  assert.deepEqual(
+    classifyShopDeleteApiResponse({
+      status: 502,
+      contentType: 'text/html',
+      body: null,
+    }),
+    { outcome: 'error', error: 'Failed to delete shop account (502).' }
   );
 });

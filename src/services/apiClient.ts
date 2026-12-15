@@ -16,6 +16,7 @@ import {
   partitionWeeklyMenuItems,
   resolveMenuItemExpiryOnUpdate,
 } from '../utils/weeklyMenuHelpers';
+import { classifyShopDeleteApiResponse } from '../utils/shopAccountDeletionHelpers';
 const deleteSupabaseStorageObjectsLazy = (urlsOrPaths: Array<string | null | undefined>) =>
   import('./supabaseClient').then((m) => m.deleteSupabaseStorageObjects(urlsOrPaths));
 
@@ -1828,9 +1829,13 @@ export const apiClient = {
     let deletedMenuItemIds: string[] = [];
     let deletedDailySpecialIds: string[] = [];
 
-    const attemptDelete = async (bearerToken: string) =>
-      fetch(`/api/shops/${encodeURIComponent(shopId)}`, {
-        method: 'DELETE',
+    const sendDeleteRequest = async (bearerToken: string, method: 'DELETE' | 'POST') => {
+      const targetUrl =
+        method === 'POST'
+          ? `/api/shops/${encodeURIComponent(shopId)}/delete`
+          : `/api/shops/${encodeURIComponent(shopId)}`;
+      return fetch(targetUrl, {
+        method,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${bearerToken}`,
@@ -1842,6 +1847,20 @@ export const apiClient = {
             : {}),
         }),
       });
+    };
+
+    const parseAndClassify = async (res: Response, method: 'DELETE' | 'POST') => {
+      const contentType = res.headers.get('content-type') || '';
+      const body = contentType.toLowerCase().includes('application/json')
+        ? ((await res.json().catch(() => null)) as Record<string, any> | null)
+        : null;
+      return classifyShopDeleteApiResponse({
+        status: res.status,
+        contentType,
+        body,
+        method,
+      });
+    };
 
     try {
       let activeToken = token || localStorage.getItem(TOKEN_KEY) || null;
@@ -1854,30 +1873,42 @@ export const apiClient = {
       }
 
       if (activeToken) {
-        let res = await attemptDelete(activeToken);
-        if (res.status === 401 && syncContext?.user) {
+        let res = await sendDeleteRequest(activeToken, 'DELETE');
+        let classification = await parseAndClassify(res, 'DELETE');
+
+        if (classification.outcome === 'retry_auth' && syncContext?.user) {
           const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
           if (synced.token) {
             activeToken = synced.token;
             syncContext.onSessionSynced?.(synced);
-            res = await attemptDelete(activeToken);
+            res = await sendDeleteRequest(activeToken, 'DELETE');
+            classification = await parseAndClassify(res, 'DELETE');
           }
         }
 
-        const ct = res.headers.get('content-type') || '';
-        if (ct.includes('application/json')) {
-          const data = await res.json().catch(() => ({}));
-          if (res.ok && data?.success) {
-            deletedFromServer = true;
-            deletedMenuItemIds = Array.isArray(data.deletedMenuItemIds) ? data.deletedMenuItemIds : [];
-            deletedDailySpecialIds = Array.isArray(data.deletedDailySpecialIds)
-              ? data.deletedDailySpecialIds
-              : [];
-          } else {
-            clientError = data?.error || `Failed to delete shop account (${res.status}).`;
+        if (classification.outcome === 'retry_post') {
+          res = await sendDeleteRequest(activeToken, 'POST');
+          classification = await parseAndClassify(res, 'POST');
+
+          if (classification.outcome === 'retry_auth' && syncContext?.user) {
+            const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+            if (synced.token) {
+              activeToken = synced.token;
+              syncContext.onSessionSynced?.(synced);
+              res = await sendDeleteRequest(activeToken, 'POST');
+              classification = await parseAndClassify(res, 'POST');
+            }
           }
-        } else if (!res.ok && res.status >= 400 && res.status !== 404) {
-          clientError = `Failed to delete shop account (${res.status}).`;
+        }
+
+        if (classification.outcome === 'server_deleted') {
+          deletedFromServer = true;
+          deletedMenuItemIds = classification.deletedMenuItemIds;
+          deletedDailySpecialIds = classification.deletedDailySpecialIds;
+        } else if (classification.outcome === 'retry_auth') {
+          clientError = 'Authentication required to delete this shop account. Please sign in again.';
+        } else if (classification.outcome === 'error') {
+          clientError = classification.error;
         }
       }
     } catch {

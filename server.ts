@@ -1485,7 +1485,7 @@ app.put('/api/shops/:id', async (req: Request, res: Response) => {
 });
 
 // 7b. Delete Shop & Shop Owner Account (Shop Owner or Admin)
-app.delete('/api/shops/:id', async (req: Request, res: Response) => {
+const handleDeleteShopAccount = async (req: Request, res: Response) => {
   try {
     const user = getAuthenticatedUser(req);
     if (!user) {
@@ -1621,7 +1621,10 @@ app.delete('/api/shops/:id', async (req: Request, res: Response) => {
     console.error('Error deleting shop account:', err);
     return res.status(500).json({ error: 'Failed to delete shop account.' });
   }
-});
+};
+
+app.delete('/api/shops/:id', handleDeleteShopAccount);
+app.post('/api/shops/:id/delete', handleDeleteShopAccount);
 
 // 8. Admin: Approve or Reject Shop
 app.patch('/api/admin/shops/:id/status', (req: Request, res: Response) => {
