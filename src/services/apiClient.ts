@@ -1806,5 +1806,129 @@ export const apiClient = {
       return { success: false, error: 'Network error while updating display name.' };
     }
   },
+
+  async deleteShopAccount(
+    shopId: string,
+    token?: string | null,
+    options?: {
+      deleteAccount?: boolean;
+      mediaPaths?: string[];
+      ownerId?: string | null;
+    },
+    syncContext?: BackendSyncContext
+  ): Promise<{
+    success: boolean;
+    deletedShopId?: string;
+    deletedMenuItemIds?: string[];
+    deletedDailySpecialIds?: string[];
+    error?: string;
+  }> {
+    let clientError: string | null = null;
+    let deletedFromServer = false;
+    let deletedMenuItemIds: string[] = [];
+    let deletedDailySpecialIds: string[] = [];
+
+    const attemptDelete = async (bearerToken: string) =>
+      fetch(`/api/shops/${encodeURIComponent(shopId)}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({
+          deleteAccount: options?.deleteAccount !== false,
+          ...(Array.isArray(options?.mediaPaths) && options.mediaPaths.length > 0
+            ? { mediaPaths: options.mediaPaths }
+            : {}),
+        }),
+      });
+
+    try {
+      let activeToken = token || localStorage.getItem(TOKEN_KEY) || null;
+      if (!activeToken && syncContext?.user) {
+        const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+        if (synced.token) {
+          activeToken = synced.token;
+          syncContext.onSessionSynced?.(synced);
+        }
+      }
+
+      if (activeToken) {
+        let res = await attemptDelete(activeToken);
+        if (res.status === 401 && syncContext?.user) {
+          const synced = await apiClient.syncFirebaseAccount(syncContext.user, syncContext.shop);
+          if (synced.token) {
+            activeToken = synced.token;
+            syncContext.onSessionSynced?.(synced);
+            res = await attemptDelete(activeToken);
+          }
+        }
+
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.success) {
+            deletedFromServer = true;
+            deletedMenuItemIds = Array.isArray(data.deletedMenuItemIds) ? data.deletedMenuItemIds : [];
+            deletedDailySpecialIds = Array.isArray(data.deletedDailySpecialIds)
+              ? data.deletedDailySpecialIds
+              : [];
+          } else {
+            clientError = data?.error || `Failed to delete shop account (${res.status}).`;
+          }
+        } else if (!res.ok && res.status >= 400 && res.status !== 404) {
+          clientError = `Failed to delete shop account (${res.status}).`;
+        }
+      }
+    } catch {
+      // Allow static/offline fallback only when network request could not complete
+    }
+
+    if (clientError) {
+      return { success: false, error: clientError };
+    }
+
+    // Purge local cache / delta records
+    const db = getLocalDb();
+    const removedItemIds = new Set<string>(deletedMenuItemIds);
+    for (const item of db.menuItems) {
+      if (item.shopId === shopId) removedItemIds.add(item.id);
+    }
+
+    db.shops = db.shops.filter((s) => s.id !== shopId);
+    db.menuItems = db.menuItems.filter((m) => m.shopId !== shopId);
+    db.follows = db.follows.filter((f) => f.shopId !== shopId);
+    db.savedItems = db.savedItems.filter((s) => !removedItemIds.has(s.itemId));
+    if (options?.ownerId) {
+      db.users = db.users.filter((u) => u.id !== options.ownerId);
+      db.follows = db.follows.filter((f) => f.customerId !== options.ownerId);
+      db.savedItems = db.savedItems.filter((s) => s.customerId !== options.ownerId);
+    }
+    saveLocalDb(db);
+
+    const delta = getLocalDelta();
+    delta.customShops = delta.customShops.filter((s) => s.id !== shopId);
+    delete delta.updatedShops[shopId];
+    delta.customMenuItems = delta.customMenuItems.filter((m) => m.shopId !== shopId);
+    delta.customDailySpecials = delta.customDailySpecials.filter((p) => p.shopId !== shopId);
+    delta.follows = delta.follows.filter(
+      (f) => f.shopId !== shopId && (!options?.ownerId || f.customerId !== options.ownerId)
+    );
+    delta.savedItems = delta.savedItems.filter(
+      (s) => !removedItemIds.has(s.itemId) && (!options?.ownerId || s.customerId !== options.ownerId)
+    );
+    if (options?.ownerId) {
+      delta.customUsers = delta.customUsers.filter((u) => u.id !== options.ownerId);
+    }
+    saveLocalDelta(delta);
+
+    void deletedFromServer;
+    return {
+      success: true,
+      deletedShopId: shopId,
+      deletedMenuItemIds: Array.from(removedItemIds),
+      deletedDailySpecialIds,
+    };
+  },
 };
 

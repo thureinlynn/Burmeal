@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { User, Shop } from '../types';
+import { DailySpecialPost, MenuItem, Shop, User } from '../types';
 import { apiClient } from '../services/apiClient';
 import {
   auth,
@@ -10,6 +10,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   updateProfile,
+  deleteUser,
 } from '../firebase';
 import { firestoreService } from '../services/firestoreService';
 import {
@@ -19,6 +20,7 @@ import {
   classifyFirebaseLoginError,
 } from '../utils/authHelpers';
 import { validateDisplayName } from '../utils/profileHelpers';
+import { collectDeletableShopMediaPaths } from '../utils/shopAccountDeletionHelpers';
 
 interface AuthContextType {
   user: User | null;
@@ -42,6 +44,13 @@ interface AuthContextType {
     userOverride?: User | null,
     shopOverride?: Shop | null
   ) => Promise<{ token?: string; shopId?: string | null }>;
+  deleteShopAccount: (
+    shop: Shop,
+    options?: {
+      menuItems?: MenuItem[];
+      dailySpecialPosts?: DailySpecialPost[];
+    }
+  ) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
 }
 
@@ -670,6 +679,111 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const deleteShopAccount = async (
+    targetShop: Shop,
+    options?: {
+      menuItems?: MenuItem[];
+      dailySpecialPosts?: DailySpecialPost[];
+    }
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!user) {
+      return { success: false, error: 'You must be signed in to delete your shop account.' };
+    }
+    if (!targetShop?.id) {
+      return { success: false, error: 'Shop record not found.' };
+    }
+
+    isAuthActionInProgressRef.current = true;
+    try {
+      const scopedItems = (options?.menuItems || []).filter((item) => item.shopId === targetShop.id);
+      const scopedSpecials = (options?.dailySpecialPosts || []).filter(
+        (post) => post.shopId === targetShop.id
+      );
+      const mediaPaths = collectDeletableShopMediaPaths({
+        shop: targetShop,
+        menuItems: scopedItems,
+        dailySpecialPosts: scopedSpecials,
+      });
+
+      const currentToken = token || localStorage.getItem('burmeal_token');
+      const apiRes = await apiClient.deleteShopAccount(
+        targetShop.id,
+        currentToken,
+        {
+          deleteAccount: true,
+          mediaPaths,
+          ownerId: user.id || targetShop.ownerId,
+        },
+        {
+          user,
+          shop: targetShop,
+          onSessionSynced: (synced) => {
+            if (synced.token) setToken(synced.token);
+          },
+        }
+      );
+
+      if (!apiRes.success) {
+        return {
+          success: false,
+          error: apiRes.error || 'Could not delete shop account. Please try again.',
+        };
+      }
+
+      const knownItemIds = Array.from(
+        new Set([...scopedItems.map((m) => m.id), ...(apiRes.deletedMenuItemIds || [])])
+      );
+      const knownSpecialIds = Array.from(
+        new Set([...scopedSpecials.map((p) => p.id), ...(apiRes.deletedDailySpecialIds || [])])
+      );
+
+      await Promise.all([
+        firestoreService
+          .deleteShopAndOwnerData(
+            targetShop.id,
+            user.id || targetShop.ownerId,
+            knownItemIds,
+            knownSpecialIds
+          )
+          .catch((fbErr) => {
+            console.warn('Firestore shop account cleanup notice:', fbErr);
+          }),
+        mediaPaths.length > 0
+          ? import('../services/supabaseClient')
+              .then((m) => m.deleteSupabaseStorageObjects(mediaPaths))
+              .catch(() => {})
+          : Promise.resolve(),
+      ]);
+
+      const fbUser = auth.currentUser;
+      if (fbUser) {
+        try {
+          await deleteUser(fbUser);
+        } catch (fbAuthErr: any) {
+          if (fbAuthErr?.code !== 'auth/requires-recent-login') {
+            console.warn('Firebase Auth account deletion notice:', fbAuthErr);
+          }
+          await firebaseSignOut(auth).catch(() => {});
+        }
+      }
+
+      clearLocalSession();
+      setFirebaseUid(null);
+      setUser(null);
+      setToken(null);
+      setShopId(null);
+
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Failed to delete shop account. Please try again.',
+      };
+    } finally {
+      isAuthActionInProgressRef.current = false;
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -683,6 +797,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         register,
         updateDisplayName,
         syncBackendSession,
+        deleteShopAccount,
         logout,
       }}
     >

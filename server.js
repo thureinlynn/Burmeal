@@ -405,6 +405,37 @@ function isMediaTargetStillReferencedInDb(targetUrlOrPath) {
     return false;
   }
 }
+function deleteShopAccountCascadeFromDb(params) {
+  const cleanShopId = typeof params.shopId === "string" && params.shopId.trim() ? params.shopId.trim() : null;
+  const cleanOwnerIds = Array.from(
+    new Set(
+      (params.ownerIds || []).filter((id) => typeof id === "string" && Boolean(id.trim())).map((id) => id.trim())
+    )
+  );
+  const tx = db.transaction(() => {
+    if (cleanShopId) {
+      db.prepare(
+        `DELETE FROM saved_items WHERE item_id IN (SELECT id FROM menu_items WHERE shop_id = ?)`
+      ).run(cleanShopId);
+      db.prepare(`DELETE FROM follows WHERE shop_id = ?`).run(cleanShopId);
+      db.prepare(`DELETE FROM daily_special_posts WHERE shop_id = ?`).run(cleanShopId);
+      db.prepare(`DELETE FROM menu_items WHERE shop_id = ?`).run(cleanShopId);
+      db.prepare(`DELETE FROM shops WHERE id = ?`).run(cleanShopId);
+    }
+    if (params.deleteOwnerUser) {
+      for (const ownerId of cleanOwnerIds) {
+        const remainingShop = db.prepare(`SELECT id FROM shops WHERE owner_id = ? LIMIT 1`).get(ownerId);
+        if (!remainingShop) {
+          db.prepare(`DELETE FROM saved_items WHERE customer_id = ?`).run(ownerId);
+          db.prepare(`DELETE FROM follows WHERE customer_id = ?`).run(ownerId);
+          db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(ownerId);
+          db.prepare(`DELETE FROM users WHERE id = ?`).run(ownerId);
+        }
+      }
+    }
+  });
+  tx();
+}
 
 // src/server/firestoreSync.ts
 import { initializeApp, getApps, getApp } from "firebase/app";
@@ -811,6 +842,45 @@ async function deleteDailySpecialFromFirestore(postId) {
   } catch (err) {
     if (!isFirestorePermissionError(err)) {
       console.warn("deleteDailySpecialFromFirestore error:", err);
+    }
+  }
+}
+async function deleteShopCascadeFromFirestore(shopId, knownItemIds = [], knownSpecialIds = []) {
+  if (!shopId) return;
+  try {
+    const [menuSnap, itemsSnap, specialsSnap, followsSnap] = await Promise.all([
+      getDocs(query(collection(serverDb, "menu_items"), where("shopId", "==", shopId))).catch(() => null),
+      getDocs(query(collection(serverDb, "items"), where("shopId", "==", shopId))).catch(() => null),
+      getDocs(query(collection(serverDb, "daily_special_posts"), where("shopId", "==", shopId))).catch(() => null),
+      getDocs(query(collection(serverDb, "follows"), where("shopId", "==", shopId))).catch(() => null)
+    ]);
+    const itemIds = new Set(knownItemIds);
+    menuSnap?.forEach((d) => itemIds.add(d.id));
+    itemsSnap?.forEach((d) => itemIds.add(d.id));
+    const specialIds = new Set(knownSpecialIds);
+    specialsSnap?.forEach((d) => specialIds.add(d.id));
+    const ops = [
+      deleteDoc(doc(serverDb, "shops", shopId)).catch(() => {
+      })
+    ];
+    for (const itemId of itemIds) {
+      ops.push(deleteDoc(doc(serverDb, "menu_items", itemId)).catch(() => {
+      }));
+      ops.push(deleteDoc(doc(serverDb, "items", itemId)).catch(() => {
+      }));
+    }
+    for (const postId of specialIds) {
+      ops.push(deleteDoc(doc(serverDb, "daily_special_posts", postId)).catch(() => {
+      }));
+    }
+    followsSnap?.forEach((d) => {
+      ops.push(deleteDoc(doc(serverDb, "follows", d.id)).catch(() => {
+      }));
+    });
+    await Promise.all(ops);
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn("deleteShopCascadeFromFirestore error:", err);
     }
   }
 }
@@ -1765,6 +1835,42 @@ function collectMenuItemMediaTargets(item) {
     result.push(trimmed);
   }
   return result;
+}
+
+// src/utils/shopAccountDeletionHelpers.ts
+function collectDeletableShopMediaPaths(source, bucket = "shop-profiles") {
+  const targetShopId = source.shop?.id || null;
+  const rawCandidates = [];
+  if (source.shop) {
+    rawCandidates.push(
+      source.shop.coverImage,
+      source.shop.cover_image,
+      source.shop.profileImageUrl,
+      source.shop.profile_image_url,
+      source.shop.avatarImage,
+      source.shop.avatar_image
+    );
+  }
+  for (const item of source.menuItems || []) {
+    const itemShopId = item.shopId ?? item.shop_id ?? null;
+    if (targetShopId && itemShopId && itemShopId !== targetShopId) continue;
+    rawCandidates.push(item.imageStoragePath, item.image_storage_path, item.image);
+  }
+  for (const post of source.dailySpecialPosts || []) {
+    const postShopId = post.shopId ?? post.shop_id ?? null;
+    if (targetShopId && postShopId && postShopId !== targetShopId) continue;
+    rawCandidates.push(post.imageStoragePath, post.image_storage_path, post.image);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const paths = [];
+  for (const candidate of rawCandidates) {
+    const extracted = extractDeletableSupabasePath(candidate, bucket);
+    if (extracted && !seen.has(extracted)) {
+      seen.add(extracted);
+      paths.push(extracted);
+    }
+  }
+  return paths;
 }
 
 // src/utils/menuLimitHelpers.ts
@@ -3046,6 +3152,98 @@ app2.put("/api/shops/:id", async (req, res) => {
   } catch (err) {
     console.error("Error updating shop:", err);
     return res.status(500).json({ error: "Failed to update shop profile." });
+  }
+});
+app2.delete("/api/shops/:id", async (req, res) => {
+  try {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({ error: "Authentication required to delete a shop account." });
+    }
+    const shopId = (req.params.id || "").trim();
+    if (!shopId) {
+      return res.status(400).json({ error: "Shop ID is required." });
+    }
+    const shop = db.prepare(`
+      SELECT s.*, u.email as owner_email
+      FROM shops s
+      LEFT JOIN users u ON s.owner_id = u.id
+      WHERE s.id = ?
+    `).get(shopId);
+    if (!shop) {
+      if (user.role === "ADMIN") {
+        return res.status(404).json({ error: "Shop not found." });
+      }
+      const otherOwnedShop = db.prepare("SELECT id FROM shops WHERE owner_id = ? AND id != ? LIMIT 1").get(user.id, shopId);
+      if (otherOwnedShop) {
+        return res.status(403).json({ error: "Not authorized to delete this shop account." });
+      }
+      if (user.role !== "SHOP_OWNER") {
+        return res.status(403).json({ error: "Shop owner account required." });
+      }
+      deleteShopAccountCascadeFromDb({
+        shopId: null,
+        ownerIds: [user.id],
+        deleteOwnerUser: req.body?.deleteAccount !== false
+      });
+      await deleteShopCascadeFromFirestore(shopId);
+      return res.json({
+        success: true,
+        deletedShopId: shopId,
+        deletedAccount: req.body?.deleteAccount !== false,
+        deletedMenuItemIds: [],
+        deletedDailySpecialIds: []
+      });
+    }
+    const emailMatches = Boolean(shop.owner_email && user.email) && shop.owner_email.toLowerCase() === user.email.toLowerCase();
+    if (shop.owner_id !== user.id && !emailMatches && user.role !== "ADMIN") {
+      return res.status(403).json({ error: "Not authorized to delete this shop account." });
+    }
+    const shopMenuItems = db.prepare(`SELECT id, shop_id, image, image_storage_path FROM menu_items WHERE shop_id = ?`).all(shop.id);
+    const shopSpecials = db.prepare(`SELECT id, shop_id, image, image_storage_path FROM daily_special_posts WHERE shop_id = ?`).all(shop.id);
+    const shopMediaPaths = collectDeletableShopMediaPaths(
+      {
+        shop,
+        menuItems: shopMenuItems,
+        dailySpecialPosts: shopSpecials
+      },
+      SHOP_PROFILES_BUCKET
+    );
+    const isSelfDelete = shop.owner_id === user.id || emailMatches;
+    const allowedOwnerPrefixes = Array.from(
+      new Set([shop.id, shop.owner_id, ...isSelfDelete ? [user.id] : []].filter(Boolean))
+    ).map((id) => String(id).replace(/[^a-zA-Z0-9_-]/g, "_"));
+    const extraClientPaths = Array.isArray(req.body?.mediaPaths) ? req.body.mediaPaths.slice(0, 100).filter((entry) => typeof entry === "string").map((entry) => extractDeletableSupabasePath(entry, SHOP_PROFILES_BUCKET)).filter(
+      (p) => Boolean(
+        p && allowedOwnerPrefixes.some(
+          (safeId) => p.startsWith(`public/${safeId}-`) || p.startsWith(`public/cover-${safeId}-`) || p.startsWith(`public/menu-item-${safeId}-`) || p.startsWith(`public/daily-special-${safeId}-`)
+        )
+      )
+    ) : [];
+    const mediaPathsToClean = Array.from(/* @__PURE__ */ new Set([...shopMediaPaths, ...extraClientPaths]));
+    const deleteOwnerUser = req.body?.deleteAccount !== false && isSelfDelete;
+    const ownerIds = isSelfDelete ? [shop.owner_id, user.id] : [shop.owner_id];
+    deleteShopAccountCascadeFromDb({
+      shopId: shop.id,
+      ownerIds,
+      deleteOwnerUser
+    });
+    const deletedMenuItemIds = shopMenuItems.map((m) => m.id);
+    const deletedDailySpecialIds = shopSpecials.map((p) => p.id);
+    await Promise.all([
+      removeUnreferencedServerSupabaseImages(mediaPathsToClean),
+      deleteShopCascadeFromFirestore(shop.id, deletedMenuItemIds, deletedDailySpecialIds)
+    ]);
+    return res.json({
+      success: true,
+      deletedShopId: shop.id,
+      deletedAccount: deleteOwnerUser,
+      deletedMenuItemIds,
+      deletedDailySpecialIds
+    });
+  } catch (err) {
+    console.error("Error deleting shop account:", err);
+    return res.status(500).json({ error: "Failed to delete shop account." });
   }
 });
 app2.patch("/api/admin/shops/:id/status", (req, res) => {

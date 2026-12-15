@@ -116,7 +116,9 @@ async function removeStoragePaths(paths: string[]): Promise<void> {
   // If client anon RLS returned 0 deleted objects, try authenticated server cleanup if available
   if (deletedCount < paths.length && typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
-      const token = window.localStorage?.getItem('burmeal_auth_token');
+      const token =
+        window.localStorage?.getItem('burmeal_token') ||
+        window.localStorage?.getItem('burmeal_auth_token');
       if (token) {
         await fetch('/api/storage/cleanup', {
           method: 'POST',
@@ -315,7 +317,9 @@ export async function mirrorExternalImageToSupabase(
   // 1. Try authenticated server-side mirroring first (bypasses browser CORS cleanly)
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
-      const token = window.localStorage?.getItem('burmeal_auth_token');
+      const token =
+        window.localStorage?.getItem('burmeal_token') ||
+        window.localStorage?.getItem('burmeal_auth_token');
       if (token) {
         const res = await fetch('/api/storage/mirror-url', {
           method: 'POST',

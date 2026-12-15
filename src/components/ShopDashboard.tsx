@@ -75,6 +75,11 @@ import {
   ShopProfileDraft,
   mergeShopDraftFromPropUpdate,
 } from '../utils/shopProfileDraftHelpers';
+import {
+  buildShopDeletionSummary,
+  getShopDeletionConfirmationPhrase,
+  matchesShopDeletionConfirmation,
+} from '../utils/shopAccountDeletionHelpers';
 
 const ShopLocationPicker = lazyWithRetry(() =>
   import('./ShopLocationPicker').then((m) => ({ default: m.ShopLocationPicker }))
@@ -94,6 +99,7 @@ import {
   Heart,
   LogOut,
   AlertCircle,
+  AlertTriangle,
   ShieldCheck,
   MapPin,
   Globe,
@@ -147,6 +153,7 @@ interface ShopDashboardProps {
     }
   ) => Promise<void>;
   onDeleteDailySpecialPost?: (id: string, imageOrPath?: string | null) => Promise<void>;
+  onDeleteShopAccount?: () => Promise<void>;
   onViewImage?: (image: LightboxImageData) => void;
 }
 
@@ -169,11 +176,17 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   onCreateDailySpecialPost,
   onUpdateDailySpecialPost,
   onDeleteDailySpecialPost,
+  onDeleteShopAccount,
   onViewImage,
 }) => {
   const { lang, setLang, t } = useLanguage();
   const { theme, setTheme } = useTheme();
   const { user, logout } = useAuth();
+
+  const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
+  const [deleteAccountConfirmInput, setDeleteAccountConfirmInput] = useState('');
+  const [isDeletingShopAccount, setIsDeletingShopAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState('');
 
   // 4 Tabs: 'shop_overview' (Overview & Insights), 'shop_menus' (Menu Management), 'shop_profile' (Shop Profile Edit), 'shop_settings' (Shop Account / Settings)
   const [currentTab, setCurrentTab] = useState<'shop_overview' | 'shop_menus' | 'shop_profile' | 'shop_settings'>(
@@ -3459,10 +3472,41 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             </div>
             <button
               onClick={() => logout()}
-              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-xl border border-rose-200 dark:border-rose-800 transition-colors shadow-2xs"
+              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-xl border border-rose-200 dark:border-rose-800 transition-colors shadow-2xs cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
               <span>Sign Out</span>
+            </button>
+          </div>
+
+          {/* Section 6: Danger Zone — Delete Shop Account */}
+          <div
+            data-testid="shop-danger-zone-section"
+            className="bg-rose-50/60 dark:bg-rose-950/20 rounded-3xl border border-rose-200 dark:border-rose-900/70 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div>
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <h3 className="text-sm font-bold text-rose-900 dark:text-rose-200">
+                  Delete Shop Account
+                </h3>
+              </div>
+              <p className="text-xs text-rose-800/80 dark:text-rose-300/80 mt-1 leading-relaxed">
+                Permanently remove <strong className="font-semibold">{shop.name}</strong>, all menu dishes, daily specials, uploaded photos, and your shop owner login. This cannot be undone.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="open-delete-shop-account-modal-btn"
+              onClick={() => {
+                setDeleteAccountConfirmInput('');
+                setDeleteAccountError('');
+                setIsDeleteAccountModalOpen(true);
+              }}
+              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition-colors shadow-xs shrink-0 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete Shop Account</span>
             </button>
           </div>
         </div>
@@ -4376,6 +4420,152 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Confirm Delete Shop Account Modal */}
+      {isDeleteAccountModalOpen && (() => {
+        const expectedPhrase = getShopDeletionConfirmationPhrase(shop.name);
+        const canConfirmDelete = matchesShopDeletionConfirmation(deleteAccountConfirmInput, shop.name);
+        const deletionSummary = buildShopDeletionSummary({
+          shop,
+          menuItems,
+          dailySpecialPosts,
+        });
+
+        const handleConfirmDeleteShopAccount = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!canConfirmDelete || isDeletingShopAccount || !onDeleteShopAccount) return;
+          setDeleteAccountError('');
+          setIsDeletingShopAccount(true);
+          try {
+            await onDeleteShopAccount();
+            setIsDeleteAccountModalOpen(false);
+          } catch (err: any) {
+            setDeleteAccountError(
+              err?.message || 'Could not delete your shop account. Please try again.'
+            );
+          } finally {
+            setIsDeletingShopAccount(false);
+          }
+        };
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-shop-account-title"
+            data-testid="delete-shop-account-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          >
+            <div className="bg-white dark:bg-stone-900 rounded-2xl max-w-md w-full p-6 shadow-2xl relative border border-rose-200 dark:border-rose-900/70 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3
+                      id="delete-shop-account-title"
+                      className="text-base font-bold font-display text-stone-900 dark:text-stone-100"
+                    >
+                      Permanently Delete Shop Account?
+                    </h3>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                      This permanently deletes your storefront and owner login.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close delete account confirmation"
+                  disabled={isDeletingShopAccount}
+                  onClick={() => setIsDeleteAccountModalOpen(false)}
+                  className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/60 space-y-1.5 text-xs text-rose-900 dark:text-rose-200">
+                <p className="font-semibold">Everything listed below will be erased immediately:</p>
+                <ul className="list-disc list-inside space-y-1 text-rose-800/90 dark:text-rose-300/90">
+                  <li>
+                    Storefront profile: <strong>{shop.name}</strong>
+                  </li>
+                  <li>
+                    Menu &amp; grocery items: <strong>{deletionSummary.menuItemCount}</strong>
+                  </li>
+                  <li>
+                    Active Daily Specials: <strong>{deletionSummary.dailySpecialCount}</strong>
+                  </li>
+                  <li>
+                    Uploaded shop &amp; food photos: <strong>{deletionSummary.uploadedMediaCount}</strong>
+                  </li>
+                  <li>
+                    Owner login credentials{user?.email ? ` (${user.email})` : ''} &amp; active sessions
+                  </li>
+                </ul>
+              </div>
+
+              <form onSubmit={handleConfirmDeleteShopAccount} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="delete-shop-confirm-input"
+                    className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1.5"
+                  >
+                    Type <span className="font-mono font-bold text-rose-700 dark:text-rose-300">{expectedPhrase}</span> to confirm
+                  </label>
+                  <input
+                    id="delete-shop-confirm-input"
+                    data-testid="delete-shop-confirm-input"
+                    type="text"
+                    value={deleteAccountConfirmInput}
+                    onChange={(e) => {
+                      setDeleteAccountConfirmInput(e.target.value);
+                      if (deleteAccountError) setDeleteAccountError('');
+                    }}
+                    placeholder={expectedPhrase}
+                    disabled={isDeletingShopAccount}
+                    autoComplete="off"
+                    className="w-full text-xs sm:text-sm px-3.5 py-2.5 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:border-rose-500 text-stone-900 dark:text-stone-100"
+                  />
+                </div>
+
+                {deleteAccountError && (
+                  <div
+                    role="alert"
+                    data-testid="delete-shop-account-error"
+                    className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{deleteAccountError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                  <button
+                    type="button"
+                    data-testid="cancel-delete-shop-account-btn"
+                    disabled={isDeletingShopAccount}
+                    onClick={() => setIsDeleteAccountModalOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="confirm-delete-shop-account-btn"
+                    disabled={!canConfirmDelete || isDeletingShopAccount || !onDeleteShopAccount}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs rounded-xl transition-colors shadow-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {isDeletingShopAccount && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{isDeletingShopAccount ? 'Deleting Account...' : 'Permanently Delete Shop'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

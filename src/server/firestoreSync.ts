@@ -362,6 +362,50 @@ export async function deleteDailySpecialFromFirestore(postId: string) {
   }
 }
 
+export async function deleteShopCascadeFromFirestore(
+  shopId: string,
+  knownItemIds: string[] = [],
+  knownSpecialIds: string[] = []
+) {
+  if (!shopId) return;
+  try {
+    const [menuSnap, itemsSnap, specialsSnap, followsSnap] = await Promise.all([
+      getDocs(query(collection(serverDb, 'menu_items'), where('shopId', '==', shopId))).catch(() => null),
+      getDocs(query(collection(serverDb, 'items'), where('shopId', '==', shopId))).catch(() => null),
+      getDocs(query(collection(serverDb, 'daily_special_posts'), where('shopId', '==', shopId))).catch(() => null),
+      getDocs(query(collection(serverDb, 'follows'), where('shopId', '==', shopId))).catch(() => null),
+    ]);
+
+    const itemIds = new Set<string>(knownItemIds);
+    menuSnap?.forEach((d) => itemIds.add(d.id));
+    itemsSnap?.forEach((d) => itemIds.add(d.id));
+
+    const specialIds = new Set<string>(knownSpecialIds);
+    specialsSnap?.forEach((d) => specialIds.add(d.id));
+
+    const ops: Array<Promise<unknown>> = [
+      deleteDoc(doc(serverDb, 'shops', shopId)).catch(() => {}),
+    ];
+
+    for (const itemId of itemIds) {
+      ops.push(deleteDoc(doc(serverDb, 'menu_items', itemId)).catch(() => {}));
+      ops.push(deleteDoc(doc(serverDb, 'items', itemId)).catch(() => {}));
+    }
+    for (const postId of specialIds) {
+      ops.push(deleteDoc(doc(serverDb, 'daily_special_posts', postId)).catch(() => {}));
+    }
+    followsSnap?.forEach((d) => {
+      ops.push(deleteDoc(doc(serverDb, 'follows', d.id)).catch(() => {}));
+    });
+
+    await Promise.all(ops);
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn('deleteShopCascadeFromFirestore error:', err);
+    }
+  }
+}
+
 export async function syncUserToFirestore(user: any) {
   try {
     const payload = {

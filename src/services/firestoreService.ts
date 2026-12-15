@@ -739,6 +739,91 @@ export const firestoreService = {
     }
   },
 
+  // 11b. Delete Shop and Owner Account data in Firestore
+  async deleteShopAndOwnerData(
+    shopId: string,
+    ownerId?: string | null,
+    knownItemIds: string[] = [],
+    knownSpecialIds: string[] = []
+  ): Promise<void> {
+    const cleanShopId = (shopId || '').trim();
+    const cleanOwnerId = (ownerId || '').trim();
+    const authUid = auth.currentUser?.uid || '';
+
+    if (cleanShopId) {
+      const [menuSnap, itemsSnap, specialsSnap, followsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'menu_items'), where('shopId', '==', cleanShopId))).catch(() => null),
+        getDocs(query(collection(db, 'items'), where('shopId', '==', cleanShopId))).catch(() => null),
+        getDocs(query(collection(db, 'daily_special_posts'), where('shopId', '==', cleanShopId))).catch(() => null),
+        getDocs(query(collection(db, 'follows'), where('shopId', '==', cleanShopId))).catch(() => null),
+      ]);
+
+      const itemIds = new Set<string>(knownItemIds.filter(Boolean));
+      menuSnap?.forEach((d) => itemIds.add(d.id));
+      itemsSnap?.forEach((d) => itemIds.add(d.id));
+
+      const specialIds = new Set<string>(knownSpecialIds.filter(Boolean));
+      specialsSnap?.forEach((d) => specialIds.add(d.id));
+
+      const deleteOps: Array<Promise<unknown>> = [
+        deleteDoc(doc(db, 'shops', cleanShopId)).catch((err) => {
+          if (!isPermissionDeniedError(err)) {
+            handleFirestoreError(err, OperationType.DELETE, `shops/${cleanShopId}`);
+          }
+        }),
+      ];
+
+      for (const itemId of itemIds) {
+        deleteOps.push(deleteDoc(doc(db, 'menu_items', itemId)).catch(() => {}));
+        deleteOps.push(deleteDoc(doc(db, 'items', itemId)).catch(() => {}));
+      }
+      for (const postId of specialIds) {
+        deleteOps.push(deleteDoc(doc(db, 'daily_special_posts', postId)).catch(() => {}));
+      }
+      followsSnap?.forEach((d) => {
+        deleteOps.push(deleteDoc(doc(db, 'follows', d.id)).catch(() => {}));
+      });
+
+      await Promise.all(deleteOps);
+    }
+
+    const userIdsToClean = Array.from(new Set([authUid, cleanOwnerId].filter(Boolean)));
+    for (const uid of userIdsToClean) {
+      if (authUid && uid === authUid) {
+        const [subFollows, subSaved] = await Promise.all([
+          getDocs(collection(db, 'users', uid, 'follows')).catch(() => null),
+          getDocs(collection(db, 'users', uid, 'saved_items')).catch(() => null),
+        ]);
+        const subDeletes: Array<Promise<unknown>> = [];
+        subFollows?.forEach((d) => subDeletes.push(deleteDoc(d.ref).catch(() => {})));
+        subSaved?.forEach((d) => subDeletes.push(deleteDoc(d.ref).catch(() => {})));
+        await Promise.all(subDeletes);
+      }
+
+      // Attempt full doc delete; if rules forbid user doc deletion, clear PII and downgrade role
+      const nowIso = new Date().toISOString();
+      const anonymizedPayload = {
+        email: '',
+        name: 'Deleted Account',
+        role: 'CUSTOMER',
+        avatarUrl: '',
+        followedShopIds: [],
+        savedItemIds: [],
+        deletedAt: nowIso,
+      };
+      await Promise.all(
+        ['users', 'accounts', 'user_accounts'].map(async (colName) => {
+          const ref = doc(db, colName, uid);
+          try {
+            await deleteDoc(ref);
+          } catch {
+            await setDoc(ref, anonymizedPayload, { merge: true }).catch(() => {});
+          }
+        })
+      );
+    }
+  },
+
   // 12. User profile operations in /users/{userId} and /accounts/{userId}
   async getUserProfile(userId: string): Promise<User | null> {
     const ref = doc(db, 'users', userId);

@@ -132,6 +132,10 @@ import {
   getDidYouMeanSuggestion,
 } from './utils/smartSearch';
 import {
+  filterOutDeletedShopEntities,
+  filterOutDeletedShopScopedItems,
+} from './utils/shopAccountDeletionHelpers';
+import {
   Sparkles,
   Heart,
   Bookmark,
@@ -142,7 +146,7 @@ import {
 } from 'lucide-react';
 
 export default function App() {
-  const { user, token, shopId, firebaseUid, isLoading: isAuthLoading, syncBackendSession } = useAuth();
+  const { user, token, shopId, firebaseUid, isLoading: isAuthLoading, syncBackendSession, deleteShopAccount } = useAuth();
   const { t } = useLanguage();
   const {
     selectedCountry,
@@ -2098,6 +2102,58 @@ export default function App() {
     }
   };
 
+  const handleDeleteShopAccount = async () => {
+    const targetShop = ownerShop;
+    if (!targetShop) {
+      throw new Error('Shop profile could not be found.');
+    }
+
+    const scopedItems = mergeUniqueMenuItems(
+      ownerMenuItems,
+      menuItems,
+      allBackendItemsCache,
+      firestoreItemsCache
+    ).filter((item) => item.shopId === targetShop.id);
+    const scopedSpecials = mergeUniqueDailySpecialPosts(
+      ownerDailySpecialPosts,
+      dailySpecialPosts,
+      allBackendSpecialsCache,
+      firestoreSpecialPosts
+    ).filter((post) => post.shopId === targetShop.id);
+
+    const res = await deleteShopAccount(targetShop, {
+      menuItems: scopedItems,
+      dailySpecialPosts: scopedSpecials,
+    });
+
+    if (!res.success) {
+      throw new Error(res.error || 'Failed to delete shop account.');
+    }
+
+    const deletedShopId = targetShop.id;
+    setOwnerShop(null);
+    setOwnerMenuItems([]);
+    setOwnerDailySpecialPosts([]);
+    setShops((prev) => filterOutDeletedShopEntities(prev, deletedShopId));
+    setFirestoreShopsCache((prev) => filterOutDeletedShopEntities(prev, deletedShopId));
+    setAllBackendShopsCache((prev) => filterOutDeletedShopEntities(prev, deletedShopId));
+    setMenuItems((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setFirestoreItemsCache((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setAllBackendItemsCache((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setSavedItems((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setDailySpecialPosts((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setFirestoreSpecialPosts((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setAllBackendSpecialsCache((prev) => filterOutDeletedShopScopedItems(prev, deletedShopId));
+    setFirestoreFollowedIds([]);
+    setBackendFollowedIds([]);
+    setFirestoreSavedIds([]);
+    setBackendSavedIds([]);
+    setProfileActivities([]);
+    setSelectedShopId(null);
+    setSelectedItemForDetail(null);
+    setCurrentTab('feed');
+  };
+
   const handleAdminStatusUpdate = async (id: string, status: 'APPROVED' | 'REJECTED') => {
     if (!token) return;
     try {
@@ -2852,6 +2908,7 @@ export default function App() {
                 onCreateDailySpecialPost={handleCreateDailySpecialPost}
                 onUpdateDailySpecialPost={handleUpdateDailySpecialPost}
                 onDeleteDailySpecialPost={handleDeleteDailySpecialPost}
+                onDeleteShopAccount={handleDeleteShopAccount}
                 onViewImage={setLightboxImage}
               />
             </Suspense>

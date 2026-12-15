@@ -459,4 +459,47 @@ export function isMediaTargetStillReferencedInDb(targetUrlOrPath: string): boole
   }
 }
 
+export function deleteShopAccountCascadeFromDb(params: {
+  shopId?: string | null;
+  ownerIds?: Array<string | null | undefined>;
+  deleteOwnerUser?: boolean;
+}): void {
+  const cleanShopId = typeof params.shopId === 'string' && params.shopId.trim() ? params.shopId.trim() : null;
+  const cleanOwnerIds = Array.from(
+    new Set(
+      (params.ownerIds || [])
+        .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+        .map((id) => id.trim())
+    )
+  );
+
+  const tx = db.transaction(() => {
+    if (cleanShopId) {
+      db.prepare(
+        `DELETE FROM saved_items WHERE item_id IN (SELECT id FROM menu_items WHERE shop_id = ?)`
+      ).run(cleanShopId);
+      db.prepare(`DELETE FROM follows WHERE shop_id = ?`).run(cleanShopId);
+      db.prepare(`DELETE FROM daily_special_posts WHERE shop_id = ?`).run(cleanShopId);
+      db.prepare(`DELETE FROM menu_items WHERE shop_id = ?`).run(cleanShopId);
+      db.prepare(`DELETE FROM shops WHERE id = ?`).run(cleanShopId);
+    }
+
+    if (params.deleteOwnerUser) {
+      for (const ownerId of cleanOwnerIds) {
+        const remainingShop = db
+          .prepare(`SELECT id FROM shops WHERE owner_id = ? LIMIT 1`)
+          .get(ownerId) as { id: string } | undefined;
+        if (!remainingShop) {
+          db.prepare(`DELETE FROM saved_items WHERE customer_id = ?`).run(ownerId);
+          db.prepare(`DELETE FROM follows WHERE customer_id = ?`).run(ownerId);
+          db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(ownerId);
+          db.prepare(`DELETE FROM users WHERE id = ?`).run(ownerId);
+        }
+      }
+    }
+  });
+
+  tx();
+}
+
 

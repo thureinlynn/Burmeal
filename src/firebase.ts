@@ -19,6 +19,7 @@ import {
   updatePassword,
   reauthenticateWithCredential,
   EmailAuthProvider,
+  deleteUser,
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -53,6 +54,7 @@ export {
   updatePassword,
   reauthenticateWithCredential,
   EmailAuthProvider,
+  deleteUser,
   doc,
   getDoc,
   getDocs,
