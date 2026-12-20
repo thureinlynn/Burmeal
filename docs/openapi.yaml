@@ -1,0 +1,834 @@
+openapi: 3.1.0
+info:
+  title: BurMeal Platform REST API
+  version: 1.0.0
+  description: >
+    Complete REST API specification for BurMeal, a public food discovery and
+    direct-contact platform connecting customers with Burmese and artisanal food
+    shops worldwide. Express serves these endpoints backed by SQLite (WAL mode)
+    with dual-sync mirroring to Cloud Firestore and image storage in Supabase
+    Storage (`shop-profiles` bucket).
+  contact:
+    name: BurMeal Platform Engineering
+    email: contact@burmeal.com
+    url: https://burmeal.astronerd.me
+servers:
+  - url: http://localhost:3000
+    description: Local development / Express runtime server
+  - url: https://burmeal.astronerd.me
+    description: Production canonical public origin (requires Node/Express backend for /api/*)
+tags:
+  - name: Auth
+    description: Account registration, login, Firebase sync, sessions, profile & password updates
+  - name: Shops
+    description: Public storefront listing, owner storefront lookup, profile updates, and account deletion
+  - name: Admin
+    description: Administrative shop approval status and health checks
+  - name: Menu Items
+    description: Multi-tier dishes (SPECIAL, WEEKLY, PERMANENT, GROCERY) with slot limits & 48h TTL expiry
+  - name: Social
+    description: Follow shops, save/bookmark dishes, and cross-store social ID synchronization
+  - name: Daily Specials
+    description: Ephemeral Facebook-style Daily Special posts (1 active per shop, 48h auto-expiry)
+  - name: Storage
+    description: Supabase Storage cleanup and SSRF-safe remote image URL mirroring
+  - name: SEO
+    description: Crawler and sitemap endpoints
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque Token (tok_<48 hex chars>, 30-day TTL)
+      description: >
+        Send `Authorization: Bearer <token>` returned by `/api/auth/register`,
+        `/api/auth/login`, `/api/auth/firebase-login`, or `/api/auth/firebase-sync`.
+  schemas:
+    UserRole:
+      type: string
+      enum: [CUSTOMER, SHOP_OWNER, ADMIN]
+    ShopStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+    MenuType:
+      type: string
+      enum: [ALL, SPECIAL, WEEKLY, PERMANENT, GROCERY]
+    GroceryStockStatus:
+      type: string
+      enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK]
+    ShopServiceBadgeId:
+      type: string
+      enum:
+        - ONLINE_ORDER
+        - DELIVERY
+        - RESERVATION
+        - PHYSICAL_SHOP
+        - TAKE_OUT
+        - CATERING
+        - WOMEN_OPERATE
+        - GROCERY
+    User:
+      type: object
+      properties:
+        id: { type: string, example: usr_fd3e660d }
+        email: { type: string, format: email, example: chef@example.com }
+        name: { type: string, example: Daw Mya Kitchen }
+        role: { $ref: '#/components/schemas/UserRole' }
+        avatarUrl: { type: string, nullable: true }
+    Shop:
+      type: object
+      properties:
+        id: { type: string, example: shop_7916f466 }
+        ownerId: { type: string }
+        ownerEmail: { type: string, nullable: true }
+        name: { type: string }
+        bio: { type: string }
+        coverImage: { type: string }
+        avatarImage: { type: string }
+        profileImageUrl: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/ShopStatus' }
+        cuisineType: { type: string }
+        locationArea: { type: string }
+        address: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        country: { type: string, nullable: true, example: Myanmar }
+        latitude: { type: number, nullable: true }
+        longitude: { type: number, nullable: true }
+        facebookUrl: { type: string, nullable: true }
+        website: { type: string, nullable: true }
+        whatsappPhone: { type: string, nullable: true }
+        viberPhone: { type: string, nullable: true }
+        lineId: { type: string, nullable: true }
+        phoneNumber: { type: string, nullable: true }
+        isOpen: { type: boolean }
+        isPremium: { type: boolean }
+        operatingHours: { type: string, example: "8:00 AM - 8:00 PM" }
+        serviceBadges:
+          type: array
+          items: { $ref: '#/components/schemas/ShopServiceBadgeId' }
+        createdAt: { type: string, format: date-time }
+        followerCount: { type: integer, minimum: 0 }
+        itemCount: { type: integer, minimum: 0 }
+        isFollowed: { type: boolean }
+    MenuItem:
+      type: object
+      properties:
+        id: { type: string, example: item_a1b2c3d4 }
+        shopId: { type: string }
+        shopName: { type: string }
+        shopCountry: { type: string, nullable: true }
+        shopRegion: { type: string, nullable: true }
+        shopCity: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+        title: { type: string }
+        description: { type: string }
+        image: { type: string }
+        imageStoragePath: { type: string, nullable: true }
+        price: { type: number }
+        category: { type: string, example: Noodles & Broth }
+        menuType: { $ref: '#/components/schemas/MenuType' }
+        isVegetarian: { type: boolean }
+        isHalal: { type: boolean }
+        specialDate: { type: string, nullable: true, example: "2026-12-20" }
+        availableDays:
+          type: array
+          nullable: true
+          items: { type: string }
+        unitLabel: { type: string, nullable: true, example: 500g pack }
+        stockStatus: { $ref: '#/components/schemas/GroceryStockStatus' }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        isSaved: { type: boolean }
+        saveCount: { type: integer, minimum: 0 }
+        contactLinks:
+          type: object
+          properties:
+            whatsappPhone: { type: string, nullable: true }
+            viberPhone: { type: string, nullable: true }
+            lineId: { type: string, nullable: true }
+            facebookUrl: { type: string, nullable: true }
+            phoneNumber: { type: string, nullable: true }
+    DailySpecialPost:
+      type: object
+      properties:
+        id: { type: string, example: dsp_1797366981219_ab12cd }
+        shopId: { type: string }
+        shopName: { type: string }
+        shopAvatarImage: { type: string, nullable: true }
+        shopCountry: { type: string, nullable: true }
+        shopRegion: { type: string, nullable: true }
+        shopCity: { type: string, nullable: true }
+        title: { type: string, maxLength: 160 }
+        post: { type: string, maxLength: 4000 }
+        image: { type: string, nullable: true }
+        imageStoragePath: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    ErrorResponse:
+      type: object
+      properties:
+        error: { type: string }
+    LimitConflictResponse:
+      type: object
+      properties:
+        error: { type: string }
+        code: { type: string, example: MENU_ITEM_LIMIT_REACHED }
+        menuType: { $ref: '#/components/schemas/MenuType' }
+        limit: { type: integer }
+        currentCount: { type: integer }
+
+paths:
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new Customer or Shop Owner account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, name]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 6 }
+                name: { type: string }
+                role: { type: string, enum: [CUSTOMER, SHOP_OWNER], default: CUSTOMER }
+                shopName: { type: string }
+                cuisineType: { type: string }
+                locationArea: { type: string }
+                address: { type: string }
+                city: { type: string }
+                region: { type: string }
+                country: { type: string }
+      responses:
+        '200':
+          description: Registered user, optional shopId, and 30-day bearer token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  shopId: { type: string, nullable: true }
+                  token: { type: string }
+        '400':
+          description: Missing required fields or duplicate email
+          content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Authenticated session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  shopId: { type: string, nullable: true }
+                  token: { type: string }
+        '401':
+          description: Invalid credentials
+
+  /api/auth/firebase-login:
+    post:
+      tags: [Auth]
+      summary: Create/resume SQLite session from Firebase Google Auth (Customer role for new users)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uid]
+              properties:
+                uid: { type: string }
+                email: { type: string, format: email }
+                name: { type: string }
+                avatarUrl: { type: string }
+                provider: { type: string }
+      responses:
+        '200':
+          description: Session token and user profile
+        '400':
+          description: Missing Firebase UID
+
+  /api/auth/firebase-sync:
+    post:
+      tags: [Auth]
+      summary: Synchronize Firebase user & optional shop record into SQLite and issue a session token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user]
+              properties:
+                user: { $ref: '#/components/schemas/User' }
+                shop: { $ref: '#/components/schemas/Shop' }
+      responses:
+        '200':
+          description: Synchronized session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  token: { type: string }
+                  shopId: { type: string, nullable: true }
+        '400':
+          description: Missing user.id
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated user profile and linked shopId
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Active user session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  shopId: { type: string, nullable: true }
+        '401':
+          description: Unauthorized
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current bearer session token
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Logged out
+
+  /api/auth/profile:
+    patch:
+      tags: [Auth]
+      summary: Update authenticated user display name (2-60 characters)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 60 }
+      responses:
+        '200':
+          description: Updated user profile
+        '400':
+          description: Invalid name length
+        '401':
+          description: Authentication required
+
+  /api/auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Change password for local SQLite-backed user account
+      description: Note - currently duplicated in server.ts at lines 846 and 890; consolidate in maintenance.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, minLength: 6 }
+      responses:
+        '200':
+          description: Password updated
+        '400':
+          description: Missing fields or password shorter than 6 characters
+        '401':
+          description: Invalid/expired session or incorrect current password
+
+  /api/shops:
+    get:
+      tags: [Shops]
+      summary: List public APPROVED & open shops (admins may query any status)
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ShopStatus' }, description: Admin only }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: regionId, in: query, schema: { type: string }, example: MM-YGN }
+        - { name: followedOnly, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Array of Shop objects (merges Firestore-origin shops for followedOnly)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Shop' }
+
+  /api/owner/shop:
+    get:
+      tags: [Shops]
+      summary: Retrieve authenticated shop owner's storefront (even when closed)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          content: { application/json: { schema: { $ref: '#/components/schemas/Shop' } } }
+        '401': { description: Unauthorized }
+        '404': { description: Shop not found }
+
+  /api/shops/{id}:
+    get:
+      tags: [Shops]
+      summary: Fetch single shop storefront details
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          content: { application/json: { schema: { $ref: '#/components/schemas/Shop' } } }
+        '404': { description: Shop not found or closed/unavailable }
+    put:
+      tags: [Shops]
+      summary: Update shop profile, location, hours, badges, images, and contact links
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Shop' }
+      responses:
+        '200':
+          description: Updated shop profile and resolved image URLs
+        '401': { description: Unauthorized }
+        '403': { description: Not authorized to edit this shop }
+        '404': { description: Shop not found }
+    delete:
+      tags: [Shops]
+      summary: Permanently delete shop, menu items, daily specials, Supabase media, Firestore docs, and owner account
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deleteAccount: { type: boolean, default: true }
+                mediaPaths:
+                  type: array
+                  maxItems: 100
+                  items: { type: string }
+      responses:
+        '200':
+          description: Cascade deletion summary
+        '401': { description: Authentication required }
+        '403': { description: Not authorized to delete this shop account }
+        '404': { description: Shop not found (Admin only) }
+
+  /api/shops/{id}/delete:
+    post:
+      tags: [Shops]
+      summary: POST fallback alias for DELETE /api/shops/{id} (proxies/firewalls blocking HTTP DELETE)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deleteAccount: { type: boolean, default: true }
+                mediaPaths:
+                  type: array
+                  maxItems: 100
+                  items: { type: string }
+      responses:
+        '200': { description: Cascade deletion summary (identical to DELETE) }
+        '401': { description: Authentication required }
+        '403': { description: Not authorized }
+
+  /api/admin/shops/{id}/status:
+    patch:
+      tags: [Admin]
+      summary: Approve, reject, or move a shop to pending status
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: '#/components/schemas/ShopStatus' }
+      responses:
+        '200': { description: Status updated and synced to Firestore }
+        '400': { description: Invalid status value }
+        '403': { description: Admin access required }
+
+  /api/menu-items:
+    get:
+      tags: [Menu Items]
+      summary: Search and filter menu dishes & grocery items
+      parameters:
+        - { name: shopId, in: query, schema: { type: string } }
+        - { name: menuType, in: query, schema: { $ref: '#/components/schemas/MenuType' } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: isVegetarian, in: query, schema: { type: boolean } }
+        - { name: isHalal, in: query, schema: { type: boolean } }
+        - { name: query, in: query, schema: { type: string }, description: Smart search query (Burmese/English synonyms, fuzzy, quoted phrases, -exclusions) }
+        - { name: feedType, in: query, schema: { type: string, enum: [DISCOVER, FOLLOWED] } }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: regionId, in: query, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/MenuItem' }
+                  feedSource: { type: string, enum: [DISCOVER, FOLLOWED] }
+                  followedCount: { type: integer }
+    post:
+      tags: [Menu Items]
+      summary: Create menu dish or grocery item (enforces slot limits unless Premium)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shopId, title, price, category, menuType]
+              properties:
+                id: { type: string }
+                shopId: { type: string }
+                title: { type: string }
+                description: { type: string }
+                image: { type: string }
+                imageStoragePath: { type: string }
+                price: { type: number }
+                category: { type: string }
+                menuType: { $ref: '#/components/schemas/MenuType' }
+                isVegetarian: { type: boolean }
+                isHalal: { type: boolean }
+                specialDate: { type: string }
+                availableDays: { type: array, items: { type: string } }
+                unitLabel: { type: string }
+                stockStatus: { $ref: '#/components/schemas/GroceryStockStatus' }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '200': { description: Item created and synced to Firestore }
+        '400': { description: Required fields missing }
+        '401': { description: Unauthorized }
+        '403': { description: Unauthorized to add items to this shop }
+        '404': { description: Shop not found }
+        '409':
+          description: Menu slot limit reached (6 Weekly, 10 Regular, 20 Grocery for Free tier)
+          content: { application/json: { schema: { $ref: '#/components/schemas/LimitConflictResponse' } } }
+
+  /api/menu-items/{id}:
+    put:
+      tags: [Menu Items]
+      summary: Update or upsert a menu item (resets 48h expiry when moved into WEEKLY)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/MenuItem' } } }
+      responses:
+        '200': { description: Updated item metadata }
+        '401': { description: Unauthorized }
+        '403': { description: Unauthorized to edit this item }
+        '409': { description: Slot limit reached }
+    delete:
+      tags: [Menu Items]
+      summary: Delete menu item across SQLite, Firestore, and unreferenced Supabase media
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted }
+        '401': { description: Unauthorized }
+        '403': { description: Unauthorized to delete this item }
+
+  /api/menu-items/purge-expired:
+    post:
+      tags: [Menu Items]
+      summary: Verify and purge expired 48-hour WEEKLY menu items and media
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  maxItems: 50
+                  items: { type: string }
+      responses:
+        '200':
+          description: Number of expired items purged
+
+  /api/shops/{id}/follow:
+    post:
+      tags: [Social]
+      summary: Toggle or set follow state for a shop
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                desiredState: { type: boolean }
+                skipFirestoreCounterSync: { type: boolean }
+      responses:
+        '200':
+          description: Updated follow state and followerCount
+        '401': { description: Authentication required }
+
+  /api/menu-items/{id}/save:
+    post:
+      tags: [Social]
+      summary: Toggle or set bookmark/save state for a menu item
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                desiredState: { type: boolean }
+                skipFirestoreCounterSync: { type: boolean }
+      responses:
+        '200':
+          description: Updated saved state and saveCount
+        '401': { description: Authentication required }
+
+  /api/saved-items:
+    get:
+      tags: [Social]
+      summary: Retrieve customer saved items merged across SQLite and Firestore
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MenuItem' }
+        '401': { description: Authentication required }
+
+  /api/user/social-ids:
+    get:
+      tags: [Social]
+      summary: Get raw followedShopIds and savedItemIds merged across SQLite & Firestore
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  followedShopIds: { type: array, items: { type: string } }
+                  savedItemIds: { type: array, items: { type: string } }
+
+  /api/user/social-sync:
+    post:
+      tags: [Social]
+      summary: Reconcile client-side follows/saves and explicit unfollow/unsave tombstones
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                followedShopIds: { type: array, maxItems: 200, items: { type: string } }
+                savedItemIds: { type: array, maxItems: 200, items: { type: string } }
+                unfollowedShopIds: { type: array, maxItems: 200, items: { type: string } }
+                unsavedItemIds: { type: array, maxItems: 200, items: { type: string } }
+      responses:
+        '200':
+          description: Authoritative merged IDs
+
+  /api/daily-specials:
+    get:
+      tags: [Daily Specials]
+      summary: List active (non-expired 48h TTL) Daily Special feed posts
+      parameters:
+        - { name: shopId, in: query, schema: { type: string } }
+        - { name: query, in: query, schema: { type: string } }
+        - { name: feedType, in: query, schema: { type: string, enum: [DISCOVER, FOLLOWED] } }
+        - { name: country, in: query, schema: { type: string } }
+        - { name: regionId, in: query, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  posts:
+                    type: array
+                    items: { $ref: '#/components/schemas/DailySpecialPost' }
+    post:
+      tags: [Daily Specials]
+      summary: Publish a 48-hour Daily Special post (max 1 active per shop)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shopId, title, post]
+              properties:
+                id: { type: string }
+                shopId: { type: string }
+                title: { type: string, maxLength: 160 }
+                post: { type: string, maxLength: 4000 }
+                image: { type: string }
+                imageStoragePath: { type: string }
+      responses:
+        '200': { description: Published DailySpecialPost }
+        '400': { description: Validation error }
+        '401': { description: Unauthorized }
+        '403': { description: Not authorized for this shop }
+        '409': { description: Shop already has 1 active Daily Special post }
+
+  /api/daily-specials/{id}:
+    patch:
+      tags: [Daily Specials]
+      summary: Edit an active Daily Special post
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, post]
+              properties:
+                title: { type: string, maxLength: 160 }
+                post: { type: string, maxLength: 4000 }
+                image: { type: string }
+                imageStoragePath: { type: string }
+      responses:
+        '200': { description: Updated DailySpecialPost }
+        '403': { description: Unauthorized }
+        '404': { description: Post not found }
+    delete:
+      tags: [Daily Specials]
+      summary: Delete Daily Special post and its Supabase media
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted }
+        '403': { description: Unauthorized }
+
+  /api/storage/cleanup:
+    post:
+      tags: [Storage]
+      summary: Delete prefix-scoped Supabase Storage objects (Shop Owner or Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths]
+              properties:
+                paths:
+                  type: array
+                  maxItems: 20
+                  items: { type: string }
+      responses:
+        '200':
+          description: Count of removed objects
+        '403': { description: Shop owner or admin access required }
+
+  /api/storage/mirror-url:
+    post:
+      tags: [Storage]
+      summary: Server-side SSRF-safe mirroring of external image URLs into Supabase Storage
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                kind: { type: string, enum: [menu-item, profile, cover, daily-special], default: menu-item }
+                scopeId: { type: string }
+      responses:
+        '200':
+          description: Mirrored Supabase public URL and storagePath
+        '400': { description: Valid image URL required }
+        '403': { description: Shop owner/admin required or unauthorized scopeId }
+
+  /api/admin/seed:
+    post:
+      tags: [Admin]
+      summary: Admin health check (mock seeding disabled; live DB active)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Live DB confirmation }
+        '403': { description: Admin only }
+
+  /robots.txt:
+    get:
+      tags: [SEO]
+      summary: Crawler robots directive pointing to canonical sitemap
+      responses:
+        '200': { content: { text/plain: { schema: { type: string } } } }
+
+  /sitemap.xml:
+    get:
+      tags: [SEO]
+      summary: XML sitemap for public indexing
+      responses:
+        '200': { content: { application/xml: { schema: { type: string } } } }
