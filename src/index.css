@@ -124,9 +124,106 @@
   .animate-modal-card-in,
   .animate-modal-card-out,
   .animate-shop-expand,
-  .animate-tab-enter {
-    animation-duration: 1ms;
+  .animate-tab-enter,
+  .bot-float,
+  .bot-antenna-pulse,
+  .bot-shadow-pulse,
+  .bot-eye-blink,
+  .bot-face-glance,
+  .bot-sparkle-twinkle {
+    animation: none !important;
   }
+}
+
+@keyframes burmeal-bot-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(-0.8deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(1.1deg);
+  }
+}
+
+@keyframes burmeal-bot-antenna {
+  0%, 100% {
+    opacity: 0.45;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+}
+
+@keyframes burmeal-bot-shadow {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateX(-50%) scaleX(1);
+  }
+  50% {
+    opacity: 0.18;
+    transform: translateX(-50%) scaleX(0.76);
+  }
+}
+
+@keyframes burmeal-bot-blink {
+  0%, 42%, 47%, 88%, 93%, 100% {
+    transform: scaleY(1);
+  }
+  44.5%, 90.5% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes burmeal-bot-glance {
+  0%, 18%, 36%, 62%, 78%, 100% {
+    transform: translate(0px, 0px);
+  }
+  23%, 30% {
+    transform: translate(-2.4px, -0.4px);
+  }
+  67%, 73% {
+    transform: translate(2.4px, -0.6px);
+  }
+}
+
+@keyframes burmeal-bot-sparkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.75) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2) rotate(18deg);
+  }
+}
+
+.bot-float {
+  animation: burmeal-bot-float 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.bot-antenna-pulse {
+  animation: burmeal-bot-antenna 2.2s ease-in-out infinite;
+}
+
+.bot-shadow-pulse {
+  animation: burmeal-bot-shadow 3.2s ease-in-out infinite;
+}
+
+.bot-eye-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: burmeal-bot-blink 4.8s ease-in-out infinite;
+}
+
+.bot-face-glance {
+  animation: burmeal-bot-glance 6.4s ease-in-out infinite;
+}
+
+.bot-sparkle-twinkle {
+  transform-origin: center;
+  animation: burmeal-bot-sparkle 2.4s ease-in-out infinite;
 }
 
 .map-glass-surface {

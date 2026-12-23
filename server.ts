@@ -30,7 +30,35 @@ import {
   syncUserToFirestore,
   syncFollowToFirestore,
   syncSavedItemToFirestore,
+  adjustShopItemCountInFirestore,
+  getShopByIdFromFirestore,
+  getShopItemsFromFirestore,
 } from './src/server/firestoreSync.js';
+import {
+  AssistantMenuItemSnapshot,
+  AssistantShopSnapshot,
+  runShopAssistantTurn,
+} from './src/server/shopAssistant.js';
+import {
+  AssistantActionCard,
+  matchShopMenuItemByNameOrId,
+  shouldExecuteDelete,
+  validateShopAssistantImageUrl,
+} from './src/utils/shopAssistantHelpers.js';
+import {
+  looksLikeJwt,
+  verifyFirebaseIdToken,
+} from './src/server/firebaseAuthVerify.js';
+import {
+  buildAssistantMenuUploadPath,
+  parseAssistantBase64Image,
+} from './src/server/assistantUploadHelpers.js';
+import { runPublicHelpTurn } from './src/server/publicHelpAssistant.js';
+import {
+  PUBLIC_HELP_RATE_LIMIT_MAX,
+  PUBLIC_HELP_RATE_LIMIT_WINDOW_MS,
+  createSlidingWindowRateLimiter,
+} from './src/utils/publicHelpHelpers.js';
 import {
   buildSupabaseDailySpecialPath,
   computeDailySpecialExpiry,
@@ -3241,6 +3269,784 @@ app.post('/api/storage/mirror-url', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Storage mirror error:', err);
     return res.status(500).json({ error: 'Failed to mirror external image to Supabase.' });
+  }
+});
+
+// 14b. AI Shop Assistant (Strictly scoped to authenticated shop owner)
+const SHOP_FIELD_TO_SQL_COL: Record<string, string> = {
+  name: 'name',
+  bio: 'bio',
+  operatingHours: 'operating_hours',
+  phoneNumber: 'phone_number',
+  isOpen: 'is_open',
+  address: 'address',
+  cuisineType: 'cuisine_type',
+  locationArea: 'location_area',
+  whatsappPhone: 'whatsapp_phone',
+  viberPhone: 'viber_phone',
+  lineId: 'line_id',
+  facebookUrl: 'facebook_url',
+  website: 'website',
+  city: 'city',
+  region: 'region',
+  country: 'country',
+};
+
+function mapShopRowToAssistantSnapshot(row: any): AssistantShopSnapshot {
+  return {
+    id: row.id,
+    ownerId: row.owner_id || row.ownerId || '',
+    ownerEmail: row.owner_email || row.ownerEmail || '',
+    name: row.name || '',
+    bio: row.bio || '',
+    cuisineType: row.cuisine_type ?? row.cuisineType ?? '',
+    locationArea: row.location_area ?? row.locationArea ?? '',
+    address: row.address || '',
+    city: row.city || '',
+    region: row.region || '',
+    country: row.country || '',
+    phoneNumber: row.phone_number ?? row.phoneNumber ?? '',
+    whatsappPhone: row.whatsapp_phone ?? row.whatsappPhone ?? '',
+    viberPhone: row.viber_phone ?? row.viberPhone ?? '',
+    lineId: row.line_id ?? row.lineId ?? '',
+    facebookUrl: row.facebook_url ?? row.facebookUrl ?? '',
+    website: row.website || '',
+    operatingHours: row.operating_hours ?? row.operatingHours ?? '',
+    isOpen: row.is_open !== undefined ? Boolean(row.is_open) : row.isOpen !== undefined ? Boolean(row.isOpen) : true,
+    isPremium: Boolean(row.is_premium ?? row.isPremium),
+  };
+}
+
+function mapMenuRowToAssistantSnapshot(row: any): AssistantMenuItemSnapshot {
+  let parsedDays: string[] | null = null;
+  if (Array.isArray(row.availableDays)) {
+    parsedDays = row.availableDays.filter((d: unknown) => typeof d === 'string');
+  } else if (typeof row.available_days === 'string' && row.available_days.trim()) {
+    try {
+      const candidate = JSON.parse(row.available_days);
+      if (Array.isArray(candidate)) {
+        parsedDays = candidate.filter((d: unknown) => typeof d === 'string');
+      }
+    } catch {
+      parsedDays = null;
+    }
+  }
+  return {
+    id: row.id,
+    shopId: row.shop_id || row.shopId,
+    title: row.title || '',
+    category: row.category || '',
+    description: row.description || '',
+    price: Number(row.price) || 0,
+    menuType: (row.menu_type || row.menuType || 'PERMANENT') as AssistantMenuItemSnapshot['menuType'],
+    availableDays: parsedDays,
+    isHalal: Boolean(row.is_halal ?? row.isHalal),
+    isVegetarian: Boolean(row.is_vegetarian ?? row.isVegetarian),
+    image: row.image || '',
+    imageStoragePath: row.image_storage_path ?? row.imageStoragePath ?? null,
+    unitLabel: row.unit_label ?? row.unitLabel ?? null,
+    stockStatus: row.stock_status ?? row.stockStatus ?? null,
+    specialDate: row.special_date ?? row.specialDate ?? null,
+    createdAt: row.created_at ?? row.createdAt,
+    expiresAt: row.expires_at ?? row.expiresAt ?? null,
+  };
+}
+
+interface AssistantAuthCaller {
+  id: string;
+  email: string;
+  role: string;
+  authSource: 'firebase' | 'session';
+}
+
+let cachedAssistantServiceSupabase: ReturnType<typeof createClient> | null = null;
+let cachedAssistantServiceUrl = '';
+let cachedAssistantServiceKey = '';
+
+function getAssistantServiceSupabase() {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !serviceRoleKey) {
+    return null;
+  }
+  if (
+    !cachedAssistantServiceSupabase ||
+    cachedAssistantServiceUrl !== url ||
+    cachedAssistantServiceKey !== serviceRoleKey
+  ) {
+    cachedAssistantServiceSupabase = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    cachedAssistantServiceUrl = url;
+    cachedAssistantServiceKey = serviceRoleKey;
+  }
+  return cachedAssistantServiceSupabase;
+}
+
+async function resolveAssistantCaller(req: Request): Promise<AssistantAuthCaller | null> {
+  const authHeader = (req.headers.authorization || '').trim();
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearer) return null;
+
+  // 1. Prefer cryptographic Firebase Auth ID token verification when client sends a JWT
+  if (looksLikeJwt(bearer)) {
+    const verified = await verifyFirebaseIdToken(bearer);
+    if (!verified) return null;
+    const localUser = verified.email
+      ? (db.prepare('SELECT id, email, role FROM users WHERE LOWER(email) = LOWER(?)').get(verified.email) as
+          | { id: string; email: string; role: string }
+          | undefined)
+      : undefined;
+    return {
+      id: verified.uid,
+      email: verified.email || localUser?.email || '',
+      role: localUser?.role || 'CUSTOMER',
+      authSource: 'firebase',
+    };
+  }
+
+  // 2. Fallback to existing server-issued bearer session tokens (tok_...)
+  const sessionUser = getAuthenticatedUser(req);
+  if (!sessionUser) return null;
+  return {
+    id: sessionUser.id,
+    email: sessionUser.email || '',
+    role: sessionUser.role || 'CUSTOMER',
+    authSource: 'session',
+  };
+}
+
+async function verifyOwnedShopForAssistant(req: Request, requestedShopId: string) {
+  const user = await resolveAssistantCaller(req);
+  if (!user) {
+    return { status: 401 as const, error: 'Authentication required to use AI Shop Assistant.' };
+  }
+  const cleanShopId = (requestedShopId || '').trim();
+  if (!cleanShopId) {
+    return { status: 400 as const, error: 'Shop ID is required.' };
+  }
+
+  let shopRow = db
+    .prepare(
+      `SELECT s.*, u.email as owner_email
+       FROM shops s
+       LEFT JOIN users u ON s.owner_id = u.id
+       WHERE s.id = ?`
+    )
+    .get(cleanShopId) as any;
+
+  if (!shopRow) {
+    const fsShop = await getShopByIdFromFirestore(cleanShopId);
+    if (!fsShop) {
+      return { status: 404 as const, error: 'Shop not found.' };
+    }
+    const fsOwnerEmail = (fsShop.ownerEmail || '').trim().toLowerCase();
+    const fsEmailMatches = Boolean(fsOwnerEmail && user.email) && fsOwnerEmail === user.email.toLowerCase();
+    if (fsShop.ownerId !== user.id && !fsEmailMatches && user.role !== 'ADMIN') {
+      return { status: 403 as const, error: 'You are not authorized to manage this shop.' };
+    }
+    // Mirror verified Firestore shop into SQLite so assistant edits stay consistent across stores.
+    db.prepare(
+      `INSERT OR IGNORE INTO shops (
+        id, owner_id, name, bio, cover_image, avatar_image, profile_image_url, status,
+        cuisine_type, location_area, address, city, region, country,
+        facebook_url, website, whatsapp_phone, viber_phone, line_id, phone_number,
+        is_open, operating_hours, service_badges, is_premium, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      fsShop.id,
+      fsShop.ownerId || user.id,
+      fsShop.name || 'My Shop',
+      fsShop.bio || '',
+      fsShop.coverImage || '',
+      fsShop.avatarImage || '',
+      fsShop.profileImageUrl || '',
+      fsShop.status || 'APPROVED',
+      fsShop.cuisineType || 'Burmese Cuisine',
+      fsShop.locationArea || '',
+      fsShop.address || '',
+      fsShop.city || '',
+      fsShop.region || '',
+      fsShop.country || '',
+      fsShop.facebookUrl || '',
+      fsShop.website || '',
+      fsShop.whatsappPhone || '',
+      fsShop.viberPhone || '',
+      fsShop.lineId || '',
+      fsShop.phoneNumber || '',
+      fsShop.isOpen !== false ? 1 : 0,
+      fsShop.operatingHours || '8:00 AM - 8:00 PM',
+      serializeShopServiceBadges(fsShop.serviceBadges),
+      fsShop.isPremium ? 1 : 0,
+      fsShop.createdAt || new Date().toISOString()
+    );
+    shopRow = db
+      .prepare(
+        `SELECT s.*, u.email as owner_email
+         FROM shops s
+         LEFT JOIN users u ON s.owner_id = u.id
+         WHERE s.id = ?`
+      )
+      .get(cleanShopId) as any;
+    if (!shopRow) {
+      return { status: 500 as const, error: 'Unable to load shop profile.' };
+    }
+  }
+
+  const emailMatches =
+    Boolean(shopRow.owner_email && user.email) &&
+    shopRow.owner_email.toLowerCase() === user.email.toLowerCase();
+
+  if (shopRow.owner_id !== user.id && !emailMatches && user.role !== 'ADMIN') {
+    return { status: 403 as const, error: 'You are not authorized to manage this shop.' };
+  }
+
+  return {
+    status: 200 as const,
+    user,
+    shopRow,
+    shopSnapshot: mapShopRowToAssistantSnapshot(shopRow),
+  };
+}
+
+function loadShopItemsForAssistant(shopId: string): AssistantMenuItemSnapshot[] {
+  const rows = db
+    .prepare(
+      `SELECT id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+       FROM menu_items
+       WHERE shop_id = ?
+       ORDER BY created_at DESC`
+    )
+    .all(shopId) as any[];
+  return rows
+    .filter(
+      (row) =>
+        !isWeeklyMenuItemExpired({
+          menuType: row.menu_type,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+        })
+    )
+    .map(mapMenuRowToAssistantSnapshot);
+}
+
+app.post('/api/assistant/upload', async (req: Request, res: Response) => {
+  try {
+    const { shopId, filename, mimeType, dataBase64, dataUrl } = req.body || {};
+    const authResult = await verifyOwnedShopForAssistant(req, typeof shopId === 'string' ? shopId : '');
+    if (authResult.status !== 200) {
+      return res.status(authResult.status).json({ error: authResult.error });
+    }
+
+    const parsed = parseAssistantBase64Image({
+      dataBase64: dataBase64 ?? dataUrl,
+      mimeType,
+      filename,
+    });
+    if (!parsed.ok) {
+      return res.status(400).json({ error: parsed.error });
+    }
+
+    const serviceSupabase = getAssistantServiceSupabase();
+    if (!serviceSupabase) {
+      return res.status(503).json({
+        error:
+          'Server-side Supabase upload is not configured yet. Please add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Settings > Secrets.',
+      });
+    }
+
+    const storagePath = buildAssistantMenuUploadPath(
+      authResult.shopRow.id,
+      parsed.filename,
+      nextServerUploadTs(),
+      parsed.mimeType
+    );
+
+    const { error: uploadError } = await serviceSupabase.storage
+      .from(SHOP_PROFILES_BUCKET)
+      .upload(storagePath, parsed.buffer, {
+        contentType: parsed.mimeType,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      console.error('Assistant Supabase upload error:', uploadError.message);
+      return res.status(502).json({ error: `Failed to upload image: ${uploadError.message}` });
+    }
+
+    const { data: publicUrlData } = serviceSupabase.storage
+      .from(SHOP_PROFILES_BUCKET)
+      .getPublicUrl(storagePath);
+
+    return res.json({
+      success: true,
+      publicUrl: publicUrlData.publicUrl,
+      imageUrl: publicUrlData.publicUrl,
+      storagePath,
+    });
+  } catch (err) {
+    console.error('Assistant upload handler error:', err);
+    return res.status(500).json({ error: 'Failed to process image upload.' });
+  }
+});
+
+const handleAssistantChat = async (req: Request, res: Response) => {
+  try {
+    await cleanupExpiredWeeklyMenuItems();
+    const { shopId, message, history, imageUrl, imageStoragePath, lang } = req.body || {};
+
+    const authResult = await verifyOwnedShopForAssistant(req, typeof shopId === 'string' ? shopId : '');
+    if (authResult.status !== 200) {
+      return res.status(authResult.status).json({ error: authResult.error });
+    }
+
+    const cleanMessage = typeof message === 'string' ? message.trim() : '';
+    const safeImageUrl = validateShopAssistantImageUrl(imageUrl);
+    const safeStoragePath =
+      typeof imageStoragePath === 'string' && imageStoragePath.trim()
+        ? extractDeletableSupabasePath(imageStoragePath.trim(), SHOP_PROFILES_BUCKET) || null
+        : safeImageUrl
+        ? extractDeletableSupabasePath(safeImageUrl, SHOP_PROFILES_BUCKET) || null
+        : null;
+
+    if (!cleanMessage && !safeImageUrl) {
+      return res.status(400).json({ error: 'Please enter a message or attach a dish image.' });
+    }
+
+    let currentShopRow = authResult.shopRow;
+    let currentShopSnapshot = authResult.shopSnapshot;
+
+    // Seed any Firestore-only items for this owned shop into SQLite so menu lookup matches live dashboard
+    const existingSqliteItems = loadShopItemsForAssistant(currentShopRow.id);
+    if (existingSqliteItems.length === 0) {
+      const fsItems = await getShopItemsFromFirestore(currentShopRow.id);
+      for (const fi of fsItems) {
+        if (fi?.id && fi?.title) {
+          db.prepare(
+            `INSERT OR IGNORE INTO menu_items (
+              id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            fi.id,
+            currentShopRow.id,
+            fi.title,
+            fi.description || '',
+            fi.image || '',
+            fi.imageStoragePath || null,
+            Number(fi.price) || 0,
+            fi.category || 'Noodles & Broth',
+            fi.menuType || 'PERMANENT',
+            fi.isVegetarian ? 1 : 0,
+            fi.isHalal ? 1 : 0,
+            fi.specialDate || null,
+            Array.isArray(fi.availableDays) ? JSON.stringify(fi.availableDays) : null,
+            fi.unitLabel || null,
+            fi.stockStatus || null,
+            fi.createdAt || new Date().toISOString(),
+            fi.expiresAt || null
+          );
+        }
+      }
+    }
+
+    const result = await runShopAssistantTurn({
+      message: cleanMessage,
+      history,
+      imageUrl: safeImageUrl,
+      lang: lang === 'my' ? 'my' : 'en',
+      executors: {
+        getShop: () => currentShopSnapshot,
+        getMenuItems: () => loadShopItemsForAssistant(currentShopRow.id),
+        updateShopInfo: async (updates) => {
+          const assignments: string[] = [];
+          const values: unknown[] = [];
+          const applied: Record<string, unknown> = {};
+
+          for (const [field, value] of Object.entries(updates)) {
+            const sqlCol = SHOP_FIELD_TO_SQL_COL[field];
+            if (!sqlCol) continue;
+            assignments.push(`${sqlCol} = ?`);
+            values.push(field === 'isOpen' ? (value ? 1 : 0) : value);
+            applied[field] = value;
+          }
+
+          if (assignments.length > 0) {
+            values.push(currentShopRow.id);
+            db.prepare(`UPDATE shops SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+            const refreshed = db
+              .prepare(
+                `SELECT s.*, u.email as owner_email
+                 FROM shops s
+                 LEFT JOIN users u ON s.owner_id = u.id
+                 WHERE s.id = ?`
+              )
+              .get(currentShopRow.id) as any;
+            if (refreshed) {
+              currentShopRow = refreshed;
+              currentShopSnapshot = mapShopRowToAssistantSnapshot(refreshed);
+              await syncShopToFirestore(refreshed);
+            }
+          }
+
+          return { updatedFields: applied, shop: currentShopSnapshot };
+        },
+        addMenuItem: async (input) => {
+          const itemId = `item_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+          if (isLimitedMenuType(input.menuType)) {
+            const existingShopItems = db
+              .prepare(
+                'SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?'
+              )
+              .all(currentShopRow.id) as Array<{
+              id: string;
+              menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY';
+              createdAt?: string;
+              expiresAt?: string;
+            }>;
+            const limitCheck = validateMenuItemLimit(
+              existingShopItems,
+              input.menuType,
+              itemId,
+              Boolean(currentShopRow.is_premium)
+            );
+            if (!limitCheck.allowed) {
+              return { ok: false, error: limitCheck.error || 'Menu item limit reached for this menu type.' };
+            }
+          }
+
+          const rawImage = input.image || safeImageUrl || '';
+          const finalImage = rawImage || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+          const finalStoragePath =
+            safeStoragePath && finalImage === safeImageUrl
+              ? safeStoragePath
+              : extractDeletableSupabasePath(finalImage, SHOP_PROFILES_BUCKET) || null;
+
+          const now = new Date().toISOString();
+          const resolvedExpiresAt =
+            input.menuType === 'WEEKLY' ? computeWeeklyMenuExpiry(now) : null;
+
+          db.prepare(
+            `INSERT INTO menu_items (
+              id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            itemId,
+            currentShopRow.id,
+            input.title,
+            input.description || '',
+            finalImage,
+            finalStoragePath,
+            Number(input.price),
+            input.category,
+            input.menuType,
+            input.isVegetarian ? 1 : 0,
+            input.isHalal ? 1 : 0,
+            input.specialDate || null,
+            input.availableDays && input.availableDays.length > 0
+              ? JSON.stringify(input.availableDays)
+              : null,
+            input.unitLabel || null,
+            input.stockStatus || null,
+            now,
+            resolvedExpiresAt
+          );
+
+          const createdRow = db
+            .prepare(
+              `SELECT m.*, s.name as shop_name,
+                      s.country as shop_country, s.region as shop_region, s.city as shop_city
+               FROM menu_items m
+               JOIN shops s ON m.shop_id = s.id
+               WHERE m.id = ?`
+            )
+            .get(itemId) as any;
+
+          if (createdRow) {
+            await syncMenuItemToFirestore(createdRow, currentShopRow);
+          }
+          await adjustShopItemCountInFirestore(currentShopRow.id, 1);
+
+          return {
+            ok: true,
+            item: mapMenuRowToAssistantSnapshot(createdRow || {
+              id: itemId,
+              shop_id: currentShopRow.id,
+              title: input.title,
+              description: input.description,
+              image: finalImage,
+              image_storage_path: finalStoragePath,
+              price: input.price,
+              category: input.category,
+              menu_type: input.menuType,
+              is_vegetarian: input.isVegetarian ? 1 : 0,
+              is_halal: input.isHalal ? 1 : 0,
+              special_date: input.specialDate || null,
+              available_days: input.availableDays ? JSON.stringify(input.availableDays) : null,
+              unit_label: input.unitLabel || null,
+              stock_status: input.stockStatus || null,
+              created_at: now,
+              expires_at: resolvedExpiresAt,
+            }),
+          };
+        },
+        updateMenuItem: async (itemIdOrName, updates) => {
+          const shopItems = loadShopItemsForAssistant(currentShopRow.id);
+          const matched = matchShopMenuItemByNameOrId(
+            shopItems as any,
+            itemIdOrName.itemName,
+            itemIdOrName.itemId
+          );
+          if (!matched) {
+            return {
+              ok: false,
+              error: 'No matching menu item found in this shop. Please check the exact dish name.',
+            };
+          }
+
+          const existingRow = db
+            .prepare('SELECT * FROM menu_items WHERE id = ? AND shop_id = ?')
+            .get(matched.id, currentShopRow.id) as any;
+          if (!existingRow) {
+            return { ok: false, error: 'Menu item not found for this shop.' };
+          }
+
+          const nextMenuType = (updates.menuType as string | undefined) || existingRow.menu_type;
+          if (nextMenuType !== existingRow.menu_type && isLimitedMenuType(nextMenuType as any)) {
+            const existingShopItems = db
+              .prepare(
+                'SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?'
+              )
+              .all(currentShopRow.id) as Array<{
+              id: string;
+              menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY';
+              createdAt?: string;
+              expiresAt?: string;
+            }>;
+            const limitCheck = validateMenuItemLimit(
+              existingShopItems,
+              nextMenuType as any,
+              existingRow.id,
+              Boolean(currentShopRow.is_premium)
+            );
+            if (!limitCheck.allowed) {
+              return { ok: false, error: limitCheck.error || 'Menu item limit reached for that menu type.' };
+            }
+          }
+
+          const nextImage =
+            typeof updates.image === 'string' && updates.image.trim()
+              ? updates.image.trim()
+              : existingRow.image;
+          const nextStoragePath =
+            typeof updates.image === 'string' && updates.image.trim()
+              ? safeStoragePath && updates.image.trim() === safeImageUrl
+                ? safeStoragePath
+                : extractDeletableSupabasePath(nextImage, SHOP_PROFILES_BUCKET) || null
+              : existingRow.image_storage_path;
+
+          const resolvedExpiresAt = resolveMenuItemExpiryOnUpdate({
+            existingMenuType: existingRow.menu_type,
+            existingCreatedAt: existingRow.created_at,
+            existingExpiresAt: existingRow.expires_at,
+            nextMenuType,
+          });
+
+          db.prepare(
+            `UPDATE menu_items
+             SET title = ?, description = ?, image = ?, image_storage_path = ?, price = ?,
+                 category = ?, menu_type = ?, is_vegetarian = ?, is_halal = ?,
+                 special_date = ?, available_days = ?, unit_label = ?, stock_status = ?, expires_at = ?
+             WHERE id = ? AND shop_id = ?`
+          ).run(
+            typeof updates.title === 'string' ? updates.title : existingRow.title,
+            typeof updates.description === 'string' ? updates.description : existingRow.description,
+            nextImage,
+            nextStoragePath,
+            typeof updates.price === 'number' ? updates.price : existingRow.price,
+            typeof updates.category === 'string' ? updates.category : existingRow.category,
+            nextMenuType,
+            typeof updates.isVegetarian === 'boolean'
+              ? updates.isVegetarian
+                ? 1
+                : 0
+              : existingRow.is_vegetarian,
+            typeof updates.isHalal === 'boolean'
+              ? updates.isHalal
+                ? 1
+                : 0
+              : existingRow.is_halal,
+            typeof updates.specialDate === 'string' ? updates.specialDate : existingRow.special_date,
+            Array.isArray(updates.availableDays)
+              ? JSON.stringify(updates.availableDays)
+              : existingRow.available_days,
+            typeof updates.unitLabel === 'string' ? updates.unitLabel : existingRow.unit_label,
+            typeof updates.stockStatus === 'string' ? updates.stockStatus : existingRow.stock_status,
+            resolvedExpiresAt,
+            existingRow.id,
+            currentShopRow.id
+          );
+
+          const updatedRow = db
+            .prepare(
+              `SELECT m.*, s.name as shop_name,
+                      s.country as shop_country, s.region as shop_region, s.city as shop_city
+               FROM menu_items m
+               JOIN shops s ON m.shop_id = s.id
+               WHERE m.id = ? AND m.shop_id = ?`
+            )
+            .get(existingRow.id, currentShopRow.id) as any;
+
+          if (updatedRow) {
+            await syncMenuItemToFirestore(updatedRow, currentShopRow);
+          }
+
+          return {
+            ok: true,
+            item: mapMenuRowToAssistantSnapshot(updatedRow || existingRow),
+            updatedFields: updates,
+          };
+        },
+        findMenuItemForDelete: (itemIdOrName) => {
+          const shopItems = loadShopItemsForAssistant(currentShopRow.id);
+          const matched = matchShopMenuItemByNameOrId(
+            shopItems as any,
+            itemIdOrName.itemName,
+            itemIdOrName.itemId
+          );
+          return matched ? (matched as unknown as AssistantMenuItemSnapshot) : null;
+        },
+      },
+    });
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (err: any) {
+    console.error('AI Shop Assistant chat error:', err);
+    const status =
+      typeof err?.statusCode === 'number'
+        ? err.statusCode
+        : typeof err?.status === 'number'
+        ? err.status
+        : 500;
+    const message =
+      status === 429
+        ? 'AI assistant rate limit reached. Please wait a moment and try again.'
+        : status === 401 || status === 403
+        ? 'AI assistant could not authenticate with Gemini API.'
+        : err?.message || 'AI Shop Assistant encountered an error. Please try again.';
+    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+  }
+};
+
+app.post('/api/assistant/chat', handleAssistantChat);
+app.post('/api/shop-assistant/chat', handleAssistantChat);
+
+const handleAssistantConfirmDelete = async (req: Request, res: Response) => {
+  try {
+    const { shopId, itemId, confirmed } = req.body || {};
+    if (!shouldExecuteDelete(confirmed)) {
+      return res.status(400).json({ error: 'Explicit confirmation is required before deleting a menu item.' });
+    }
+    const authResult = await verifyOwnedShopForAssistant(req, typeof shopId === 'string' ? shopId : '');
+    if (authResult.status !== 200) {
+      return res.status(authResult.status).json({ error: authResult.error });
+    }
+
+    const cleanItemId = typeof itemId === 'string' ? itemId.trim() : '';
+    if (!cleanItemId) {
+      return res.status(400).json({ error: 'Menu item ID is required to confirm deletion.' });
+    }
+
+    const existingRow = db
+      .prepare('SELECT * FROM menu_items WHERE id = ? AND shop_id = ?')
+      .get(cleanItemId, authResult.shopRow.id) as any;
+
+    if (!existingRow) {
+      return res.status(404).json({ error: 'Menu item not found inside your shop.' });
+    }
+
+    const mediaTargets = collectMenuItemMediaTargets(existingRow);
+    deleteMenuItemCascadeFromDb(existingRow.id);
+    await deleteMenuItemFromFirestore(existingRow.id);
+    await adjustShopItemCountInFirestore(authResult.shopRow.id, -1);
+    if (mediaTargets.length > 0) {
+      void removeUnreferencedServerSupabaseImages(mediaTargets);
+    }
+
+    const action: AssistantActionCard = {
+      id: `act_deleted_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type: 'ITEM_DELETED',
+      summary: `Deleted "${existingRow.title}" from your menu.`,
+      item: {
+        id: existingRow.id,
+        title: existingRow.title,
+        category: existingRow.category,
+        price: Number(existingRow.price) || 0,
+        menuType: existingRow.menu_type,
+        image: existingRow.image || '',
+      },
+      resolution: 'confirmed',
+    };
+
+    return res.json({
+      success: true,
+      deletedItemId: existingRow.id,
+      action,
+    });
+  } catch (err) {
+    console.error('AI Shop Assistant confirm-delete error:', err);
+    return res.status(500).json({ error: 'Failed to delete menu item.' });
+  }
+};
+
+app.post('/api/assistant/confirm-delete', handleAssistantConfirmDelete);
+app.post('/api/shop-assistant/confirm-delete', handleAssistantConfirmDelete);
+
+// 14c. Public BurMeal Help Assistant (Strictly read-only FAQ, no tools/DB/storage access, rate-limited)
+const publicHelpRateLimiter = createSlidingWindowRateLimiter(
+  PUBLIC_HELP_RATE_LIMIT_MAX,
+  PUBLIC_HELP_RATE_LIMIT_WINDOW_MS
+);
+
+app.post('/api/assistant/help', async (req: Request, res: Response) => {
+  try {
+    const clientIp =
+      (typeof req.headers['x-forwarded-for'] === 'string'
+        ? req.headers['x-forwarded-for'].split(',')[0].trim()
+        : '') ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      'unknown';
+
+    const limit = publicHelpRateLimiter.check(clientIp);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Too many questions sent too quickly. Please wait ${limit.retryAfterSeconds} seconds and try again.`,
+      });
+    }
+
+    const { message, history } = req.body || {};
+    const result = await runPublicHelpTurn({ message, history });
+    return res.json({ success: true, reply: result.reply });
+  } catch (err: any) {
+    console.error('Public Help Assistant error:', err);
+    const status =
+      typeof err?.statusCode === 'number'
+        ? err.statusCode
+        : typeof err?.status === 'number'
+        ? err.status
+        : 500;
+    const message =
+      status === 429
+        ? 'Help assistant is busy right now. Please wait a moment and try again.'
+        : err?.message || 'Unable to answer right now. Please try again shortly.';
+    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
   }
 });
 

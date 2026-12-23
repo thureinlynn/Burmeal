@@ -76,6 +76,7 @@ import { useInfiniteScrollLimit } from './hooks/useInfiniteScrollLimit';
 import { ShopCard } from './components/ShopCard';
 import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanner';
 import { CookieConsentPopup } from './components/CookieConsentPopup';
+import { PublicHelpDrawer } from './components/PublicHelpDrawer';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
 import type { ProfileSubView } from './components/CustomerProfile';
 import {
@@ -3638,6 +3639,9 @@ export default function App() {
       />
 
       <OfflineIndicator />
+
+      {/* Public read-only BurMeal Help Assistant (completely separated from Shop Owner AI Dashboard) */}
+      {user?.role !== 'SHOP_OWNER' && currentTab !== 'admin' && <PublicHelpDrawer />}
 
       {/* Mobile Bottom Navigation Bar (Strict 3-Tab layout for Shop Owners, 5-Tab for Customers) */}
       <BottomNav

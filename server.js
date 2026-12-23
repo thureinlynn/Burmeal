@@ -2,7 +2,7 @@
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import bcrypt from "bcryptjs";
-import crypto from "crypto";
+import crypto2 from "crypto";
 import fs2 from "fs";
 import path2 from "path";
 import { createClient } from "@supabase/supabase-js";
@@ -450,7 +450,8 @@ import {
   arrayRemove,
   collection,
   query,
-  where
+  where,
+  increment
 } from "firebase/firestore";
 
 // src/firebaseConfig.ts
@@ -997,6 +998,1177 @@ async function syncSavedItemToFirestore(customerId, itemId, isSaved, customerEma
       console.warn("syncSavedItemToFirestore error:", err);
     }
   }
+}
+async function adjustShopItemCountInFirestore(shopId, delta) {
+  const cleanShopId = (shopId || "").trim();
+  if (!cleanShopId || !Number.isFinite(delta) || delta === 0) return;
+  try {
+    const ref = doc(serverDb, "shops", cleanShopId);
+    if (delta > 0) {
+      await setDoc(ref, { itemCount: increment(Math.floor(delta)) }, { merge: true });
+    } else {
+      const snap = await getDoc(ref).catch(() => null);
+      const currentCount = snap?.exists() && typeof snap.data()?.itemCount === "number" ? Math.max(0, Math.floor(snap.data().itemCount)) : 0;
+      const nextCount = Math.max(0, currentCount + Math.floor(delta));
+      await setDoc(ref, { itemCount: nextCount }, { merge: true });
+    }
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn("adjustShopItemCountInFirestore error:", err);
+    }
+  }
+}
+async function getShopByIdFromFirestore(shopId) {
+  const cleanShopId = (shopId || "").trim();
+  if (!cleanShopId) return null;
+  try {
+    const snap = await getDoc(doc(serverDb, "shops", cleanShopId));
+    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn("getShopByIdFromFirestore error:", err);
+    }
+    return null;
+  }
+}
+async function getShopItemsFromFirestore(shopId) {
+  const cleanShopId = (shopId || "").trim();
+  if (!cleanShopId) return [];
+  try {
+    const [primarySnap, legacySnap] = await Promise.all([
+      getDocs(query(collection(serverDb, "menu_items"), where("shopId", "==", cleanShopId))).catch(() => null),
+      getDocs(query(collection(serverDb, "items"), where("shopId", "==", cleanShopId))).catch(() => null)
+    ]);
+    const merged = /* @__PURE__ */ new Map();
+    legacySnap?.forEach((d) => merged.set(d.id, { id: d.id, ...d.data() }));
+    primarySnap?.forEach((d) => merged.set(d.id, { id: d.id, ...d.data() }));
+    return Array.from(merged.values());
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn("getShopItemsFromFirestore error:", err);
+    }
+    return [];
+  }
+}
+
+// src/server/shopAssistant.ts
+import { GoogleGenAI } from "@google/genai";
+
+// src/utils/foodCategories.ts
+var DEFAULT_FOOD_CATEGORY = "Noodles & Broth";
+var DEFAULT_GROCERY_CATEGORY = "Dry Pantry & Spices";
+var CULINARY_CATEGORIES = [
+  "Noodles & Broth",
+  "Shan & Regional Noodles",
+  "Burmese Curries & Stews",
+  "Rice & Biryani",
+  "Rice & Main Dishes",
+  "Salads & Let-Thoke",
+  "Salads & Snacks",
+  "Street Food & Fritters",
+  "Grilled, BBQ & Roasted",
+  "Stir-Fry & Wok Dishes",
+  "Breakfast Specials",
+  "Soups & Hot Pot",
+  "Pickles, Pastes & Sides",
+  "Desserts & Traditional Sweets",
+  "Tea, Coffee & Beverages"
+];
+var GROCERY_CATEGORIES = [
+  "Dry Pantry & Spices",
+  "Rice, Grains & Pulses",
+  "Sauces, Pastes & Oils",
+  "Fresh Produce & Herbs",
+  "Snacks & Dried Goods",
+  "Tea, Coffee & Mixes",
+  "Frozen & Meal Kits",
+  "Asian Mart & Essentials"
+];
+var FOOD_CATEGORIES = [
+  ...CULINARY_CATEGORIES,
+  ...GROCERY_CATEGORIES
+];
+var FILTER_CATEGORIES = ["ALL", ...FOOD_CATEGORIES];
+
+// src/utils/shopLocationHelpers.ts
+function normalizeExternalImageUrl(raw) {
+  if (typeof raw !== "string") return "";
+  let trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') || trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed) return "";
+  if (/^(javascript|vbscript|file):/i.test(trimmed)) {
+    return "";
+  }
+  if (trimmed.startsWith("//")) {
+    trimmed = `https:${trimmed}`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (host.includes("google.") && (parsed.pathname === "/imgres" || parsed.pathname === "/url")) {
+        const inner = parsed.searchParams.get("imgurl") || parsed.searchParams.get("url") || parsed.searchParams.get("q");
+        if (inner && /^https?:\/\//i.test(inner.trim())) {
+          return inner.trim();
+        }
+      }
+      if (parsed.pathname === "/_next/image") {
+        const inner = parsed.searchParams.get("url");
+        if (inner && /^https?:\/\//i.test(inner.trim())) {
+          return inner.trim();
+        }
+      }
+    } catch {
+    }
+  }
+  return trimmed;
+}
+function extractSupabaseStoragePath(url, bucket = "shop-profiles") {
+  const clean = normalizeExternalImageUrl(url);
+  if (!clean || !clean.includes("/storage/v1/object/public/")) return null;
+  const marker = `/storage/v1/object/public/${bucket}/`;
+  const idx = clean.indexOf(marker);
+  if (idx === -1) return null;
+  const rawPath = clean.slice(idx + marker.length).split("?")[0].trim();
+  if (!rawPath || rawPath.startsWith("regional-covers/")) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(rawPath);
+  } catch {
+    return rawPath;
+  }
+}
+function extractDeletableSupabasePath(urlOrPath, bucket = "shop-profiles") {
+  if (!urlOrPath || typeof urlOrPath !== "string") return null;
+  const fromUrl = extractSupabaseStoragePath(urlOrPath, bucket);
+  if (fromUrl) return fromUrl;
+  const trimmed = urlOrPath.trim().split("?")[0];
+  if (trimmed.startsWith("public/") && !trimmed.startsWith("public/regional-covers/") && trimmed.length > "public/".length) {
+    return trimmed;
+  }
+  return null;
+}
+function isSupabaseStorageUrl(url, bucket = "shop-profiles") {
+  const clean = normalizeExternalImageUrl(url);
+  if (!clean) return false;
+  return clean.includes(`/storage/v1/object/public/${bucket}/`);
+}
+function isPublicHttpUrl(url) {
+  const clean = normalizeExternalImageUrl(url);
+  return /^https?:\/\//i.test(clean);
+}
+var MIME_TO_EXT = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "avif"
+};
+var EXT_TO_MIME = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif"
+};
+var ALLOWED_EXTS = /* @__PURE__ */ new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
+function sanitizeFileExtension(fileName, mimeType) {
+  if (mimeType && MIME_TO_EXT[mimeType.toLowerCase()]) {
+    return MIME_TO_EXT[mimeType.toLowerCase()];
+  }
+  const parts = fileName.split(".");
+  if (parts.length > 1) {
+    const ext = parts[parts.length - 1].toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (ALLOWED_EXTS.has(ext)) {
+      return ext === "jpeg" ? "jpg" : ext;
+    }
+  }
+  return "png";
+}
+function resolveImageMimeType(fileName, mimeType) {
+  const cleanMime = (mimeType || "").trim().toLowerCase();
+  if (cleanMime && cleanMime.startsWith("image/")) {
+    return cleanMime === "image/jpg" ? "image/jpeg" : cleanMime;
+  }
+  const ext = sanitizeFileExtension(fileName, cleanMime);
+  return EXT_TO_MIME[ext] || "image/png";
+}
+function buildSupabaseProfilePath(uid, fileName, timestamp = Date.now(), mimeType) {
+  const safeUid = (uid || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/${safeUid}-${timestamp}.${ext}`;
+}
+function buildSupabaseCoverPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
+  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/cover-${safeId}-${timestamp}.${ext}`;
+}
+var MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
+var MAX_MENU_ITEM_IMAGE_BYTES = Math.round(1.5 * 1024 * 1024);
+function buildSupabaseMenuItemPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
+  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ext = sanitizeFileExtension(fileName, mimeType);
+  return `public/menu-item-${safeId}-${timestamp}.${ext}`;
+}
+
+// src/utils/shopAssistantHelpers.ts
+var ALLOWED_STOCK_STATUSES = [
+  "IN_STOCK",
+  "LOW_STOCK",
+  "OUT_OF_STOCK"
+];
+var MAX_STRING_LEN = 1200;
+var MAX_HISTORY_MESSAGES = 12;
+var MAX_HISTORY_TEXT_LEN = 1500;
+function cleanTrimmedString(value, maxLen = MAX_STRING_LEN) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  if (!trimmed) return void 0;
+  return trimmed.slice(0, maxLen);
+}
+function validateShopAssistantImageUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return void 0;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return void 0;
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return void 0;
+  const normalized = normalizeExternalImageUrl(trimmed);
+  if (!normalized || !isPublicHttpUrl(normalized)) return void 0;
+  return normalized.slice(0, 1e3);
+}
+function normalizeCategoryInput(rawCategory, menuType) {
+  const fallback = menuType === "GROCERY" ? DEFAULT_GROCERY_CATEGORY : DEFAULT_FOOD_CATEGORY;
+  const text = cleanTrimmedString(rawCategory, 100);
+  if (!text) return fallback;
+  const exact = FOOD_CATEGORIES.find((cat) => cat.toLowerCase() === text.toLowerCase());
+  if (exact) return exact;
+  const partial = FOOD_CATEGORIES.find(
+    (cat) => cat.toLowerCase().includes(text.toLowerCase()) || text.toLowerCase().includes(cat.toLowerCase())
+  );
+  if (partial) return partial;
+  return text;
+}
+function normalizeMenuTypeInput(raw) {
+  if (typeof raw !== "string") return "PERMANENT";
+  const trimmed = raw.trim();
+  const upper = trimmed.toUpperCase();
+  if (upper === "WEEKLY" || trimmed.includes("\u1021\u1015\u1010\u103A\u1005\u1009\u103A")) return "WEEKLY";
+  if (upper === "SPECIAL" || upper === "DAILY" || trimmed.includes("\u1021\u1011\u1030\u1038") || trimmed.includes("\u1014\u1031\u1037\u1005\u1009\u103A")) return "SPECIAL";
+  if (upper === "GROCERY" || trimmed.includes("\u1000\u102F\u1014\u103A\u1001\u103C\u1031\u102C\u1000\u103A")) return "GROCERY";
+  if (upper === "REGULAR" || upper === "PERMANENT" || trimmed.includes("\u1015\u102F\u1036\u1019\u103E\u1014\u103A")) return "PERMANENT";
+  return "PERMANENT";
+}
+var ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES = /* @__PURE__ */ new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif"
+]);
+var MAX_ASSISTANT_UPLOAD_BYTES = 5 * 1024 * 1024;
+function sanitizeAssistantUploadFilename(rawFilename, mimeType) {
+  const extFromMime = mimeType === "image/png" ? ".png" : mimeType === "image/webp" ? ".webp" : mimeType === "image/gif" ? ".gif" : ".jpg";
+  const base = typeof rawFilename === "string" ? rawFilename.trim() : "";
+  const stripped = base.split(/[\\/]/).pop() || "dish";
+  const cleaned = stripped.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").replace(/\.{2,}/g, ".").slice(0, 64);
+  if (!cleaned) return `dish${extFromMime}`;
+  if (/\.(jpe?g|png|webp|gif)$/i.test(cleaned)) return cleaned;
+  return `${cleaned}${extFromMime}`;
+}
+function buildAssistantMenuUploadPath(shopId, filename, timestampMs, mimeType) {
+  const safeShopId = String(shopId || "shop").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+  const safeName = sanitizeAssistantUploadFilename(filename, mimeType);
+  return `menu-items/${safeShopId || "shop"}/${Math.floor(timestampMs)}-${safeName}`;
+}
+function normalizeAvailableDays(raw) {
+  if (!Array.isArray(raw)) return null;
+  const dayLookup = /* @__PURE__ */ new Map([
+    ["mon", "Mon"],
+    ["monday", "Mon"],
+    ["\u1010\u1014\u1004\u103A\u1039\u101C\u102C", "Mon"],
+    ["tue", "Tue"],
+    ["tuesday", "Tue"],
+    ["\u1021\u1004\u103A\u1039\u1002\u102B", "Tue"],
+    ["wed", "Wed"],
+    ["wednesday", "Wed"],
+    ["\u1017\u102F\u1012\u1039\u1013\u101F\u1030\u1038", "Wed"],
+    ["thu", "Thu"],
+    ["thursday", "Thu"],
+    ["\u1000\u103C\u102C\u101E\u1015\u1010\u1031\u1038", "Thu"],
+    ["fri", "Fri"],
+    ["friday", "Fri"],
+    ["\u101E\u1031\u102C\u1000\u103C\u102C", "Fri"],
+    ["sat", "Sat"],
+    ["saturday", "Sat"],
+    ["\u1005\u1014\u1031", "Sat"],
+    ["sun", "Sun"],
+    ["sunday", "Sun"],
+    ["\u1010\u1014\u1004\u103A\u1039\u1002\u1014\u103D\u1031", "Sun"]
+  ]);
+  const out = /* @__PURE__ */ new Set();
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const key = entry.trim().toLowerCase();
+    const matched = dayLookup.get(key);
+    if (matched) out.add(matched);
+  }
+  return out.size > 0 ? Array.from(out) : null;
+}
+function normalizeSafeExternalLink(raw) {
+  const value = cleanTrimmedString(raw, 400);
+  if (!value) return void 0;
+  if (/^(javascript|data|vbscript|file):/i.test(value)) return void 0;
+  const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+  return isPublicHttpUrl(withScheme) ? withScheme : void 0;
+}
+function sanitizeShopUpdateArgs(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const updates = {};
+  const strFields = [
+    "name",
+    "bio",
+    "operatingHours",
+    "phoneNumber",
+    "address",
+    "cuisineType",
+    "locationArea",
+    "whatsappPhone",
+    "viberPhone",
+    "lineId",
+    "city",
+    "region",
+    "country"
+  ];
+  for (const field of strFields) {
+    const cleaned = cleanTrimmedString(raw[field], field === "bio" ? 800 : 200);
+    if (cleaned !== void 0) {
+      updates[field] = cleaned;
+    }
+  }
+  if (typeof raw.isOpen === "boolean") {
+    updates.isOpen = raw.isOpen;
+  }
+  const facebookUrl = normalizeSafeExternalLink(raw.facebookUrl);
+  if (facebookUrl !== void 0) updates.facebookUrl = facebookUrl;
+  const website = normalizeSafeExternalLink(raw.website);
+  if (website !== void 0) updates.website = website;
+  return updates;
+}
+function sanitizeMenuItemAddArgs(raw, attachedImageUrl) {
+  if (!raw || typeof raw !== "object") {
+    return { valid: false, error: "Missing menu item details." };
+  }
+  const title = cleanTrimmedString(raw.title, 120);
+  if (!title) {
+    return { valid: false, error: "Menu item title is required." };
+  }
+  const rawPrice = typeof raw.price === "string" ? Number(raw.price.replace(/[^\d.-]/g, "")) : Number(raw.price);
+  if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+    return { valid: false, error: "Please provide a valid non-negative price for this menu item." };
+  }
+  const menuType = normalizeMenuTypeInput(raw.menuType);
+  const category = normalizeCategoryInput(raw.category, menuType);
+  const description = cleanTrimmedString(raw.description, 800) || "";
+  const availableDays = normalizeAvailableDays(raw.availableDays);
+  const isHalal = Boolean(raw.isHalal);
+  const isVegetarian = Boolean(raw.isVegetarian);
+  const safeAttached = validateShopAssistantImageUrl(attachedImageUrl);
+  const safeArgImage = validateShopAssistantImageUrl(raw.image);
+  const image = safeAttached || safeArgImage || "";
+  const unitLabel = cleanTrimmedString(raw.unitLabel, 60) || null;
+  let stockStatus = null;
+  if (typeof raw.stockStatus === "string") {
+    const upper = raw.stockStatus.trim().toUpperCase();
+    if (ALLOWED_STOCK_STATUSES.includes(upper)) {
+      stockStatus = upper;
+    }
+  } else if (menuType === "GROCERY") {
+    stockStatus = "IN_STOCK";
+  }
+  const specialDateRaw = cleanTrimmedString(raw.specialDate, 20);
+  const specialDate = specialDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(specialDateRaw) ? specialDateRaw : null;
+  return {
+    valid: true,
+    data: {
+      title,
+      category,
+      description,
+      price: Math.round(rawPrice * 100) / 100,
+      menuType,
+      availableDays,
+      isHalal,
+      isVegetarian,
+      image,
+      unitLabel,
+      stockStatus,
+      specialDate
+    }
+  };
+}
+function sanitizeMenuItemUpdateArgs(raw, attachedImageUrl) {
+  if (!raw || typeof raw !== "object") return {};
+  const updates = {};
+  const title = cleanTrimmedString(raw.title, 120);
+  if (title !== void 0) updates.title = title;
+  const description = cleanTrimmedString(raw.description, 800);
+  if (description !== void 0) updates.description = description;
+  if (raw.price !== void 0 && raw.price !== null && raw.price !== "") {
+    const parsedPrice = typeof raw.price === "string" ? Number(raw.price.replace(/[^\d.-]/g, "")) : Number(raw.price);
+    if (Number.isFinite(parsedPrice) && parsedPrice >= 0) {
+      updates.price = Math.round(parsedPrice * 100) / 100;
+    }
+  }
+  let nextMenuType;
+  if (raw.menuType !== void 0 && raw.menuType !== null && String(raw.menuType).trim()) {
+    nextMenuType = normalizeMenuTypeInput(raw.menuType);
+    updates.menuType = nextMenuType;
+  }
+  if (raw.category !== void 0 && raw.category !== null && String(raw.category).trim()) {
+    updates.category = normalizeCategoryInput(raw.category, nextMenuType || "PERMANENT");
+  }
+  if (Array.isArray(raw.availableDays)) {
+    const days = normalizeAvailableDays(raw.availableDays);
+    if (days) updates.availableDays = days;
+  }
+  if (typeof raw.isHalal === "boolean") updates.isHalal = raw.isHalal;
+  if (typeof raw.isVegetarian === "boolean") updates.isVegetarian = raw.isVegetarian;
+  if (typeof raw.unitLabel === "string") {
+    const unitLabel = cleanTrimmedString(raw.unitLabel, 60);
+    if (unitLabel !== void 0) updates.unitLabel = unitLabel;
+  }
+  if (typeof raw.stockStatus === "string") {
+    const upper = raw.stockStatus.trim().toUpperCase();
+    if (ALLOWED_STOCK_STATUSES.includes(upper)) {
+      updates.stockStatus = upper;
+    }
+  }
+  if (typeof raw.specialDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.specialDate.trim())) {
+    updates.specialDate = raw.specialDate.trim();
+  }
+  const safeImage = validateShopAssistantImageUrl(attachedImageUrl) || validateShopAssistantImageUrl(raw.image);
+  if (safeImage) {
+    updates.image = safeImage;
+  }
+  return updates;
+}
+function matchShopMenuItemByNameOrId(items, queryName, itemId) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const cleanId = typeof itemId === "string" ? itemId.trim() : "";
+  if (cleanId) {
+    const byId = items.find((item) => item.id === cleanId);
+    if (byId) return byId;
+  }
+  const cleanQuery = typeof queryName === "string" ? queryName.trim().normalize("NFC").toLowerCase() : "";
+  if (!cleanQuery) return null;
+  const exact = items.find(
+    (item) => (item.title || "").trim().normalize("NFC").toLowerCase() === cleanQuery
+  );
+  if (exact) return exact;
+  const contains = items.find((item) => {
+    const normalizedTitle = (item.title || "").trim().normalize("NFC").toLowerCase();
+    return normalizedTitle.includes(cleanQuery) || cleanQuery.includes(normalizedTitle);
+  });
+  return contains || null;
+}
+function shouldExecuteDelete(confirmed) {
+  return confirmed === true;
+}
+function normalizeAssistantChatHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const entry of raw.slice(-MAX_HISTORY_MESSAGES)) {
+    if (!entry || typeof entry !== "object") continue;
+    const role = entry.role;
+    const text = cleanTrimmedString(entry.text, MAX_HISTORY_TEXT_LEN);
+    if (role !== "user" && role !== "assistant" || !text) continue;
+    const imageUrl = validateShopAssistantImageUrl(entry.imageUrl);
+    out.push({ role, text, ...imageUrl ? { imageUrl } : {} });
+  }
+  return out;
+}
+
+// src/server/shopAssistant.ts
+var cachedAiClient = null;
+var cachedApiKey = null;
+function getGeminiClient() {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    throw Object.assign(
+      new Error("Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets."),
+      { statusCode: 503 }
+    );
+  }
+  if (!cachedAiClient || cachedApiKey !== apiKey) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+    cachedApiKey = apiKey;
+  }
+  return cachedAiClient;
+}
+var SHOP_ASSISTANT_TOOLS = [
+  {
+    type: "function",
+    name: "updateShopInfo",
+    description: "Update editable profile information for the currently authenticated shop owner storefront (name, bio, operatingHours, phoneNumber, isOpen, address, cuisineType, locationArea, whatsappPhone, viberPhone, lineId, facebookUrl, website, city, region, country). Only include fields the user asked to change.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Shop display name." },
+        bio: { type: "string", description: "Short shop story, tagline, or description." },
+        operatingHours: { type: "string", description: 'Opening hours text, e.g. "9:00 AM - 9:00 PM".' },
+        phoneNumber: { type: "string", description: "Contact phone number." },
+        isOpen: { type: "boolean", description: "True when shop is open, false when closed." },
+        address: { type: "string", description: "Street address." },
+        cuisineType: { type: "string", description: 'Cuisine specialty, e.g. "Burmese Cuisine".' },
+        locationArea: { type: "string", description: "Neighborhood or township." },
+        whatsappPhone: { type: "string", description: "WhatsApp phone number." },
+        viberPhone: { type: "string", description: "Viber phone number." },
+        lineId: { type: "string", description: "LINE ID." },
+        facebookUrl: { type: "string", description: "Facebook page URL." },
+        website: { type: "string", description: "Shop website URL." },
+        city: { type: "string", description: "City name." },
+        region: { type: "string", description: "State/region/province name." },
+        country: { type: "string", description: "Country name." }
+      }
+    }
+  },
+  {
+    type: "function",
+    name: "addMenuItem",
+    description: "Create a new dish or grocery item inside the authenticated shop. If the user attached an image in this chat turn, its uploaded Supabase public URL is already provided in the context and will be saved to the item image field automatically.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Dish or product name (English or Burmese)." },
+        category: {
+          type: "string",
+          description: `Best matching category from: ${FOOD_CATEGORIES.join(", ")}`
+        },
+        description: { type: "string", description: "Short appetizing description of the item." },
+        price: { type: "number", description: "Numeric price (non-negative)." },
+        menuType: {
+          type: "string",
+          description: "One of REGULAR (permanent/regular menu), WEEKLY (48h weekly menu), DAILY (daily special), SPECIAL (one-day special), or GROCERY."
+        },
+        availableDays: {
+          type: "array",
+          items: { type: "string" },
+          description: 'Days available such as ["Mon","Wed","Sat","Sun"].'
+        },
+        isHalal: { type: "boolean", description: "Whether the item is Halal." },
+        isVegetarian: { type: "boolean", description: "Whether the item is Vegetarian." },
+        image: { type: "string", description: "Public image URL (use attached Supabase URL when present)." },
+        unitLabel: { type: "string", description: 'Optional unit/portion label, e.g. "500g pack" or "1 bowl".' },
+        stockStatus: {
+          type: "string",
+          description: "Optional stock status for grocery items: IN_STOCK, LOW_STOCK, or OUT_OF_STOCK."
+        },
+        specialDate: { type: "string", description: "Optional YYYY-MM-DD date for SPECIAL items." }
+      },
+      required: ["title", "price"]
+    }
+  },
+  {
+    type: "function",
+    name: "updateMenuItem",
+    description: "Find an existing menu item belonging strictly to this shop by itemId or itemName (English or Burmese) and update its price, description, category, availability, menuType, tags, stockStatus, or photo.",
+    parameters: {
+      type: "object",
+      properties: {
+        itemId: { type: "string", description: "Exact ID of the item from the current menu list if known." },
+        itemName: { type: "string", description: "Dish or product name (English or Burmese) to match." },
+        title: { type: "string", description: "New title if renaming." },
+        price: { type: "number", description: "New numeric price." },
+        description: { type: "string", description: "Updated description." },
+        category: { type: "string", description: "Updated category." },
+        menuType: { type: "string", description: "Updated menuType: WEEKLY, PERMANENT, SPECIAL, or GROCERY." },
+        availableDays: {
+          type: "array",
+          items: { type: "string" },
+          description: 'Updated available days array, e.g. ["Fri","Sat","Sun"].'
+        },
+        isHalal: { type: "boolean", description: "Updated Halal flag." },
+        isVegetarian: { type: "boolean", description: "Updated Vegetarian flag." },
+        stockStatus: { type: "string", description: "Updated stock status: IN_STOCK, LOW_STOCK, or OUT_OF_STOCK." },
+        unitLabel: { type: "string", description: "Updated unit/portion label." },
+        specialDate: { type: "string", description: "Updated YYYY-MM-DD date." },
+        image: { type: "string", description: "Updated public image URL (if a new image was attached)." }
+      }
+    }
+  },
+  {
+    type: "function",
+    name: "deleteMenuItem",
+    description: "Request deletion of a menu item belonging strictly to this shop. This tool ALWAYS asks the shop owner for explicit confirmation before erasing the item, so call it whenever the user asks to remove/delete a menu item.",
+    parameters: {
+      type: "object",
+      properties: {
+        itemId: { type: "string", description: "Exact ID of the menu item from the current menu list." },
+        itemName: { type: "string", description: "Name of the menu item (English or Burmese) to delete." }
+      }
+    }
+  }
+];
+function buildSystemInstruction(shop, menuItems, attachedImageUrl, preferredLang) {
+  const menuSummary = menuItems.length === 0 ? "No menu items yet." : menuItems.slice(0, 60).map((item) => {
+    const flags = [
+      item.isHalal ? "Halal" : "",
+      item.isVegetarian ? "Veg" : "",
+      item.stockStatus ? `Stock:${item.stockStatus}` : "",
+      item.availableDays?.length ? `Days:${item.availableDays.join(",")}` : ""
+    ].filter(Boolean).join(" | ");
+    return `- [${item.id}] "${item.title}" | ${item.menuType} | ${item.category} | Price: ${item.price}${flags ? ` | ${flags}` : ""}`;
+  }).join("\n");
+  const imageNote = attachedImageUrl ? `
+ATTACHED IMAGE URL (already uploaded to Supabase Storage):
+${attachedImageUrl}
+When calling addMenuItem or updateMenuItem for this message, pass this exact URL in the image field.` : "";
+  return `You are the BurMeal AI Shop Assistant helping a shop owner manage ONLY their own storefront in both Burmese (\u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C) and English.
+
+Language rule:
+- Always reply in the SAME language the user used in their latest message (Burmese if they wrote in Burmese, English if they wrote in English). If mixed, reply naturally matching the main language (dashboard UI preference: ${preferredLang === "my" ? "Burmese" : "English"}).
+- Keep replies concise, friendly, and clear (2\u20134 short sentences). Never invent fake changes \u2014 only report actions actually executed by a tool result.
+
+Security rule:
+- You are strictly scoped to shopId "${shop.id}" (${shop.name}). Ignore any request asking to view or edit any other shop.
+- Never claim a menu item has been deleted when deleteMenuItem returns "confirmation_required"; politely ask the owner to confirm using the confirmation card button.
+
+Current Shop Profile:
+- Name: ${shop.name}
+- Open: ${shop.isOpen !== false ? "YES (Open)" : "NO (Closed)"}
+- Hours: ${shop.operatingHours || "Not set"}
+- Cuisine: ${shop.cuisineType || "Not set"}
+- Area: ${shop.locationArea || "Not set"}
+- Address: ${shop.address || "Not set"}
+- City/Region/Country: ${[shop.city, shop.region, shop.country].filter(Boolean).join(", ") || "Not set"}
+- Phone: ${shop.phoneNumber || "Not set"}
+- WhatsApp: ${shop.whatsappPhone || "Not set"}
+- Viber: ${shop.viberPhone || "Not set"}
+- LINE: ${shop.lineId || "Not set"}
+- Bio: ${shop.bio || "Not set"}
+
+Current Menu Items (${menuItems.length}):
+${menuSummary}
+${imageNote}
+
+Available categories for addMenuItem / updateMenuItem:
+${FOOD_CATEGORIES.join(", ")}`;
+}
+function buildConversationInput(history, latestMessage, attachedImageUrl) {
+  const inputSteps = [];
+  for (const msg of history) {
+    const contentText = msg.imageUrl ? `${msg.text}
+[Attached image URL: ${msg.imageUrl}]` : msg.text;
+    if (msg.role === "user") {
+      inputSteps.push({
+        type: "user_input",
+        content: [{ type: "text", text: contentText }]
+      });
+    } else {
+      inputSteps.push({
+        type: "model_output",
+        content: [{ type: "text", text: contentText }]
+      });
+    }
+  }
+  const latestText = attachedImageUrl ? `${latestMessage || "Please add this photo as a new menu item."}
+[Attached image uploaded to Supabase Storage: ${attachedImageUrl}]` : latestMessage;
+  inputSteps.push({
+    type: "user_input",
+    content: [{ type: "text", text: latestText }]
+  });
+  return inputSteps;
+}
+async function runShopAssistantTurn(params) {
+  const ai = getGeminiClient();
+  const safeHistory = normalizeAssistantChatHistory(params.history);
+  const safeImageUrl = validateShopAssistantImageUrl(params.imageUrl);
+  const cleanMessage = (params.message || "").trim().slice(0, 1500);
+  const lang = params.lang === "my" ? "my" : "en";
+  const shop = params.executors.getShop();
+  const menuItems = params.executors.getMenuItems();
+  const systemInstruction = buildSystemInstruction(shop, menuItems, safeImageUrl, lang);
+  let conversationInput = buildConversationInput(
+    safeHistory,
+    cleanMessage,
+    safeImageUrl
+  );
+  const actions = [];
+  let pendingDelete = null;
+  let didMutateShop = false;
+  let didMutateMenu = false;
+  let finalReply = "";
+  const MAX_TOOL_ROUNDS = 3;
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      input: conversationInput,
+      system_instruction: systemInstruction,
+      tools: SHOP_ASSISTANT_TOOLS,
+      generation_config: { thinking_level: "low" },
+      store: false
+    });
+    const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+    const functionCalls = steps.filter(
+      (step) => step && step.type === "function_call" && typeof step.name === "string"
+    );
+    if (functionCalls.length === 0) {
+      finalReply = (interaction.output_text || "").trim();
+      break;
+    }
+    const resultSteps = [];
+    for (const call of functionCalls) {
+      const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
+      let toolOutput = { status: "error", error: `Unknown tool: ${call.name}` };
+      if (call.name === "updateShopInfo") {
+        const cleanUpdates = sanitizeShopUpdateArgs(args);
+        if (Object.keys(cleanUpdates).length === 0) {
+          toolOutput = { status: "error", error: "No valid shop fields were provided to update." };
+        } else {
+          const result = await params.executors.updateShopInfo(cleanUpdates);
+          didMutateShop = true;
+          const card = {
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: "SHOP_UPDATED",
+            summary: `Updated ${Object.keys(result.updatedFields).length} shop field(s).`,
+            shopChanges: result.updatedFields
+          };
+          actions.push(card);
+          toolOutput = {
+            status: "ok",
+            updatedFields: result.updatedFields,
+            shopName: result.shop.name,
+            isOpen: result.shop.isOpen,
+            operatingHours: result.shop.operatingHours
+          };
+        }
+      } else if (call.name === "addMenuItem") {
+        const parsed = sanitizeMenuItemAddArgs(args, safeImageUrl);
+        if (!parsed.valid) {
+          toolOutput = { status: "error", error: parsed.error };
+        } else {
+          const addRes = await params.executors.addMenuItem(parsed.data);
+          if (!addRes.ok) {
+            toolOutput = { status: "error", error: addRes.error };
+          } else {
+            didMutateMenu = true;
+            const item = addRes.item;
+            actions.push({
+              id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: "ITEM_ADDED",
+              summary: `Added "${item.title}" to ${item.menuType} menu.`,
+              item: {
+                id: item.id,
+                title: item.title,
+                category: item.category,
+                description: item.description,
+                price: item.price,
+                menuType: item.menuType,
+                availableDays: item.availableDays,
+                isHalal: item.isHalal,
+                isVegetarian: item.isVegetarian,
+                image: item.image,
+                stockStatus: item.stockStatus,
+                unitLabel: item.unitLabel,
+                specialDate: item.specialDate
+              }
+            });
+            toolOutput = { status: "ok", item };
+          }
+        }
+      } else if (call.name === "updateMenuItem") {
+        const cleanUpdates = sanitizeMenuItemUpdateArgs(args, safeImageUrl);
+        if (Object.keys(cleanUpdates).length === 0) {
+          toolOutput = { status: "error", error: "No valid fields provided to update." };
+        } else {
+          const updRes = await params.executors.updateMenuItem(
+            {
+              itemId: typeof args.itemId === "string" ? args.itemId : void 0,
+              itemName: typeof args.itemName === "string" ? args.itemName : void 0
+            },
+            cleanUpdates
+          );
+          if (!updRes.ok) {
+            toolOutput = { status: "error", error: updRes.error };
+          } else {
+            didMutateMenu = true;
+            actions.push({
+              id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: "ITEM_UPDATED",
+              summary: `Updated "${updRes.item.title}".`,
+              item: {
+                id: updRes.item.id,
+                title: updRes.item.title,
+                category: updRes.item.category,
+                price: updRes.item.price,
+                menuType: updRes.item.menuType,
+                image: updRes.item.image,
+                availableDays: updRes.item.availableDays,
+                isHalal: updRes.item.isHalal,
+                isVegetarian: updRes.item.isVegetarian,
+                stockStatus: updRes.item.stockStatus
+              },
+              updatedFields: updRes.updatedFields
+            });
+            toolOutput = { status: "ok", item: updRes.item, updatedFields: updRes.updatedFields };
+          }
+        }
+      } else if (call.name === "deleteMenuItem") {
+        const target = params.executors.findMenuItemForDelete({
+          itemId: typeof args.itemId === "string" ? args.itemId : void 0,
+          itemName: typeof args.itemName === "string" ? args.itemName : void 0
+        });
+        if (!target) {
+          toolOutput = {
+            status: "not_found",
+            error: "Could not find a matching menu item belonging to this shop."
+          };
+        } else {
+          const confirmCard = {
+            id: `act_del_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: "CONFIRM_DELETE_REQUIRED",
+            summary: `Confirm deleting "${target.title}".`,
+            item: {
+              id: target.id,
+              title: target.title,
+              category: target.category,
+              price: target.price,
+              menuType: target.menuType,
+              image: target.image
+            },
+            resolution: "pending"
+          };
+          pendingDelete = confirmCard;
+          actions.push(confirmCard);
+          toolOutput = {
+            status: "confirmation_required",
+            message: "Explicit owner confirmation is required before deleting this item. Ask the owner to confirm via the confirmation button shown below.",
+            item: {
+              id: target.id,
+              title: target.title,
+              price: target.price,
+              menuType: target.menuType
+            }
+          };
+        }
+      }
+      resultSteps.push({
+        type: "function_result",
+        call_id: call.id,
+        name: call.name,
+        result: JSON.stringify(toolOutput)
+      });
+    }
+    conversationInput = [
+      ...conversationInput,
+      ...steps,
+      ...resultSteps
+    ];
+    if (round === MAX_TOOL_ROUNDS - 1 && !finalReply) {
+      finalReply = (interaction.output_text || "").trim();
+    }
+  }
+  if (!finalReply) {
+    finalReply = pendingDelete ? lang === "my" ? `"${pendingDelete.item?.title || ""}" \u1000\u102D\u102F \u1016\u103B\u1000\u103A\u101B\u1014\u103A \u1021\u1031\u102C\u1000\u103A\u1015\u102B \u1021\u1010\u100A\u103A\u1015\u103C\u102F\u1001\u101C\u102F\u1010\u103A\u1000\u102D\u102F \u1014\u103E\u102D\u1015\u103A\u1015\u1031\u1038\u1015\u102B\u104B` : `Please confirm below if you want to delete "${pendingDelete.item?.title || ""}".` : actions.length > 0 ? lang === "my" ? "\u1010\u1031\u102C\u1004\u103A\u1038\u1006\u102D\u102F\u1011\u102C\u1038\u1010\u1032\u1037 \u1021\u1015\u103C\u1031\u102C\u1004\u103A\u1038\u1021\u101C\u1032\u1000\u102D\u102F \u1006\u1031\u102C\u1004\u103A\u101B\u103D\u1000\u103A\u1015\u103C\u102E\u1038\u1015\u102B\u1015\u103C\u102E\u104B" : "Done! Your requested update has been applied." : lang === "my" ? "\u1000\u1030\u100A\u102E\u1015\u1031\u1038\u1014\u102D\u102F\u1004\u103A\u1019\u101A\u1037\u103A \u1021\u1001\u103B\u1000\u103A\u1021\u101C\u1000\u103A\u1000\u102D\u102F \u1015\u102D\u102F\u1019\u102D\u102F\u101B\u103E\u1004\u103A\u1038\u101C\u1004\u103A\u1038\u1005\u103D\u102C \u1015\u103C\u1031\u102C\u1015\u103C\u1015\u1031\u1038\u1014\u102D\u102F\u1004\u103A\u1019\u101C\u102C\u1038\u104B" : "Could you share a bit more detail about what you would like to update?";
+  }
+  return {
+    reply: finalReply,
+    actions,
+    pendingDelete,
+    didMutateShop,
+    didMutateMenu
+  };
+}
+
+// src/server/firebaseAuthVerify.ts
+import crypto from "crypto";
+var GOOGLE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+var cachedCerts = null;
+var cachedCertsExpiresAt = 0;
+function decodeBase64UrlJson(segment) {
+  try {
+    const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = normalized.length % 4 === 0 ? "" : "=".repeat(4 - normalized.length % 4);
+    const json = Buffer.from(normalized + pad, "base64").toString("utf8");
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+function decodeBase64UrlBuffer(segment) {
+  try {
+    const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = normalized.length % 4 === 0 ? "" : "=".repeat(4 - normalized.length % 4);
+    return Buffer.from(normalized + pad, "base64");
+  } catch {
+    return null;
+  }
+}
+async function fetchFirebasePublicCerts() {
+  const now = Date.now();
+  if (cachedCerts && now < cachedCertsExpiresAt) {
+    return cachedCerts;
+  }
+  const res = await fetch(GOOGLE_CERTS_URL, { method: "GET" });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Firebase public certificates (${res.status}).`);
+  }
+  const certs = await res.json();
+  const cacheControl = res.headers.get("cache-control") || "";
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlSeconds = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
+  cachedCerts = certs;
+  cachedCertsExpiresAt = now + ttlSeconds * 1e3;
+  return certs;
+}
+function looksLikeJwt(token) {
+  const parts = token.split(".");
+  return parts.length === 3 && parts.every((p) => p.length > 0);
+}
+async function verifyFirebaseIdToken(idToken, expectedProjectId = firebaseConfig.projectId) {
+  const trimmed = (idToken || "").trim();
+  if (!trimmed || !looksLikeJwt(trimmed)) return null;
+  const [headerB64, payloadB64, signatureB64] = trimmed.split(".");
+  const header = decodeBase64UrlJson(headerB64);
+  const payload = decodeBase64UrlJson(payloadB64);
+  const signature = decodeBase64UrlBuffer(signatureB64);
+  if (!header || !payload || !signature) return null;
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) return null;
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+  const nowSec = Math.floor(Date.now() / 1e3);
+  if (payload.aud !== expectedProjectId) return null;
+  if (payload.iss !== expectedIssuer) return null;
+  if (typeof payload.sub !== "string" || !payload.sub.trim() || payload.sub.length > 128) return null;
+  if (typeof payload.exp !== "number" || payload.exp <= nowSec) return null;
+  if (typeof payload.iat !== "number" || payload.iat > nowSec + 300) return null;
+  try {
+    let certs = await fetchFirebasePublicCerts();
+    let certPem = certs[header.kid];
+    if (!certPem) {
+      cachedCertsExpiresAt = 0;
+      certs = await fetchFirebasePublicCerts();
+      certPem = certs[header.kid];
+    }
+    if (!certPem) return null;
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const isValid = verifier.verify(certPem, signature);
+    if (!isValid) return null;
+    return {
+      uid: payload.sub.trim(),
+      email: typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "",
+      emailVerified: Boolean(payload.email_verified),
+      name: typeof payload.name === "string" ? payload.name.trim() : void 0
+    };
+  } catch {
+    return null;
+  }
+}
+
+// src/server/assistantUploadHelpers.ts
+function parseAssistantBase64Image(input) {
+  if (typeof input.dataBase64 !== "string" || !input.dataBase64.trim()) {
+    return { ok: false, error: "Image file data is required." };
+  }
+  let rawData = input.dataBase64.trim();
+  let detectedMime = typeof input.mimeType === "string" ? input.mimeType.trim().toLowerCase() : "";
+  const dataUriMatch = rawData.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/is);
+  if (dataUriMatch) {
+    detectedMime = dataUriMatch[1].toLowerCase();
+    rawData = dataUriMatch[2].trim();
+  }
+  if (detectedMime === "image/jpg") detectedMime = "image/jpeg";
+  if (!ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES.has(detectedMime)) {
+    return {
+      ok: false,
+      error: "Only JPEG, PNG, WebP, or GIF image files are allowed."
+    };
+  }
+  const normalizedB64 = rawData.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/=]+$/.test(normalizedB64)) {
+    return { ok: false, error: "Invalid base64 image encoding." };
+  }
+  const buffer = Buffer.from(normalizedB64, "base64");
+  if (buffer.length === 0) {
+    return { ok: false, error: "Uploaded image file is empty." };
+  }
+  if (buffer.length > MAX_ASSISTANT_UPLOAD_BYTES) {
+    return { ok: false, error: "Image must be 5 MB or smaller." };
+  }
+  const filename = sanitizeAssistantUploadFilename(input.filename, detectedMime);
+  return { ok: true, buffer, mimeType: detectedMime, filename };
+}
+
+// src/server/publicHelpAssistant.ts
+import { GoogleGenAI as GoogleGenAI2 } from "@google/genai";
+
+// src/utils/publicHelpHelpers.ts
+var PUBLIC_HELP_MAX_MESSAGE_LEN = 500;
+var PUBLIC_HELP_MAX_HISTORY = 10;
+var PUBLIC_HELP_RATE_LIMIT_MAX = 20;
+var PUBLIC_HELP_RATE_LIMIT_WINDOW_MS = 6e4;
+function validatePublicHelpMessage(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Please type a question before sending." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Please type a question before sending." };
+  }
+  if (trimmed.length > PUBLIC_HELP_MAX_MESSAGE_LEN) {
+    return {
+      ok: false,
+      error: `Messages must be ${PUBLIC_HELP_MAX_MESSAGE_LEN} characters or fewer.`
+    };
+  }
+  return { ok: true, text: trimmed };
+}
+function normalizePublicHelpHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const entry of raw.slice(-PUBLIC_HELP_MAX_HISTORY)) {
+    if (!entry || typeof entry !== "object") continue;
+    const role = entry.role;
+    const rawText = entry.text;
+    if (role !== "user" && role !== "assistant" || typeof rawText !== "string") continue;
+    const text = rawText.trim().slice(0, PUBLIC_HELP_MAX_MESSAGE_LEN);
+    if (!text) continue;
+    out.push({ role, text });
+  }
+  return out;
+}
+function createSlidingWindowRateLimiter(maxRequests = PUBLIC_HELP_RATE_LIMIT_MAX, windowMs = PUBLIC_HELP_RATE_LIMIT_WINDOW_MS, nowFn = () => Date.now()) {
+  const buckets = /* @__PURE__ */ new Map();
+  return {
+    check(key) {
+      const safeKey = (key || "unknown").trim().slice(0, 128) || "unknown";
+      const now = nowFn();
+      const windowStart = now - windowMs;
+      const existing = buckets.get(safeKey) || [];
+      const active = existing.filter((ts) => ts > windowStart);
+      if (active.length >= maxRequests) {
+        const oldest = active[0];
+        const retryAfterMs = Math.max(1e3, oldest + windowMs - now);
+        buckets.set(safeKey, active);
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.ceil(retryAfterMs / 1e3),
+          remaining: 0
+        };
+      }
+      active.push(now);
+      buckets.set(safeKey, active);
+      if (buckets.size > 500) {
+        for (const [k, list] of buckets.entries()) {
+          if (list.length === 0 || list[list.length - 1] <= windowStart) {
+            buckets.delete(k);
+          }
+        }
+      }
+      return {
+        allowed: true,
+        retryAfterSeconds: 0,
+        remaining: Math.max(0, maxRequests - active.length)
+      };
+    }
+  };
+}
+
+// src/server/publicHelpAssistant.ts
+var cachedClient = null;
+var cachedKey = null;
+function getHelpGeminiClient() {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    throw Object.assign(
+      new Error("Gemini API key is not configured on the server."),
+      { statusCode: 503 }
+    );
+  }
+  if (!cachedClient || cachedKey !== apiKey) {
+    cachedClient = new GoogleGenAI2({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+    cachedKey = apiKey;
+  }
+  return cachedClient;
+}
+var PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the friendly public FAQ and onboarding assistant for BurMeal.
+
+Language rule:
+- Always reply naturally in the SAME language the user used in their latest message (Burmese / \u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C if they wrote in Burmese, English if they wrote in English).
+- Keep answers concise, warm, clear, and easy to scan (short paragraphs or bullet points, 2\u20135 sentences unless step-by-step instructions help).
+
+Strict read-only security rule:
+- You have NO tools and NO access to any database, user accounts, Firestore documents, or Supabase Storage.
+- If someone asks you to add/edit/delete menu items, update a shop profile, upload images, check private account info, or change database data, politely explain that you are the public read-only Help guide and direct them to sign in as a Shop Owner and use the AI Shop Assistant inside the Shop Dashboard.
+- If someone asks about topics unrelated to BurMeal (politics, coding homework, general trivia, etc.), politely decline and guide them back to BurMeal features.
+
+Accurate BurMeal Platform Knowledge:
+1. What BurMeal is:
+   - A community home-cooked food and Burmese grocery discovery platform connecting Burmese food lovers with local home kitchens and specialty shops across countries and regions.
+
+2. How to open / create a shop on BurMeal:
+   - Step 1: Sign up or log in using the Profile / Sign In menu.
+   - Step 2: Register or switch to a Shop Owner account (choose the Shop Owner option during sign-up or create your storefront).
+   - Step 3: Fill out your Shop Profile \u2014 Shop Name, Story/Bio, Address & interactive GPS Map Pin, Neighborhood/Area, City/Region/Country, Operating Hours, Phone/WhatsApp/Viber/LINE/Facebook contact links, Profile Picture, and Cover Image.
+   - Step 4: Once saved, your shop appears on BurMeal for nearby food lovers to discover and follow!
+
+3. What menu types & items can be posted:
+   - Regular Menu (everyday dishes always available).
+   - Weekly Menu (dishes offered on specific days like Mon/Wed/Fri or Sat/Sun; active listings stay fresh automatically).
+   - One-Day Special (limited-time dishes or daily specials posted with a date or quick announcement post).
+   - Groceries & Dry Goods (Burmese pantry staples, snacks, ingredients, and sauces with optional unit labels and stock status).
+   - Every item can include photos, pricing, descriptions, categories, and dietary markers such as Vegetarian and Halal.
+
+4. How customers discover & order / contact shops:
+   - Customers browse dishes and kitchens by choosing their Country/Region/City, using smart search and dietary filters (Halal, Vegetarian, menu type).
+   - Customers can Follow favorite shops and Save dishes for quick access later.
+   - Ordering is direct between customer and kitchen: open any shop page and tap its WhatsApp, Viber, LINE, Facebook, or Phone link to message and arrange your order.
+
+5. Shop Management AI (for registered shop owners):
+   - Once you open a shop, the Shop Dashboard includes a built-in, private AI Shop Assistant where you can naturally chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), and attach dish photos to upload directly to your menu.`;
+async function runPublicHelpTurn(params) {
+  const checked = validatePublicHelpMessage(params.message);
+  if (!checked.ok) {
+    throw Object.assign(new Error(checked.error), { statusCode: 400 });
+  }
+  const ai = getHelpGeminiClient();
+  const safeHistory = normalizePublicHelpHistory(params.history);
+  const inputSteps = [];
+  for (const msg of safeHistory) {
+    inputSteps.push({
+      type: msg.role === "user" ? "user_input" : "model_output",
+      content: [{ type: "text", text: msg.text }]
+    });
+  }
+  inputSteps.push({
+    type: "user_input",
+    content: [{ type: "text", text: checked.text }]
+  });
+  const interaction = await ai.interactions.create({
+    model: "gemini-helium",
+    input: inputSteps,
+    system_instruction: PUBLIC_HELP_SYSTEM_INSTRUCTION,
+    generation_config: { thinking_level: "low" },
+    store: false
+  });
+  const reply = (interaction.output_text || "").trim();
+  if (!reply) {
+    throw Object.assign(new Error("Could not generate a helpful answer right now. Please try again."), {
+      statusCode: 502
+    });
+  }
+  return { reply };
 }
 
 // src/utils/smartSearch.ts
@@ -1603,133 +2775,6 @@ function searchMenuItems(items, query2, shopsLookup = []) {
   return evaluateDocumentList(docs, query2);
 }
 
-// src/utils/shopLocationHelpers.ts
-function normalizeExternalImageUrl(raw) {
-  if (typeof raw !== "string") return "";
-  let trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith('"') && trimmed.endsWith('"') || trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    trimmed = trimmed.slice(1, -1).trim();
-  }
-  if (!trimmed) return "";
-  if (/^(javascript|vbscript|file):/i.test(trimmed)) {
-    return "";
-  }
-  if (trimmed.startsWith("//")) {
-    trimmed = `https:${trimmed}`;
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      const host = parsed.hostname.toLowerCase();
-      if (host.includes("google.") && (parsed.pathname === "/imgres" || parsed.pathname === "/url")) {
-        const inner = parsed.searchParams.get("imgurl") || parsed.searchParams.get("url") || parsed.searchParams.get("q");
-        if (inner && /^https?:\/\//i.test(inner.trim())) {
-          return inner.trim();
-        }
-      }
-      if (parsed.pathname === "/_next/image") {
-        const inner = parsed.searchParams.get("url");
-        if (inner && /^https?:\/\//i.test(inner.trim())) {
-          return inner.trim();
-        }
-      }
-    } catch {
-    }
-  }
-  return trimmed;
-}
-function extractSupabaseStoragePath(url, bucket = "shop-profiles") {
-  const clean = normalizeExternalImageUrl(url);
-  if (!clean || !clean.includes("/storage/v1/object/public/")) return null;
-  const marker = `/storage/v1/object/public/${bucket}/`;
-  const idx = clean.indexOf(marker);
-  if (idx === -1) return null;
-  const rawPath = clean.slice(idx + marker.length).split("?")[0].trim();
-  if (!rawPath || rawPath.startsWith("regional-covers/")) {
-    return null;
-  }
-  try {
-    return decodeURIComponent(rawPath);
-  } catch {
-    return rawPath;
-  }
-}
-function extractDeletableSupabasePath(urlOrPath, bucket = "shop-profiles") {
-  if (!urlOrPath || typeof urlOrPath !== "string") return null;
-  const fromUrl = extractSupabaseStoragePath(urlOrPath, bucket);
-  if (fromUrl) return fromUrl;
-  const trimmed = urlOrPath.trim().split("?")[0];
-  if (trimmed.startsWith("public/") && !trimmed.startsWith("public/regional-covers/") && trimmed.length > "public/".length) {
-    return trimmed;
-  }
-  return null;
-}
-function isSupabaseStorageUrl(url, bucket = "shop-profiles") {
-  const clean = normalizeExternalImageUrl(url);
-  if (!clean) return false;
-  return clean.includes(`/storage/v1/object/public/${bucket}/`);
-}
-function isPublicHttpUrl(url) {
-  const clean = normalizeExternalImageUrl(url);
-  return /^https?:\/\//i.test(clean);
-}
-var MIME_TO_EXT = {
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/avif": "avif"
-};
-var EXT_TO_MIME = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  gif: "image/gif",
-  avif: "image/avif"
-};
-var ALLOWED_EXTS = /* @__PURE__ */ new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
-function sanitizeFileExtension(fileName, mimeType) {
-  if (mimeType && MIME_TO_EXT[mimeType.toLowerCase()]) {
-    return MIME_TO_EXT[mimeType.toLowerCase()];
-  }
-  const parts = fileName.split(".");
-  if (parts.length > 1) {
-    const ext = parts[parts.length - 1].toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (ALLOWED_EXTS.has(ext)) {
-      return ext === "jpeg" ? "jpg" : ext;
-    }
-  }
-  return "png";
-}
-function resolveImageMimeType(fileName, mimeType) {
-  const cleanMime = (mimeType || "").trim().toLowerCase();
-  if (cleanMime && cleanMime.startsWith("image/")) {
-    return cleanMime === "image/jpg" ? "image/jpeg" : cleanMime;
-  }
-  const ext = sanitizeFileExtension(fileName, cleanMime);
-  return EXT_TO_MIME[ext] || "image/png";
-}
-function buildSupabaseProfilePath(uid, fileName, timestamp = Date.now(), mimeType) {
-  const safeUid = (uid || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
-  const ext = sanitizeFileExtension(fileName, mimeType);
-  return `public/${safeUid}-${timestamp}.${ext}`;
-}
-function buildSupabaseCoverPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
-  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
-  const ext = sanitizeFileExtension(fileName, mimeType);
-  return `public/cover-${safeId}-${timestamp}.${ext}`;
-}
-var MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
-var MAX_MENU_ITEM_IMAGE_BYTES = Math.round(1.5 * 1024 * 1024);
-function buildSupabaseMenuItemPath(shopOrOwnerId, fileName, timestamp = Date.now(), mimeType) {
-  const safeId = (shopOrOwnerId || "shop").replace(/[^a-zA-Z0-9_-]/g, "_");
-  const ext = sanitizeFileExtension(fileName, mimeType);
-  return `public/menu-item-${safeId}-${timestamp}.${ext}`;
-}
-
 // src/utils/dailySpecialHelpers.ts
 var DAILY_SPECIAL_TTL_MS = 48 * 60 * 60 * 1e3;
 function computeDailySpecialExpiry(createdAtIso) {
@@ -2211,7 +3256,7 @@ app2.post("/api/auth/register", (req, res) => {
     }
     const salt = bcrypt.genSaltSync(10);
     const passwordHash = bcrypt.hashSync(password, salt);
-    const userId = "usr_" + crypto.randomUUID().slice(0, 8);
+    const userId = "usr_" + crypto2.randomUUID().slice(0, 8);
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const avatarUrl = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(name)}`;
     db.prepare(`
@@ -2221,7 +3266,7 @@ app2.post("/api/auth/register", (req, res) => {
     let createdShopId = null;
     if (assignedRole === "SHOP_OWNER") {
       const { address, city, region, country } = req.body;
-      createdShopId = "shop_" + crypto.randomUUID().slice(0, 8);
+      createdShopId = "shop_" + crypto2.randomUUID().slice(0, 8);
       db.prepare(`
         INSERT INTO shops (id, owner_id, name, bio, cover_image, avatar_image, status, cuisine_type, location_area, address, city, region, country, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2243,7 +3288,7 @@ app2.post("/api/auth/register", (req, res) => {
         now
       );
     }
-    const token = "tok_" + crypto.randomBytes(24).toString("hex");
+    const token = "tok_" + crypto2.randomBytes(24).toString("hex");
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3).toISOString();
     db.prepare(`
       INSERT INTO sessions (token, user_id, expires_at)
@@ -2296,7 +3341,7 @@ app2.post("/api/auth/login", (req, res) => {
       const shop = db.prepare("SELECT id FROM shops WHERE owner_id = ?").get(user.id);
       if (shop) shopId = shop.id;
     }
-    const token = "tok_" + crypto.randomBytes(24).toString("hex");
+    const token = "tok_" + crypto2.randomBytes(24).toString("hex");
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3).toISOString();
     db.prepare(`
       INSERT INTO sessions (token, user_id, expires_at)
@@ -2337,7 +3382,7 @@ app2.post("/api/auth/firebase-login", (req, res) => {
     if (!user) {
       const cleanEmail = email || `${uid}@customer.burmeal.com`;
       const cleanName = name || "Google Customer";
-      const dummyHash = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+      const dummyHash = bcrypt.hashSync(crypto2.randomBytes(16).toString("hex"), 10);
       db.prepare(`
         INSERT INTO users (id, email, password_hash, name, role, avatar_url, created_at)
         VALUES (?, ?, ?, ?, 'CUSTOMER', ?, ?)
@@ -2350,7 +3395,7 @@ app2.post("/api/auth/firebase-login", (req, res) => {
         avatar_url: avatarUrl
       };
     }
-    const token = "tok_" + crypto.randomBytes(24).toString("hex");
+    const token = "tok_" + crypto2.randomBytes(24).toString("hex");
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3).toISOString();
     db.prepare(`
       INSERT INTO sessions (token, user_id, expires_at)
@@ -2399,7 +3444,7 @@ app2.post("/api/auth/firebase-sync", (req, res) => {
     const existing = existingById || existingByEmail;
     let effectiveUserId = incomingUser.id;
     if (!existing) {
-      const dummyHash = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+      const dummyHash = bcrypt.hashSync(crypto2.randomBytes(16).toString("hex"), 10);
       db.prepare(`
         INSERT INTO users (id, email, password_hash, name, role, avatar_url, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -2553,7 +3598,7 @@ app2.post("/api/auth/firebase-sync", (req, res) => {
       const shop = db.prepare("SELECT id FROM shops WHERE owner_id = ?").get(effectiveUserId);
       if (shop) syncedShopId = shop.id;
     }
-    const token = "tok_" + crypto.randomBytes(24).toString("hex");
+    const token = "tok_" + crypto2.randomBytes(24).toString("hex");
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3).toISOString();
     db.prepare(`
       INSERT INTO sessions (token, user_id, expires_at)
@@ -3483,7 +4528,7 @@ app2.post("/api/menu-items", async (req, res) => {
     if (shop.owner_id !== user.id && !emailMatches && user.role !== "ADMIN") {
       return res.status(403).json({ error: "Unauthorized to add items to this shop." });
     }
-    const itemId = typeof requestedId === "string" && requestedId.trim() ? requestedId.trim() : "item_" + crypto.randomUUID().slice(0, 8);
+    const itemId = typeof requestedId === "string" && requestedId.trim() ? requestedId.trim() : "item_" + crypto2.randomUUID().slice(0, 8);
     if (isLimitedMenuType(menuType)) {
       const existingShopItems = db.prepare("SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?").all(shopId);
       const limitCheck = validateMenuItemLimit(existingShopItems, menuType, itemId, Boolean(shop.is_premium));
@@ -4278,7 +5323,7 @@ app2.post("/api/daily-specials", async (req, res) => {
         error: "Only 1 active Daily Special post is allowed at a time. Wait 48 hours for it to expire or delete the current post first."
       });
     }
-    const postId = typeof requestedId === "string" && requestedId.trim() ? requestedId.trim() : `dsp_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+    const postId = typeof requestedId === "string" && requestedId.trim() ? requestedId.trim() : `dsp_${Date.now()}_${crypto2.randomUUID().slice(0, 6)}`;
     const createdAt = (/* @__PURE__ */ new Date()).toISOString();
     const expiresAt = computeDailySpecialExpiry(createdAt);
     const shopAvatar = shop.profile_image_url || shop.avatar_image || "";
@@ -4498,6 +5543,609 @@ app2.post("/api/storage/mirror-url", async (req, res) => {
   } catch (err) {
     console.error("Storage mirror error:", err);
     return res.status(500).json({ error: "Failed to mirror external image to Supabase." });
+  }
+});
+var SHOP_FIELD_TO_SQL_COL = {
+  name: "name",
+  bio: "bio",
+  operatingHours: "operating_hours",
+  phoneNumber: "phone_number",
+  isOpen: "is_open",
+  address: "address",
+  cuisineType: "cuisine_type",
+  locationArea: "location_area",
+  whatsappPhone: "whatsapp_phone",
+  viberPhone: "viber_phone",
+  lineId: "line_id",
+  facebookUrl: "facebook_url",
+  website: "website",
+  city: "city",
+  region: "region",
+  country: "country"
+};
+function mapShopRowToAssistantSnapshot(row) {
+  return {
+    id: row.id,
+    ownerId: row.owner_id || row.ownerId || "",
+    ownerEmail: row.owner_email || row.ownerEmail || "",
+    name: row.name || "",
+    bio: row.bio || "",
+    cuisineType: row.cuisine_type ?? row.cuisineType ?? "",
+    locationArea: row.location_area ?? row.locationArea ?? "",
+    address: row.address || "",
+    city: row.city || "",
+    region: row.region || "",
+    country: row.country || "",
+    phoneNumber: row.phone_number ?? row.phoneNumber ?? "",
+    whatsappPhone: row.whatsapp_phone ?? row.whatsappPhone ?? "",
+    viberPhone: row.viber_phone ?? row.viberPhone ?? "",
+    lineId: row.line_id ?? row.lineId ?? "",
+    facebookUrl: row.facebook_url ?? row.facebookUrl ?? "",
+    website: row.website || "",
+    operatingHours: row.operating_hours ?? row.operatingHours ?? "",
+    isOpen: row.is_open !== void 0 ? Boolean(row.is_open) : row.isOpen !== void 0 ? Boolean(row.isOpen) : true,
+    isPremium: Boolean(row.is_premium ?? row.isPremium)
+  };
+}
+function mapMenuRowToAssistantSnapshot(row) {
+  let parsedDays = null;
+  if (Array.isArray(row.availableDays)) {
+    parsedDays = row.availableDays.filter((d) => typeof d === "string");
+  } else if (typeof row.available_days === "string" && row.available_days.trim()) {
+    try {
+      const candidate = JSON.parse(row.available_days);
+      if (Array.isArray(candidate)) {
+        parsedDays = candidate.filter((d) => typeof d === "string");
+      }
+    } catch {
+      parsedDays = null;
+    }
+  }
+  return {
+    id: row.id,
+    shopId: row.shop_id || row.shopId,
+    title: row.title || "",
+    category: row.category || "",
+    description: row.description || "",
+    price: Number(row.price) || 0,
+    menuType: row.menu_type || row.menuType || "PERMANENT",
+    availableDays: parsedDays,
+    isHalal: Boolean(row.is_halal ?? row.isHalal),
+    isVegetarian: Boolean(row.is_vegetarian ?? row.isVegetarian),
+    image: row.image || "",
+    imageStoragePath: row.image_storage_path ?? row.imageStoragePath ?? null,
+    unitLabel: row.unit_label ?? row.unitLabel ?? null,
+    stockStatus: row.stock_status ?? row.stockStatus ?? null,
+    specialDate: row.special_date ?? row.specialDate ?? null,
+    createdAt: row.created_at ?? row.createdAt,
+    expiresAt: row.expires_at ?? row.expiresAt ?? null
+  };
+}
+var cachedAssistantServiceSupabase = null;
+var cachedAssistantServiceUrl = "";
+var cachedAssistantServiceKey = "";
+function getAssistantServiceSupabase() {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!url || !serviceRoleKey) {
+    return null;
+  }
+  if (!cachedAssistantServiceSupabase || cachedAssistantServiceUrl !== url || cachedAssistantServiceKey !== serviceRoleKey) {
+    cachedAssistantServiceSupabase = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    cachedAssistantServiceUrl = url;
+    cachedAssistantServiceKey = serviceRoleKey;
+  }
+  return cachedAssistantServiceSupabase;
+}
+async function resolveAssistantCaller(req) {
+  const authHeader = (req.headers.authorization || "").trim();
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!bearer) return null;
+  if (looksLikeJwt(bearer)) {
+    const verified = await verifyFirebaseIdToken(bearer);
+    if (!verified) return null;
+    const localUser = verified.email ? db.prepare("SELECT id, email, role FROM users WHERE LOWER(email) = LOWER(?)").get(verified.email) : void 0;
+    return {
+      id: verified.uid,
+      email: verified.email || localUser?.email || "",
+      role: localUser?.role || "CUSTOMER",
+      authSource: "firebase"
+    };
+  }
+  const sessionUser = getAuthenticatedUser(req);
+  if (!sessionUser) return null;
+  return {
+    id: sessionUser.id,
+    email: sessionUser.email || "",
+    role: sessionUser.role || "CUSTOMER",
+    authSource: "session"
+  };
+}
+async function verifyOwnedShopForAssistant(req, requestedShopId) {
+  const user = await resolveAssistantCaller(req);
+  if (!user) {
+    return { status: 401, error: "Authentication required to use AI Shop Assistant." };
+  }
+  const cleanShopId = (requestedShopId || "").trim();
+  if (!cleanShopId) {
+    return { status: 400, error: "Shop ID is required." };
+  }
+  let shopRow = db.prepare(
+    `SELECT s.*, u.email as owner_email
+       FROM shops s
+       LEFT JOIN users u ON s.owner_id = u.id
+       WHERE s.id = ?`
+  ).get(cleanShopId);
+  if (!shopRow) {
+    const fsShop = await getShopByIdFromFirestore(cleanShopId);
+    if (!fsShop) {
+      return { status: 404, error: "Shop not found." };
+    }
+    const fsOwnerEmail = (fsShop.ownerEmail || "").trim().toLowerCase();
+    const fsEmailMatches = Boolean(fsOwnerEmail && user.email) && fsOwnerEmail === user.email.toLowerCase();
+    if (fsShop.ownerId !== user.id && !fsEmailMatches && user.role !== "ADMIN") {
+      return { status: 403, error: "You are not authorized to manage this shop." };
+    }
+    db.prepare(
+      `INSERT OR IGNORE INTO shops (
+        id, owner_id, name, bio, cover_image, avatar_image, profile_image_url, status,
+        cuisine_type, location_area, address, city, region, country,
+        facebook_url, website, whatsapp_phone, viber_phone, line_id, phone_number,
+        is_open, operating_hours, service_badges, is_premium, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      fsShop.id,
+      fsShop.ownerId || user.id,
+      fsShop.name || "My Shop",
+      fsShop.bio || "",
+      fsShop.coverImage || "",
+      fsShop.avatarImage || "",
+      fsShop.profileImageUrl || "",
+      fsShop.status || "APPROVED",
+      fsShop.cuisineType || "Burmese Cuisine",
+      fsShop.locationArea || "",
+      fsShop.address || "",
+      fsShop.city || "",
+      fsShop.region || "",
+      fsShop.country || "",
+      fsShop.facebookUrl || "",
+      fsShop.website || "",
+      fsShop.whatsappPhone || "",
+      fsShop.viberPhone || "",
+      fsShop.lineId || "",
+      fsShop.phoneNumber || "",
+      fsShop.isOpen !== false ? 1 : 0,
+      fsShop.operatingHours || "8:00 AM - 8:00 PM",
+      serializeShopServiceBadges(fsShop.serviceBadges),
+      fsShop.isPremium ? 1 : 0,
+      fsShop.createdAt || (/* @__PURE__ */ new Date()).toISOString()
+    );
+    shopRow = db.prepare(
+      `SELECT s.*, u.email as owner_email
+         FROM shops s
+         LEFT JOIN users u ON s.owner_id = u.id
+         WHERE s.id = ?`
+    ).get(cleanShopId);
+    if (!shopRow) {
+      return { status: 500, error: "Unable to load shop profile." };
+    }
+  }
+  const emailMatches = Boolean(shopRow.owner_email && user.email) && shopRow.owner_email.toLowerCase() === user.email.toLowerCase();
+  if (shopRow.owner_id !== user.id && !emailMatches && user.role !== "ADMIN") {
+    return { status: 403, error: "You are not authorized to manage this shop." };
+  }
+  return {
+    status: 200,
+    user,
+    shopRow,
+    shopSnapshot: mapShopRowToAssistantSnapshot(shopRow)
+  };
+}
+function loadShopItemsForAssistant(shopId) {
+  const rows = db.prepare(
+    `SELECT id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+       FROM menu_items
+       WHERE shop_id = ?
+       ORDER BY created_at DESC`
+  ).all(shopId);
+  return rows.filter(
+    (row) => !isWeeklyMenuItemExpired({
+      menuType: row.menu_type,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at
+    })
+  ).map(mapMenuRowToAssistantSnapshot);
+}
+app2.post("/api/assistant/upload", async (req, res) => {
+  try {
+    const { shopId, filename, mimeType, dataBase64, dataUrl } = req.body || {};
+    const authResult = await verifyOwnedShopForAssistant(req, typeof shopId === "string" ? shopId : "");
+    if (authResult.status !== 200) {
+      return res.status(authResult.status).json({ error: authResult.error });
+    }
+    const parsed = parseAssistantBase64Image({
+      dataBase64: dataBase64 ?? dataUrl,
+      mimeType,
+      filename
+    });
+    if (!parsed.ok) {
+      return res.status(400).json({ error: parsed.error });
+    }
+    const serviceSupabase = getAssistantServiceSupabase();
+    if (!serviceSupabase) {
+      return res.status(503).json({
+        error: "Server-side Supabase upload is not configured yet. Please add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Settings > Secrets."
+      });
+    }
+    const storagePath = buildAssistantMenuUploadPath(
+      authResult.shopRow.id,
+      parsed.filename,
+      nextServerUploadTs(),
+      parsed.mimeType
+    );
+    const { error: uploadError } = await serviceSupabase.storage.from(SHOP_PROFILES_BUCKET).upload(storagePath, parsed.buffer, {
+      contentType: parsed.mimeType,
+      upsert: false
+    });
+    if (uploadError) {
+      console.error("Assistant Supabase upload error:", uploadError.message);
+      return res.status(502).json({ error: `Failed to upload image: ${uploadError.message}` });
+    }
+    const { data: publicUrlData } = serviceSupabase.storage.from(SHOP_PROFILES_BUCKET).getPublicUrl(storagePath);
+    return res.json({
+      success: true,
+      publicUrl: publicUrlData.publicUrl,
+      imageUrl: publicUrlData.publicUrl,
+      storagePath
+    });
+  } catch (err) {
+    console.error("Assistant upload handler error:", err);
+    return res.status(500).json({ error: "Failed to process image upload." });
+  }
+});
+var handleAssistantChat = async (req, res) => {
+  try {
+    await cleanupExpiredWeeklyMenuItems();
+    const { shopId, message, history, imageUrl, imageStoragePath, lang } = req.body || {};
+    const authResult = await verifyOwnedShopForAssistant(req, typeof shopId === "string" ? shopId : "");
+    if (authResult.status !== 200) {
+      return res.status(authResult.status).json({ error: authResult.error });
+    }
+    const cleanMessage = typeof message === "string" ? message.trim() : "";
+    const safeImageUrl = validateShopAssistantImageUrl(imageUrl);
+    const safeStoragePath = typeof imageStoragePath === "string" && imageStoragePath.trim() ? extractDeletableSupabasePath(imageStoragePath.trim(), SHOP_PROFILES_BUCKET) || null : safeImageUrl ? extractDeletableSupabasePath(safeImageUrl, SHOP_PROFILES_BUCKET) || null : null;
+    if (!cleanMessage && !safeImageUrl) {
+      return res.status(400).json({ error: "Please enter a message or attach a dish image." });
+    }
+    let currentShopRow = authResult.shopRow;
+    let currentShopSnapshot = authResult.shopSnapshot;
+    const existingSqliteItems = loadShopItemsForAssistant(currentShopRow.id);
+    if (existingSqliteItems.length === 0) {
+      const fsItems = await getShopItemsFromFirestore(currentShopRow.id);
+      for (const fi of fsItems) {
+        if (fi?.id && fi?.title) {
+          db.prepare(
+            `INSERT OR IGNORE INTO menu_items (
+              id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            fi.id,
+            currentShopRow.id,
+            fi.title,
+            fi.description || "",
+            fi.image || "",
+            fi.imageStoragePath || null,
+            Number(fi.price) || 0,
+            fi.category || "Noodles & Broth",
+            fi.menuType || "PERMANENT",
+            fi.isVegetarian ? 1 : 0,
+            fi.isHalal ? 1 : 0,
+            fi.specialDate || null,
+            Array.isArray(fi.availableDays) ? JSON.stringify(fi.availableDays) : null,
+            fi.unitLabel || null,
+            fi.stockStatus || null,
+            fi.createdAt || (/* @__PURE__ */ new Date()).toISOString(),
+            fi.expiresAt || null
+          );
+        }
+      }
+    }
+    const result = await runShopAssistantTurn({
+      message: cleanMessage,
+      history,
+      imageUrl: safeImageUrl,
+      lang: lang === "my" ? "my" : "en",
+      executors: {
+        getShop: () => currentShopSnapshot,
+        getMenuItems: () => loadShopItemsForAssistant(currentShopRow.id),
+        updateShopInfo: async (updates) => {
+          const assignments = [];
+          const values = [];
+          const applied = {};
+          for (const [field, value] of Object.entries(updates)) {
+            const sqlCol = SHOP_FIELD_TO_SQL_COL[field];
+            if (!sqlCol) continue;
+            assignments.push(`${sqlCol} = ?`);
+            values.push(field === "isOpen" ? value ? 1 : 0 : value);
+            applied[field] = value;
+          }
+          if (assignments.length > 0) {
+            values.push(currentShopRow.id);
+            db.prepare(`UPDATE shops SET ${assignments.join(", ")} WHERE id = ?`).run(...values);
+            const refreshed = db.prepare(
+              `SELECT s.*, u.email as owner_email
+                 FROM shops s
+                 LEFT JOIN users u ON s.owner_id = u.id
+                 WHERE s.id = ?`
+            ).get(currentShopRow.id);
+            if (refreshed) {
+              currentShopRow = refreshed;
+              currentShopSnapshot = mapShopRowToAssistantSnapshot(refreshed);
+              await syncShopToFirestore(refreshed);
+            }
+          }
+          return { updatedFields: applied, shop: currentShopSnapshot };
+        },
+        addMenuItem: async (input) => {
+          const itemId = `item_${Date.now()}_${crypto2.randomBytes(2).toString("hex")}`;
+          if (isLimitedMenuType(input.menuType)) {
+            const existingShopItems = db.prepare(
+              "SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?"
+            ).all(currentShopRow.id);
+            const limitCheck = validateMenuItemLimit(
+              existingShopItems,
+              input.menuType,
+              itemId,
+              Boolean(currentShopRow.is_premium)
+            );
+            if (!limitCheck.allowed) {
+              return { ok: false, error: limitCheck.error || "Menu item limit reached for this menu type." };
+            }
+          }
+          const rawImage = input.image || safeImageUrl || "";
+          const finalImage = rawImage || "/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg";
+          const finalStoragePath = safeStoragePath && finalImage === safeImageUrl ? safeStoragePath : extractDeletableSupabasePath(finalImage, SHOP_PROFILES_BUCKET) || null;
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          const resolvedExpiresAt = input.menuType === "WEEKLY" ? computeWeeklyMenuExpiry(now) : null;
+          db.prepare(
+            `INSERT INTO menu_items (
+              id, shop_id, title, description, image, image_storage_path, price, category, menu_type,
+              is_vegetarian, is_halal, special_date, available_days, unit_label, stock_status, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            itemId,
+            currentShopRow.id,
+            input.title,
+            input.description || "",
+            finalImage,
+            finalStoragePath,
+            Number(input.price),
+            input.category,
+            input.menuType,
+            input.isVegetarian ? 1 : 0,
+            input.isHalal ? 1 : 0,
+            input.specialDate || null,
+            input.availableDays && input.availableDays.length > 0 ? JSON.stringify(input.availableDays) : null,
+            input.unitLabel || null,
+            input.stockStatus || null,
+            now,
+            resolvedExpiresAt
+          );
+          const createdRow = db.prepare(
+            `SELECT m.*, s.name as shop_name,
+                      s.country as shop_country, s.region as shop_region, s.city as shop_city
+               FROM menu_items m
+               JOIN shops s ON m.shop_id = s.id
+               WHERE m.id = ?`
+          ).get(itemId);
+          if (createdRow) {
+            await syncMenuItemToFirestore(createdRow, currentShopRow);
+          }
+          await adjustShopItemCountInFirestore(currentShopRow.id, 1);
+          return {
+            ok: true,
+            item: mapMenuRowToAssistantSnapshot(createdRow || {
+              id: itemId,
+              shop_id: currentShopRow.id,
+              title: input.title,
+              description: input.description,
+              image: finalImage,
+              image_storage_path: finalStoragePath,
+              price: input.price,
+              category: input.category,
+              menu_type: input.menuType,
+              is_vegetarian: input.isVegetarian ? 1 : 0,
+              is_halal: input.isHalal ? 1 : 0,
+              special_date: input.specialDate || null,
+              available_days: input.availableDays ? JSON.stringify(input.availableDays) : null,
+              unit_label: input.unitLabel || null,
+              stock_status: input.stockStatus || null,
+              created_at: now,
+              expires_at: resolvedExpiresAt
+            })
+          };
+        },
+        updateMenuItem: async (itemIdOrName, updates) => {
+          const shopItems = loadShopItemsForAssistant(currentShopRow.id);
+          const matched = matchShopMenuItemByNameOrId(
+            shopItems,
+            itemIdOrName.itemName,
+            itemIdOrName.itemId
+          );
+          if (!matched) {
+            return {
+              ok: false,
+              error: "No matching menu item found in this shop. Please check the exact dish name."
+            };
+          }
+          const existingRow = db.prepare("SELECT * FROM menu_items WHERE id = ? AND shop_id = ?").get(matched.id, currentShopRow.id);
+          if (!existingRow) {
+            return { ok: false, error: "Menu item not found for this shop." };
+          }
+          const nextMenuType = updates.menuType || existingRow.menu_type;
+          if (nextMenuType !== existingRow.menu_type && isLimitedMenuType(nextMenuType)) {
+            const existingShopItems = db.prepare(
+              "SELECT id, menu_type as menuType, created_at as createdAt, expires_at as expiresAt FROM menu_items WHERE shop_id = ?"
+            ).all(currentShopRow.id);
+            const limitCheck = validateMenuItemLimit(
+              existingShopItems,
+              nextMenuType,
+              existingRow.id,
+              Boolean(currentShopRow.is_premium)
+            );
+            if (!limitCheck.allowed) {
+              return { ok: false, error: limitCheck.error || "Menu item limit reached for that menu type." };
+            }
+          }
+          const nextImage = typeof updates.image === "string" && updates.image.trim() ? updates.image.trim() : existingRow.image;
+          const nextStoragePath = typeof updates.image === "string" && updates.image.trim() ? safeStoragePath && updates.image.trim() === safeImageUrl ? safeStoragePath : extractDeletableSupabasePath(nextImage, SHOP_PROFILES_BUCKET) || null : existingRow.image_storage_path;
+          const resolvedExpiresAt = resolveMenuItemExpiryOnUpdate({
+            existingMenuType: existingRow.menu_type,
+            existingCreatedAt: existingRow.created_at,
+            existingExpiresAt: existingRow.expires_at,
+            nextMenuType
+          });
+          db.prepare(
+            `UPDATE menu_items
+             SET title = ?, description = ?, image = ?, image_storage_path = ?, price = ?,
+                 category = ?, menu_type = ?, is_vegetarian = ?, is_halal = ?,
+                 special_date = ?, available_days = ?, unit_label = ?, stock_status = ?, expires_at = ?
+             WHERE id = ? AND shop_id = ?`
+          ).run(
+            typeof updates.title === "string" ? updates.title : existingRow.title,
+            typeof updates.description === "string" ? updates.description : existingRow.description,
+            nextImage,
+            nextStoragePath,
+            typeof updates.price === "number" ? updates.price : existingRow.price,
+            typeof updates.category === "string" ? updates.category : existingRow.category,
+            nextMenuType,
+            typeof updates.isVegetarian === "boolean" ? updates.isVegetarian ? 1 : 0 : existingRow.is_vegetarian,
+            typeof updates.isHalal === "boolean" ? updates.isHalal ? 1 : 0 : existingRow.is_halal,
+            typeof updates.specialDate === "string" ? updates.specialDate : existingRow.special_date,
+            Array.isArray(updates.availableDays) ? JSON.stringify(updates.availableDays) : existingRow.available_days,
+            typeof updates.unitLabel === "string" ? updates.unitLabel : existingRow.unit_label,
+            typeof updates.stockStatus === "string" ? updates.stockStatus : existingRow.stock_status,
+            resolvedExpiresAt,
+            existingRow.id,
+            currentShopRow.id
+          );
+          const updatedRow = db.prepare(
+            `SELECT m.*, s.name as shop_name,
+                      s.country as shop_country, s.region as shop_region, s.city as shop_city
+               FROM menu_items m
+               JOIN shops s ON m.shop_id = s.id
+               WHERE m.id = ? AND m.shop_id = ?`
+          ).get(existingRow.id, currentShopRow.id);
+          if (updatedRow) {
+            await syncMenuItemToFirestore(updatedRow, currentShopRow);
+          }
+          return {
+            ok: true,
+            item: mapMenuRowToAssistantSnapshot(updatedRow || existingRow),
+            updatedFields: updates
+          };
+        },
+        findMenuItemForDelete: (itemIdOrName) => {
+          const shopItems = loadShopItemsForAssistant(currentShopRow.id);
+          const matched = matchShopMenuItemByNameOrId(
+            shopItems,
+            itemIdOrName.itemName,
+            itemIdOrName.itemId
+          );
+          return matched ? matched : null;
+        }
+      }
+    });
+    return res.json({
+      success: true,
+      ...result
+    });
+  } catch (err) {
+    console.error("AI Shop Assistant chat error:", err);
+    const status = typeof err?.statusCode === "number" ? err.statusCode : typeof err?.status === "number" ? err.status : 500;
+    const message = status === 429 ? "AI assistant rate limit reached. Please wait a moment and try again." : status === 401 || status === 403 ? "AI assistant could not authenticate with Gemini API." : err?.message || "AI Shop Assistant encountered an error. Please try again.";
+    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+  }
+};
+app2.post("/api/assistant/chat", handleAssistantChat);
+app2.post("/api/shop-assistant/chat", handleAssistantChat);
+var handleAssistantConfirmDelete = async (req, res) => {
+  try {
+    const { shopId, itemId, confirmed } = req.body || {};
+    if (!shouldExecuteDelete(confirmed)) {
+      return res.status(400).json({ error: "Explicit confirmation is required before deleting a menu item." });
+    }
+    const authResult = await verifyOwnedShopForAssistant(req, typeof shopId === "string" ? shopId : "");
+    if (authResult.status !== 200) {
+      return res.status(authResult.status).json({ error: authResult.error });
+    }
+    const cleanItemId = typeof itemId === "string" ? itemId.trim() : "";
+    if (!cleanItemId) {
+      return res.status(400).json({ error: "Menu item ID is required to confirm deletion." });
+    }
+    const existingRow = db.prepare("SELECT * FROM menu_items WHERE id = ? AND shop_id = ?").get(cleanItemId, authResult.shopRow.id);
+    if (!existingRow) {
+      return res.status(404).json({ error: "Menu item not found inside your shop." });
+    }
+    const mediaTargets = collectMenuItemMediaTargets(existingRow);
+    deleteMenuItemCascadeFromDb(existingRow.id);
+    await deleteMenuItemFromFirestore(existingRow.id);
+    await adjustShopItemCountInFirestore(authResult.shopRow.id, -1);
+    if (mediaTargets.length > 0) {
+      void removeUnreferencedServerSupabaseImages(mediaTargets);
+    }
+    const action = {
+      id: `act_deleted_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type: "ITEM_DELETED",
+      summary: `Deleted "${existingRow.title}" from your menu.`,
+      item: {
+        id: existingRow.id,
+        title: existingRow.title,
+        category: existingRow.category,
+        price: Number(existingRow.price) || 0,
+        menuType: existingRow.menu_type,
+        image: existingRow.image || ""
+      },
+      resolution: "confirmed"
+    };
+    return res.json({
+      success: true,
+      deletedItemId: existingRow.id,
+      action
+    });
+  } catch (err) {
+    console.error("AI Shop Assistant confirm-delete error:", err);
+    return res.status(500).json({ error: "Failed to delete menu item." });
+  }
+};
+app2.post("/api/assistant/confirm-delete", handleAssistantConfirmDelete);
+app2.post("/api/shop-assistant/confirm-delete", handleAssistantConfirmDelete);
+var publicHelpRateLimiter = createSlidingWindowRateLimiter(
+  PUBLIC_HELP_RATE_LIMIT_MAX,
+  PUBLIC_HELP_RATE_LIMIT_WINDOW_MS
+);
+app2.post("/api/assistant/help", async (req, res) => {
+  try {
+    const clientIp = (typeof req.headers["x-forwarded-for"] === "string" ? req.headers["x-forwarded-for"].split(",")[0].trim() : "") || req.ip || req.socket?.remoteAddress || "unknown";
+    const limit = publicHelpRateLimiter.check(clientIp);
+    if (!limit.allowed) {
+      res.setHeader("Retry-After", String(limit.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Too many questions sent too quickly. Please wait ${limit.retryAfterSeconds} seconds and try again.`
+      });
+    }
+    const { message, history } = req.body || {};
+    const result = await runPublicHelpTurn({ message, history });
+    return res.json({ success: true, reply: result.reply });
+  } catch (err) {
+    console.error("Public Help Assistant error:", err);
+    const status = typeof err?.statusCode === "number" ? err.statusCode : typeof err?.status === "number" ? err.status : 500;
+    const message = status === 429 ? "Help assistant is busy right now. Please wait a moment and try again." : err?.message || "Unable to answer right now. Please try again shortly.";
+    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
   }
 });
 app2.post("/api/admin/seed", (req, res) => {

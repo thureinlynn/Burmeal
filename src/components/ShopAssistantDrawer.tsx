@@ -1,0 +1,950 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  ImagePlus,
+  Loader2,
+  RotateCcw,
+  Send,
+  Store,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import { Shop } from '../types';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { auth } from '../firebase';
+import { AnimatedBotButton } from './AnimatedBotButton';
+import { formatPrice } from '../utils/filter';
+import {
+  ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES,
+  AssistantActionCard,
+  AssistantHistoryMessage,
+  MAX_ASSISTANT_UPLOAD_BYTES,
+  SHOP_ASSISTANT_QUICK_PROMPTS,
+  formatShopChangeFieldLabel,
+} from '../utils/shopAssistantHelpers';
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  imageUrl?: string;
+  actions?: AssistantActionCard[];
+  isError?: boolean;
+  createdAt: string;
+}
+
+interface ShopAssistantDrawerProps {
+  shop: Shop;
+  onDataChanged: () => void;
+}
+
+function getStoredBearerToken(): string | null {
+  try {
+    return (
+      window.localStorage.getItem('burmeal_token') ||
+      window.localStorage.getItem('burmeal_auth_token') ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Could not read image file.'));
+    };
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatActionFieldValue(field: string, value: unknown, lang: 'en' | 'my'): string {
+  if (field === 'isOpen') {
+    if (lang === 'my') return value ? 'ဖွင့်ထားသည်' : 'ပိတ်ထားသည်';
+    return value ? 'Open' : 'Closed';
+  }
+  if (field === 'isHalal' || field === 'isVegetarian') {
+    if (lang === 'my') return value ? 'ပါဝင်သည်' : 'မပါဝင်ပါ';
+    return value ? 'Yes' : 'No';
+  }
+  if (Array.isArray(value)) {
+    return value.join(', ');
+  }
+  if (value === null || value === undefined) return '—';
+  return String(value);
+}
+
+function renderFormattedMessageText(text: string): React.ReactNode {
+  const segments = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+  return segments.map((seg, segIdx) => {
+    if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
+      return (
+        <strong key={segIdx} className="font-semibold">
+          {seg.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (seg.startsWith('*') && seg.endsWith('*') && seg.length > 2) {
+      return (
+        <em key={segIdx} className="italic">
+          {seg.slice(1, -1)}
+        </em>
+      );
+    }
+    return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
+  });
+}
+
+export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
+  shop,
+  onDataChanged,
+}) => {
+  const { lang } = useLanguage();
+  const { token: authToken, user, syncBackendSession } = useAuth();
+  const isBurmese = lang === 'my';
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
+
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [attachedImage, setAttachedImage] = useState<{
+    publicUrl: string;
+    storagePath: string;
+    fileName: string;
+  } | null>(null);
+  const [uploadError, setUploadError] = useState('');
+  const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [isOpen, messages, isSending]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
+
+  useEffect(() => {
+    // Reset conversation when switching active shop profile
+    setMessages([]);
+    setAttachedImage(null);
+    setUploadError('');
+    setInputText('');
+  }, [shop.id]);
+
+  const resolveBearerToken = async (): Promise<string | null> => {
+    // 1. Prefer authenticated Firebase Auth ID token for server-side verification
+    if (auth.currentUser) {
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        if (idToken) return idToken;
+      } catch {
+        // Fallback to session token below
+      }
+    }
+    const existing = authToken || getStoredBearerToken();
+    if (existing) return existing;
+    if (user) {
+      const synced = await syncBackendSession(user, shop).catch(() => null);
+      if (synced?.token) return synced.token;
+    }
+    return getStoredBearerToken();
+  };
+
+  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const mime = (file.type || '').toLowerCase();
+    if (!ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES.has(mime)) {
+      setUploadError(
+        isBurmese
+          ? 'JPEG, PNG, WebP သို့မဟုတ် GIF ပုံများသာ တင်နိုင်ပါသည်။'
+          : 'Please attach a JPEG, PNG, WebP, or GIF image.'
+      );
+      return;
+    }
+    if (file.size > MAX_ASSISTANT_UPLOAD_BYTES) {
+      setUploadError(
+        isBurmese
+          ? 'ဓာတ်ပုံအရွယ်အစား 5 MB အောက် ဖြစ်ရပါမည်။'
+          : 'Image must be 5 MB or smaller.'
+      );
+      return;
+    }
+
+    setUploadError('');
+    setIsUploadingImage(true);
+    try {
+      const bearer = await resolveBearerToken();
+      if (!bearer) {
+        throw new Error(
+          isBurmese
+            ? 'ဆိုင်ပိုင်ရှင် အကောင့်ဝင်ထားရန် လိုအပ်ပါသည်။'
+            : 'Please sign in again as the shop owner to upload images.'
+        );
+      }
+
+      const dataBase64 = await readFileAsDataUrl(file);
+      const res = await fetch('/api/assistant/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify({
+          shopId: shop.id,
+          filename: file.name,
+          mimeType: mime,
+          dataBase64,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.publicUrl) {
+        throw new Error(
+          data?.error ||
+            (isBurmese
+              ? 'ပုံတင်၍မရပါ။ နောက်တစ်ကြိမ် ထပ်စမ်းကြည့်ပါ။'
+              : 'Could not upload image to storage. Please try again.')
+        );
+      }
+
+      setAttachedImage({
+        publicUrl: data.publicUrl,
+        storagePath: data.storagePath || '',
+        fileName: file.name,
+      });
+    } catch (err: any) {
+      setUploadError(
+        err?.message ||
+          (isBurmese
+            ? 'ပုံတင်၍မရပါ။ နောက်တစ်ကြိမ် ထပ်စမ်းကြည့်ပါ။'
+            : 'Could not upload image to storage. Please try again.')
+      );
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const buildHistoryPayload = (currentMessages: ChatMessage[]): AssistantHistoryMessage[] => {
+    return currentMessages
+      .filter((m) => !m.isError)
+      .slice(-10)
+      .map((m) => ({
+        role: m.role,
+        text: m.text,
+        ...(m.imageUrl ? { imageUrl: m.imageUrl } : {}),
+      }));
+  };
+
+  const sendMessage = async (overrideText?: string) => {
+    if (isSending || isUploadingImage) return;
+    const textToSend = (overrideText ?? inputText).trim();
+    const imageToSend = attachedImage;
+
+    if (!textToSend && !imageToSend) return;
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      text:
+        textToSend ||
+        (isBurmese
+          ? 'ဒီဓာတ်ပုံကို မီနူးအသစ်အနေနဲ့ ထည့်ပေးပါ။'
+          : 'Please add this dish photo as a new menu item.'),
+      ...(imageToSend ? { imageUrl: imageToSend.publicUrl } : {}),
+      createdAt: new Date().toISOString(),
+    };
+
+    const historyPayload = buildHistoryPayload(messages);
+    setMessages((prev) => [...prev, userMsg]);
+    if (overrideText === undefined) setInputText('');
+    setAttachedImage(null);
+    setUploadError('');
+    setIsSending(true);
+
+    try {
+      let bearer = await resolveBearerToken();
+      if (!bearer) {
+        throw new Error(
+          isBurmese
+            ? 'ဆိုင်ပိုင်ရှင် အကောင့်ဝင်ထားရန် လိုအပ်ပါသည်။'
+            : 'Please sign in again as the shop owner to use the assistant.'
+        );
+      }
+
+      const executeRequest = (tokenValue: string) =>
+        fetch('/api/assistant/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenValue}`,
+          },
+          body: JSON.stringify({
+            shopId: shop.id,
+            message: userMsg.text,
+            history: historyPayload,
+            imageUrl: imageToSend?.publicUrl,
+            imageStoragePath: imageToSend?.storagePath,
+            lang: isBurmese ? 'my' : 'en',
+          }),
+        });
+
+      let res = await executeRequest(bearer);
+      if (res.status === 401 && user) {
+        const synced = await syncBackendSession(user, shop).catch(() => null);
+        if (synced?.token) {
+          bearer = synced.token;
+          res = await executeRequest(bearer);
+        }
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data?.error ||
+            (isBurmese
+              ? 'AI အကူအညီစနစ်မှ ပြန်ဖြေ၍မရပါ။'
+              : 'The AI Shop Assistant could not complete that request.')
+        );
+      }
+
+      const assistantMsg: ChatMessage = {
+        id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'assistant',
+        text: data.reply || '',
+        actions: Array.isArray(data.actions) ? data.actions : [],
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+
+      if (data.didMutateShop || data.didMutateMenu) {
+        onDataChanged();
+      }
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          role: 'assistant',
+          text:
+            err?.message ||
+            (isBurmese
+              ? 'တစ်ခုခုမှားယွင်းသွားပါသည်။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။'
+              : 'Something went wrong. Please try again in a moment.'),
+          isError: true,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const updateActionResolution = (
+    messageId: string,
+    actionId: string,
+    resolution: 'confirmed' | 'cancelled',
+    replacement?: AssistantActionCard
+  ) => {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.actions) return m;
+        return {
+          ...m,
+          actions: m.actions.map((act) => {
+            if (act.id !== actionId) return act;
+            if (replacement) return replacement;
+            return { ...act, resolution };
+          }),
+        };
+      })
+    );
+  };
+
+  const handleConfirmDelete = async (messageId: string, action: AssistantActionCard) => {
+    if (!action.item?.id || confirmingActionId) return;
+    setConfirmingActionId(action.id);
+
+    try {
+      const bearer = await resolveBearerToken();
+      if (!bearer) {
+        throw new Error(
+          isBurmese
+            ? 'ဆိုင်ပိုင်ရှင် အကောင့်ဝင်ထားရန် လိုအပ်ပါသည်။'
+            : 'Please sign in again to confirm deletion.'
+        );
+      }
+      const res = await fetch('/api/assistant/confirm-delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify({
+          shopId: shop.id,
+          itemId: action.item.id,
+          confirmed: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data?.error ||
+            (isBurmese ? 'မီနူးဖျက်၍မရပါ။' : 'Failed to delete menu item.')
+        );
+      }
+
+      updateActionResolution(messageId, action.id, 'confirmed', data.action);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `del_ok_${Date.now()}`,
+          role: 'assistant',
+          text: isBurmese
+            ? `"${action.item?.title || ''}" ကို မီနူးစာရင်းမှ အောင်မြင်စွာ ဖျက်လိုက်ပါပြီ။`
+            : `Deleted "${action.item?.title || ''}" from your menu.`,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      onDataChanged();
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `del_err_${Date.now()}`,
+          role: 'assistant',
+          text: err?.message || (isBurmese ? 'မီနူးဖျက်၍မရပါ။' : 'Could not delete menu item.'),
+          isError: true,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setConfirmingActionId(null);
+    }
+  };
+
+  const handleCancelDelete = (messageId: string, action: AssistantActionCard) => {
+    updateActionResolution(messageId, action.id, 'cancelled');
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `del_cancel_${Date.now()}`,
+        role: 'assistant',
+        text: isBurmese
+          ? `"${action.item?.title || ''}" ကို မဖျက်ဘဲ ဆက်ထားလိုက်ပါပြီ။`
+          : `Cancelled — "${action.item?.title || ''}" was kept on your menu.`,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+  };
+
+  const renderActionCard = (messageId: string, action: AssistantActionCard) => {
+    if (action.type === 'SHOP_UPDATED') {
+      const entries = Object.entries(action.shopChanges || {});
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-shop-updated"
+          className="mt-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/90 dark:bg-emerald-950/40 p-3 text-xs"
+        >
+          <div className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300 mb-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <Store className="w-3.5 h-3.5 shrink-0" />
+            <span>{isBurmese ? 'ဆိုင်အချက်အလက် ပြင်ဆင်ပြီး' : 'Shop Profile Updated'}</span>
+          </div>
+          <dl className="space-y-1 text-stone-700 dark:text-stone-200">
+            {entries.map(([field, val]) => (
+              <div key={field} className="flex items-start justify-between gap-3">
+                <dt className="text-stone-500 dark:text-stone-400 shrink-0">
+                  {formatShopChangeFieldLabel(field, isBurmese ? 'my' : 'en')}
+                </dt>
+                <dd className="font-medium text-right break-words">
+                  {formatActionFieldValue(field, val, isBurmese ? 'my' : 'en')}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      );
+    }
+
+    if (action.type === 'ITEM_ADDED' && action.item) {
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-item-added"
+          className="mt-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/90 dark:bg-emerald-950/40 p-3 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300 mb-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
+            <span>{isBurmese ? 'မီနူးအသစ် ထည့်သွင်းပြီး' : 'Menu Item Added'}</span>
+          </div>
+          <div className="flex gap-2.5 items-start">
+            {action.item.image && (
+              <img
+                src={action.item.image}
+                alt={action.item.title}
+                className="w-14 h-14 rounded-xl object-cover shrink-0 border border-emerald-200 dark:border-emerald-800"
+              />
+            )}
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                {action.item.title}
+              </div>
+              <div className="text-[#7A1A21] dark:text-rose-300 font-semibold">
+                {typeof action.item.price === 'number'
+                  ? formatPrice(action.item.price, shop.country)
+                  : action.item.price}
+              </div>
+              <div className="text-[11px] text-stone-600 dark:text-stone-300">
+                {[action.item.menuType, action.item.category].filter(Boolean).join(' • ')}
+              </div>
+              {(action.item.isHalal || action.item.isVegetarian || action.item.availableDays?.length) && (
+                <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] font-medium text-stone-600 dark:text-stone-300">
+                  {action.item.isHalal && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-stone-800 border border-stone-200 dark:border-stone-700">
+                      Halal
+                    </span>
+                  )}
+                  {action.item.isVegetarian && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-stone-800 border border-stone-200 dark:border-stone-700">
+                      Veg
+                    </span>
+                  )}
+                  {action.item.availableDays?.length ? (
+                    <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-stone-800 border border-stone-200 dark:border-stone-700">
+                      {action.item.availableDays.join(', ')}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (action.type === 'ITEM_UPDATED' && action.item) {
+      const updatedEntries = Object.entries(action.updatedFields || {});
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-item-updated"
+          className="mt-2 rounded-2xl border border-[#7A1A21]/25 dark:border-rose-900/70 bg-[#7A1A21]/5 dark:bg-rose-950/35 p-3 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-[#7A1A21] dark:text-rose-300 mb-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{isBurmese ? 'မီနူး ပြင်ဆင်ပြီး' : 'Menu Item Updated'}</span>
+          </div>
+          <div className="font-semibold text-stone-900 dark:text-stone-100 mb-1.5">
+            {action.item.title}
+          </div>
+          {updatedEntries.length > 0 && (
+            <dl className="space-y-1 text-stone-700 dark:text-stone-200">
+              {updatedEntries.map(([field, val]) => (
+                <div key={field} className="flex items-start justify-between gap-3">
+                  <dt className="text-stone-500 dark:text-stone-400 shrink-0">
+                    {formatShopChangeFieldLabel(field, isBurmese ? 'my' : 'en')}
+                  </dt>
+                  <dd className="font-medium text-right break-words">
+                    {field === 'price' && typeof val === 'number'
+                      ? formatPrice(val, shop.country)
+                      : field === 'image'
+                      ? isBurmese
+                        ? 'ဓာတ်ပုံအသစ်'
+                        : 'Updated photo'
+                      : formatActionFieldValue(field, val, isBurmese ? 'my' : 'en')}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      );
+    }
+
+    if (action.type === 'ITEM_DELETED' && action.item) {
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-item-deleted"
+          className="mt-2 rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/90 dark:bg-rose-950/40 p-3 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
+            <Trash2 className="w-4 h-4 shrink-0" />
+            <span>
+              {isBurmese ? `"${action.item.title}" ဖျက်ပြီးပါပြီ` : `Deleted "${action.item.title}"`}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    if (action.type === 'CONFIRM_DELETE_REQUIRED' && action.item) {
+      const isPending = action.resolution === 'pending';
+      const isBusy = confirmingActionId === action.id;
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-confirm-delete"
+          className="mt-2 rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/45 p-3 text-xs space-y-2.5"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-rose-800 dark:text-rose-300">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{isBurmese ? 'ဖျက်ရန် အတည်ပြုပါ' : 'Confirm Deletion'}</span>
+          </div>
+          <div className="flex gap-2.5 items-center">
+            {action.item.image && (
+              <img
+                src={action.item.image}
+                alt={action.item.title}
+                className="w-12 h-12 rounded-xl object-cover shrink-0 border border-rose-200 dark:border-rose-800"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                {action.item.title}
+              </div>
+              <div className="text-[11px] text-stone-600 dark:text-stone-300">
+                {[
+                  action.item.menuType,
+                  typeof action.item.price === 'number'
+                    ? formatPrice(action.item.price, shop.country)
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </div>
+            </div>
+          </div>
+
+          {isPending ? (
+            <div className="flex items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                data-testid="assistant-confirm-delete-btn"
+                disabled={isBusy}
+                onClick={() => handleConfirmDelete(messageId, action)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isBurmese ? 'ဖျက်မည်' : 'Confirm Delete'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="assistant-cancel-delete-btn"
+                disabled={isBusy}
+                onClick={() => handleCancelDelete(messageId, action)}
+                className="px-3 py-2 rounded-xl bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 font-semibold hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors cursor-pointer"
+              >
+                {isBurmese ? 'မဖျက်တော့ပါ' : 'Cancel'}
+              </button>
+            </div>
+          ) : (
+            <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+              {action.resolution === 'cancelled'
+                ? isBurmese
+                  ? 'ဖျက်ခြင်းကို ပယ်ဖျက်လိုက်ပါပြီ'
+                  : 'Cancelled — item kept'
+                : isBurmese
+                ? 'ဖျက်ပြီးပါပြီ'
+                : 'Confirmed & deleted'}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <>
+      {/* Live Animated Mascot AI Assistant Trigger Button */}
+      {!isOpen && (
+        <AnimatedBotButton
+          variant="shop"
+          testId="open-shop-assistant-btn"
+          label={isBurmese ? 'AI အကူအညီ' : 'AI Assistant'}
+          ariaLabel={isBurmese ? 'AI ဆိုင်အကူအညီ ဖွင့်မည်' : 'Open AI Shop Assistant'}
+          onClick={() => {
+            setIsOpen(true);
+            setTimeout(() => textareaRef.current?.focus(), 120);
+          }}
+        />
+      )}
+
+      {/* Floating Drawer / Panel */}
+      {isOpen && (
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label={isBurmese ? 'AI ဆိုင်စီမံခန့်ခွဲရေး အကူအညီ' : 'AI Shop Assistant'}
+          data-testid="shop-assistant-drawer"
+          className="fixed bottom-0 right-0 md:bottom-6 md:right-6 z-50 w-full md:w-[410px] h-[82vh] md:h-[620px] max-h-[calc(100dvh-1rem)] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-t-3xl md:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+        >
+          {/* Header */}
+          <div className="px-4 py-3.5 bg-[#7A1A21] text-white flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                <Bot className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold leading-tight truncate">
+                  {isBurmese ? 'AI ဆိုင်အကူအညီ' : 'AI Shop Assistant'}
+                </div>
+                <div className="text-[11px] text-rose-100 truncate">
+                  {shop.name} · EN / မြန်မာ
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  title={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
+                  onClick={() => {
+                    setMessages([]);
+                    setAttachedImage(null);
+                    setUploadError('');
+                  }}
+                  className="p-1.5 rounded-xl hover:bg-white/20 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="close-shop-assistant-btn"
+                aria-label={isBurmese ? 'ပိတ်မည်' : 'Close assistant'}
+                onClick={() => setIsOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Message List */}
+          <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3 bg-stone-50 dark:bg-stone-950/50">
+            {messages.length === 0 ? (
+              <div className="space-y-4 py-2">
+                <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-4 space-y-1.5">
+                  <div className="text-sm font-bold text-stone-900 dark:text-stone-100">
+                    {isBurmese
+                      ? `မင်္ဂလာပါ ${shop.name}!`
+                      : `Hi ${shop.name}!`}
+                  </div>
+                  <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">
+                    {isBurmese
+                      ? 'မြန်မာလိုဖြစ်စေ၊ အင်္ဂလိပ်လိုဖြစ်စေ ဆိုင်ဖွင့်ချိန်၊ ဆိုင်အချက်အလက်နဲ့ မီနူးအသစ်ထည့်ခြင်း/ပြင်ခြင်း/ဖျက်ခြင်းများကို ပြောပြီး စီမံနိုင်ပါတယ်။ ဓာတ်ပုံပါ ပူးတွဲပို့နိုင်ပါတယ်။'
+                      : 'Manage your shop profile and menu items naturally in English or Burmese. You can also attach a dish photo to upload it directly to your menu.'}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 px-1">
+                    {isBurmese ? 'ဥပမာ စာသားများ' : 'Quick examples'}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {SHOP_ASSISTANT_QUICK_PROMPTS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`assistant-quick-${item.id}`}
+                        onClick={() => sendMessage(item.prompt)}
+                        className="text-left px-3.5 py-2.5 rounded-2xl bg-white dark:bg-stone-900 hover:bg-[#7A1A21]/5 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/40 dark:hover:border-rose-700 transition-colors cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+                          {item.label}
+                        </div>
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                          {item.prompt}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              messages.map((msg) => {
+                const isUser = msg.role === 'user';
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                  >
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
+                        isUser
+                          ? 'bg-[#7A1A21] text-white rounded-br-sm'
+                          : msg.isError
+                          ? 'bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-bl-sm'
+                          : 'bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-stone-800 dark:text-stone-100 rounded-bl-sm shadow-xs'
+                      }`}
+                    >
+                      {msg.imageUrl && (
+                        <img
+                          src={msg.imageUrl}
+                          alt="Uploaded dish"
+                          className="w-full max-w-[200px] h-28 object-cover rounded-xl mb-2 border border-white/25"
+                        />
+                      )}
+                      {renderFormattedMessageText(msg.text)}
+                    </div>
+                    {msg.actions && msg.actions.length > 0 && (
+                      <div className="w-full max-w-[92%]">
+                        {msg.actions.map((action) => renderActionCard(msg.id, action))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+
+            {isSending && (
+              <div className="flex items-start" data-testid="assistant-typing-indicator">
+                <div className="rounded-2xl rounded-bl-sm bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-3.5 py-2.5 inline-flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7A1A21] dark:text-rose-400" />
+                  <span>{isBurmese ? 'ဆောင်ရွက်နေပါသည်...' : 'Working on it...'}</span>
+                </div>
+              </div>
+            )}
+
+            <div ref={scrollEndRef} />
+          </div>
+
+          {/* Composer */}
+          <div className="px-3 py-3 bg-white dark:bg-stone-900 border-t border-stone-200 dark:border-stone-800 shrink-0 space-y-2">
+            {(attachedImage || isUploadingImage || uploadError) && (
+              <div className="flex items-center gap-2 px-2">
+                {isUploadingImage && (
+                  <div className="inline-flex items-center gap-2 text-xs text-[#7A1A21] dark:text-rose-300 bg-[#7A1A21]/8 dark:bg-rose-950/40 border border-[#7A1A21]/20 dark:border-rose-800 rounded-xl px-2.5 py-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{isBurmese ? 'ဓာတ်ပုံတင်နေပါသည်...' : 'Uploading photo...'}</span>
+                  </div>
+                )}
+                {attachedImage && !isUploadingImage && (
+                  <div
+                    data-testid="assistant-attached-image-preview"
+                    className="flex items-center gap-2 bg-stone-100 dark:bg-stone-800 rounded-xl p-1.5 pr-2 border border-stone-200 dark:border-stone-700 max-w-full"
+                  >
+                    <img
+                      src={attachedImage.publicUrl}
+                      alt={attachedImage.fileName}
+                      className="w-9 h-9 rounded-lg object-cover shrink-0"
+                    />
+                    <span className="text-[11px] font-medium text-stone-700 dark:text-stone-200 truncate max-w-[180px]">
+                      {attachedImage.fileName}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Remove attached photo"
+                      onClick={() => setAttachedImage(null)}
+                      className="p-0.5 rounded-lg text-stone-500 hover:text-stone-800 dark:hover:text-stone-100 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+                {uploadError && (
+                  <span className="text-[11px] text-rose-600 dark:text-rose-400">{uploadError}</span>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                data-testid="assistant-image-input"
+                className="hidden"
+                onChange={handleImagePick}
+              />
+              <button
+                type="button"
+                title={isBurmese ? 'ဓာတ်ပုံ ပူးတွဲတင်ရန်' : 'Attach dish image'}
+                aria-label={isBurmese ? 'ဓာတ်ပုံ ပူးတွဲတင်ရန်' : 'Attach dish image'}
+                disabled={isUploadingImage || isSending}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-10 h-10 rounded-2xl bg-stone-100 dark:bg-stone-800 hover:bg-[#7A1A21]/10 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:text-[#7A1A21] dark:hover:text-rose-300 flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isUploadingImage ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#7A1A21] dark:text-rose-400" />
+                ) : (
+                  <ImagePlus className="w-4 h-4" />
+                )}
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                data-testid="assistant-message-input"
+                rows={1}
+                value={inputText}
+                disabled={isSending}
+                onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendMessage();
+                  }
+                }}
+                placeholder={
+                  isBurmese
+                    ? 'မြန်မာလို သို့မဟုတ် အင်္ဂလိပ်လို ရိုက်ထည့်ပါ...'
+                    : 'Ask in English or Burmese...'
+                }
+                className="flex-1 resize-none max-h-24 text-xs sm:text-sm px-3.5 py-2.5 rounded-2xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-[#7A1A21]"
+              />
+
+              <button
+                type="button"
+                data-testid="assistant-send-btn"
+                aria-label={isBurmese ? 'ပို့မည်' : 'Send message'}
+                disabled={isSending || isUploadingImage || (!inputText.trim() && !attachedImage)}
+                onClick={() => void sendMessage()}
+                className="w-10 h-10 rounded-2xl bg-[#7A1A21] hover:bg-[#5F1319] text-white flex items-center justify-center shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {isSending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

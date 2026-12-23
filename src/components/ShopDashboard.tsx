@@ -69,6 +69,7 @@ import {
 import { BADGE_ACCENT_MAP, ShopServiceBadgeIcon } from './ShopServiceBadgeIcon';
 import { DailySpecialFeedCard } from './DailySpecialFeedCard';
 import { ScrollLoadMoreSentinel } from './ScrollLoadMoreSentinel';
+import { ShopAssistantDrawer } from './ShopAssistantDrawer';
 import { PAGE_LIMITS } from '../utils/paginationHelpers';
 import { useInfiniteScrollLimit } from '../hooks/useInfiniteScrollLimit';
 import {
@@ -4566,6 +4567,8 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
           </div>
         );
       })()}
+
+      <ShopAssistantDrawer shop={shop} onDataChanged={onRefresh} />
     </div>
   );
 };

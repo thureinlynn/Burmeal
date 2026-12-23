@@ -11,6 +11,7 @@ import {
   collection,
   query,
   where,
+  increment,
 } from 'firebase/firestore';
 import { firebaseConfig } from '../firebaseConfig';
 import { normalizeShopServiceBadges } from '../utils/shopServiceBadges';
@@ -549,3 +550,61 @@ export async function syncSavedItemToFirestore(
     }
   }
 }
+
+export async function adjustShopItemCountInFirestore(shopId: string, delta: number): Promise<void> {
+  const cleanShopId = (shopId || '').trim();
+  if (!cleanShopId || !Number.isFinite(delta) || delta === 0) return;
+  try {
+    const ref = doc(serverDb, 'shops', cleanShopId);
+    if (delta > 0) {
+      await setDoc(ref, { itemCount: increment(Math.floor(delta)) }, { merge: true });
+    } else {
+      const snap = await getDoc(ref).catch(() => null);
+      const currentCount =
+        snap?.exists() && typeof snap.data()?.itemCount === 'number'
+          ? Math.max(0, Math.floor(snap.data()!.itemCount))
+          : 0;
+      const nextCount = Math.max(0, currentCount + Math.floor(delta));
+      await setDoc(ref, { itemCount: nextCount }, { merge: true });
+    }
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn('adjustShopItemCountInFirestore error:', err);
+    }
+  }
+}
+
+export async function getShopByIdFromFirestore(shopId: string): Promise<any | null> {
+  const cleanShopId = (shopId || '').trim();
+  if (!cleanShopId) return null;
+  try {
+    const snap = await getDoc(doc(serverDb, 'shops', cleanShopId));
+    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn('getShopByIdFromFirestore error:', err);
+    }
+    return null;
+  }
+}
+
+export async function getShopItemsFromFirestore(shopId: string): Promise<any[]> {
+  const cleanShopId = (shopId || '').trim();
+  if (!cleanShopId) return [];
+  try {
+    const [primarySnap, legacySnap] = await Promise.all([
+      getDocs(query(collection(serverDb, 'menu_items'), where('shopId', '==', cleanShopId))).catch(() => null),
+      getDocs(query(collection(serverDb, 'items'), where('shopId', '==', cleanShopId))).catch(() => null),
+    ]);
+    const merged = new Map<string, any>();
+    legacySnap?.forEach((d) => merged.set(d.id, { id: d.id, ...d.data() }));
+    primarySnap?.forEach((d) => merged.set(d.id, { id: d.id, ...d.data() }));
+    return Array.from(merged.values());
+  } catch (err) {
+    if (!isFirestorePermissionError(err)) {
+      console.warn('getShopItemsFromFirestore error:', err);
+    }
+    return [];
+  }
+}
+
