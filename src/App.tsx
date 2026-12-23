@@ -15,6 +15,7 @@ import {
 import {
   buildItemViewAnalyticsParams,
   buildPageViewAnalyticsParams,
+  createPageViewFingerprint,
   shouldEnableFirebaseAnalytics,
 } from './utils/analyticsHelpers';
 import { buildMenuFetchScopeKey, buildShopFetchScopeKey } from './utils/performanceHelpers';
@@ -237,18 +238,21 @@ export default function App() {
     void setFirebaseAnalyticsUser(user?.id || null);
   }, [user?.id]);
 
+  const lastPageViewFingerprintRef = useRef<string>('');
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    void trackFirebaseAnalyticsEvent(
-      'page_view',
-      buildPageViewAnalyticsParams({
-        tab: currentTab,
-        country: selectedCountry,
-        region: selectedRegionName,
-        pagePath: window.location.pathname,
-        pageLocation: window.location.href,
-      })
-    );
+    const params = buildPageViewAnalyticsParams({
+      tab: currentTab,
+      country: selectedCountry,
+      region: selectedRegionName,
+      pagePath: window.location.pathname,
+      pageLocation: window.location.href,
+    });
+    const fingerprint = createPageViewFingerprint(params);
+    if (lastPageViewFingerprintRef.current === fingerprint) return;
+    lastPageViewFingerprintRef.current = fingerprint;
+    void trackFirebaseAnalyticsEvent('page_view', params);
   }, [currentTab, selectedCountry, selectedRegionName]);
 
   useEffect(() => {

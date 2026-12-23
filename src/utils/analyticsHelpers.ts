@@ -23,6 +23,44 @@ export function shouldEnableFirebaseAnalytics(
   return consent?.analytics !== false;
 }
 
+export function getGaDisableKey(measurementId: string): string {
+  return `ga-disable-${measurementId.trim()}`;
+}
+
+export function buildAnalyticsConsentState(enabled: boolean): {
+  analytics_storage: 'granted' | 'denied';
+  ad_storage: 'denied';
+  ad_user_data: 'denied';
+  ad_personalization: 'denied';
+} {
+  return {
+    analytics_storage: enabled ? 'granted' : 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+  };
+}
+
+export function buildGtagEventParams(
+  measurementId: string,
+  eventParams?: Record<string, unknown>
+): Record<string, unknown> {
+  return {
+    ...(eventParams || {}),
+    send_to: measurementId,
+    transport_type: 'beacon',
+  };
+}
+
+export function createPageViewFingerprint(params: Record<string, string>): string {
+  return [
+    params.screen_name || '',
+    params.page_path || '',
+    params.region_country || '',
+    params.region_name || '',
+  ].join('|');
+}
+
 export function buildPageViewAnalyticsParams(context: AnalyticsTabContext): Record<string, string> {
   const safeTab = (context.tab || 'feed').trim().slice(0, 80);
   const params: Record<string, string> = {
@@ -64,3 +102,4 @@ export function buildItemViewAnalyticsParams(item: AnalyticsItemInput): Record<s
     ],
   };
 }
+

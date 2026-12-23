@@ -118,7 +118,42 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin>
+    <link rel="preconnect" href="https://www.google-analytics.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Google Analytics 4 (gtag.js) - Shared with Firebase Analytics via l=dataLayer -->
+    <script>
+      (function () {
+        var measurementId = 'G-K4824DNVJV';
+        var analyticsEnabled = true;
+        try {
+          var raw = window.localStorage.getItem('burmeal_cookie_consent');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && parsed.analytics === false) {
+              analyticsEnabled = false;
+            }
+          }
+        } catch (e) {
+          // Restricted storage / private browsing: keep analytics enabled unless explicitly opted out
+        }
+        window['ga-disable-' + measurementId] = !analyticsEnabled;
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
+        window.gtag('consent', 'default', {
+          analytics_storage: analyticsEnabled ? 'granted' : 'denied',
+          ad_storage: 'denied',
+          ad_user_data: 'denied',
+          ad_personalization: 'denied',
+        });
+        window.gtag('js', new Date());
+        window.gtag('config', measurementId, {
+          send_page_view: false,
+          transport_type: 'beacon',
+        });
+      })();
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?l=dataLayer&id=G-K4824DNVJV"></script>
   </head>
   <body class="bg-[#FCFCFB] dark:bg-stone-950 text-stone-900 dark:text-stone-100 antialiased selection:bg-amber-100 selection:text-amber-900 dark:selection:bg-amber-900/50 dark:selection:text-amber-100">
     <div id="root"></div>

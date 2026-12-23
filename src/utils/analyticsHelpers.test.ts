@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAnalyticsConsentState,
+  buildGtagEventParams,
   buildItemViewAnalyticsParams,
   buildPageViewAnalyticsParams,
+  createPageViewFingerprint,
+  getGaDisableKey,
   shouldEnableFirebaseAnalytics,
 } from './analyticsHelpers';
 
@@ -31,6 +35,67 @@ test('shouldEnableFirebaseAnalytics defaults to enabled before explicit opt-out 
     }),
     false
   );
+});
+
+test('getGaDisableKey and buildAnalyticsConsentState match GA4 consent mode expectations', () => {
+  assert.equal(getGaDisableKey(' G-K4824DNVJV '), 'ga-disable-G-K4824DNVJV');
+  assert.deepEqual(buildAnalyticsConsentState(true), {
+    analytics_storage: 'granted',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+  });
+  assert.deepEqual(buildAnalyticsConsentState(false), {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied',
+  });
+});
+
+test('buildGtagEventParams forces beacon transport and explicit measurement ID target', () => {
+  assert.deepEqual(buildGtagEventParams('G-K4824DNVJV', { screen_name: 'feed' }), {
+    screen_name: 'feed',
+    send_to: 'G-K4824DNVJV',
+    transport_type: 'beacon',
+  });
+  assert.deepEqual(buildGtagEventParams('G-K4824DNVJV'), {
+    send_to: 'G-K4824DNVJV',
+    transport_type: 'beacon',
+  });
+});
+
+test('createPageViewFingerprint deduplicates identical route/region views', () => {
+  const first = createPageViewFingerprint(
+    buildPageViewAnalyticsParams({
+      tab: 'feed',
+      country: 'Myanmar',
+      region: 'Yangon Region',
+      pagePath: '/',
+      pageLocation: 'https://burmeal.astronerd.me/',
+    })
+  );
+  const same = createPageViewFingerprint(
+    buildPageViewAnalyticsParams({
+      tab: 'feed',
+      country: 'Myanmar',
+      region: 'Yangon Region',
+      pagePath: '/',
+      pageLocation: 'https://burmeal.astronerd.me/?t=123',
+    })
+  );
+  const different = createPageViewFingerprint(
+    buildPageViewAnalyticsParams({
+      tab: 'shops',
+      country: 'Myanmar',
+      region: 'Yangon Region',
+      pagePath: '/',
+      pageLocation: 'https://burmeal.astronerd.me/',
+    })
+  );
+
+  assert.equal(first, same);
+  assert.notEqual(first, different);
 });
 
 test('buildPageViewAnalyticsParams formats normalized tab and region metadata', () => {
@@ -67,3 +132,4 @@ test('buildItemViewAnalyticsParams builds standard GA4 view_item payload safely'
   assert.equal(items[0].item_category, 'Noodles & Broth');
   assert.equal(items[0].item_brand, 'Yangon Kitchen');
 });
+

@@ -2,7 +2,12 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import type { Analytics } from 'firebase/analytics';
 import { firebaseConfig } from './firebaseConfig';
 import { getStoredCookieConsent } from './utils/cookieConsentHelpers';
-import { shouldEnableFirebaseAnalytics } from './utils/analyticsHelpers';
+import {
+  buildAnalyticsConsentState,
+  buildGtagEventParams,
+  getGaDisableKey,
+  shouldEnableFirebaseAnalytics,
+} from './utils/analyticsHelpers';
 import {
   getAuth,
   initializeAuth,
@@ -109,16 +114,47 @@ function createFirestoreClient() {
 
 export const db = createFirestoreClient();
 
-// Lazily initialize Firebase Analytics only when supported and analytics consent is enabled
+export const GA_MEASUREMENT_ID = firebaseConfig.measurementId;
+
+type GtagFn = (...args: unknown[]) => void;
+
+function getWindowGtag(): GtagFn | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    dataLayer?: unknown[];
+    gtag?: GtagFn;
+  };
+  win.dataLayer = win.dataLayer || [];
+  if (typeof win.gtag !== 'function') {
+    win.gtag = function () {
+      // Push Arguments object to match gtag.js dataLayer contract
+      // eslint-disable-next-line prefer-rest-params
+      win.dataLayer!.push(arguments);
+    };
+  }
+  return win.gtag;
+}
+
+function setGaDisableFlag(enabled: boolean): void {
+  if (typeof window === 'undefined' || !GA_MEASUREMENT_ID) return;
+  (window as unknown as Record<string, boolean>)[getGaDisableKey(GA_MEASUREMENT_ID)] = !enabled;
+}
+
+// Lazily initialize Firebase Analytics in the background when supported to link firebase_id
+// without blocking mobile/WebView event delivery via gtag.js.
 export let analytics: Analytics | null = null;
 type AnalyticsModule = typeof import('firebase/analytics');
 let analyticsModulePromise: Promise<AnalyticsModule | null> | null = null;
 let analyticsReadyPromise: Promise<Analytics | null> | null = null;
+let hasSentAnalyticsUserId = false;
 
 function getAnalyticsModule(): Promise<AnalyticsModule | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
   if (!analyticsModulePromise) {
-    analyticsModulePromise = import('firebase/analytics').catch(() => null);
+    analyticsModulePromise = import('firebase/analytics').catch(() => {
+      analyticsModulePromise = null;
+      return null;
+    });
   }
   return analyticsModulePromise;
 }
@@ -129,21 +165,48 @@ function ensureAnalytics(): Promise<Analytics | null> {
   if (!analyticsReadyPromise) {
     analyticsReadyPromise = getAnalyticsModule()
       .then(async (mod) => {
-        if (!mod) return null;
+        if (!mod) {
+          analyticsReadyPromise = null;
+          return null;
+        }
         const supported = await mod.isSupported().catch(() => false);
-        if (!supported) return null;
-        const instance = mod.getAnalytics(app);
+        if (!supported) {
+          return null;
+        }
+        let instance: Analytics;
+        try {
+          instance = mod.initializeAnalytics(app, {
+            config: {
+              send_page_view: false,
+              transport_type: 'beacon',
+            },
+          });
+        } catch {
+          instance = mod.getAnalytics(app);
+        }
         const consent = getStoredCookieConsent(window.localStorage);
         mod.setAnalyticsCollectionEnabled(instance, shouldEnableFirebaseAnalytics(consent));
         analytics = instance;
         return instance;
       })
-      .catch(() => null);
+      .catch(() => {
+        analyticsReadyPromise = null;
+        return null;
+      });
   }
   return analyticsReadyPromise;
 }
 
 export async function setFirebaseAnalyticsConsent(enabled: boolean): Promise<void> {
+  if (typeof window === 'undefined') return;
+  setGaDisableFlag(enabled);
+  try {
+    const gtag = getWindowGtag();
+    gtag?.('consent', 'update', buildAnalyticsConsentState(enabled));
+  } catch {
+    // Ignore analytics consent errors in restricted browsers
+  }
+
   if (!enabled && !analytics && !analyticsReadyPromise) return;
   const [mod, instance] = await Promise.all([getAnalyticsModule(), ensureAnalytics()]);
   if (!mod || !instance) return;
@@ -155,11 +218,29 @@ export async function setFirebaseAnalyticsConsent(enabled: boolean): Promise<voi
 }
 
 export async function setFirebaseAnalyticsUser(uid: string | null): Promise<void> {
-  if (!uid && !analytics) return;
-  const [mod, instance] = await Promise.all([getAnalyticsModule(), ensureAnalytics()]);
-  if (!mod || !instance) return;
+  if (typeof window === 'undefined') return;
+  if (!uid && !hasSentAnalyticsUserId && !analytics) return;
+  hasSentAnalyticsUserId = Boolean(uid);
+
+  const consent = getStoredCookieConsent(window.localStorage);
+  if (shouldEnableFirebaseAnalytics(consent) && GA_MEASUREMENT_ID) {
+    try {
+      const gtag = getWindowGtag();
+      gtag?.('config', GA_MEASUREMENT_ID, {
+        update: true,
+        send_page_view: false,
+        user_id: uid || null,
+      });
+    } catch {
+      // Ignore analytics user errors
+    }
+  }
+
+  if (!analytics) return;
+  const mod = await getAnalyticsModule();
+  if (!mod) return;
   try {
-    mod.setUserId(instance, uid);
+    mod.setUserId(analytics, uid);
   } catch {
     // Ignore analytics user errors
   }
@@ -171,13 +252,22 @@ export async function trackFirebaseAnalyticsEvent(
 ): Promise<void> {
   if (typeof window === 'undefined') return;
   const consent = getStoredCookieConsent(window.localStorage);
-  if (!shouldEnableFirebaseAnalytics(consent)) return;
-  const [mod, instance] = await Promise.all([getAnalyticsModule(), ensureAnalytics()]);
-  if (!mod || !instance) return;
+  const enabled = shouldEnableFirebaseAnalytics(consent);
+  setGaDisableFlag(enabled);
+  if (!enabled) return;
+
   try {
-    mod.logEvent(instance, eventName as string, eventParams);
+    const gtag = getWindowGtag();
+    if (gtag && GA_MEASUREMENT_ID) {
+      gtag('event', eventName, buildGtagEventParams(GA_MEASUREMENT_ID, eventParams));
+    }
   } catch {
     // Ignore analytics logging failures
+  }
+
+  // Warm Firebase Analytics non-blockingly so supported browsers attach firebase_id
+  if (!analytics) {
+    void ensureAnalytics();
   }
 }
 
