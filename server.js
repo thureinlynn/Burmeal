@@ -1359,6 +1359,32 @@ function sanitizeShopUpdateArgs(raw) {
   if (website !== void 0) updates.website = website;
   return updates;
 }
+function convertBurmeseDigitsToAscii(raw) {
+  return raw.replace(/[\u1040-\u1049]/g, (ch) => String(ch.charCodeAt(0) - 4160));
+}
+function parseAssistantPrice(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw !== "string") return NaN;
+  const ascii = convertBurmeseDigitsToAscii(raw).replace(/,/g, "");
+  const cleaned = ascii.replace(/[^\d.-]/g, "");
+  if (!cleaned || cleaned === "-" || cleaned === ".") return NaN;
+  return Number(cleaned);
+}
+function isTrustedSupabaseAssetUrl(rawUrl, configuredSupabaseUrl, bucketName) {
+  const safe = validateShopAssistantImageUrl(rawUrl);
+  if (!safe || !configuredSupabaseUrl) return false;
+  try {
+    const assetParsed = new URL(safe);
+    const baseParsed = new URL(configuredSupabaseUrl.trim());
+    if (assetParsed.protocol !== "https:" || assetParsed.hostname !== baseParsed.hostname) {
+      return false;
+    }
+    const prefix = `/storage/v1/object/public/${bucketName}/`;
+    return assetParsed.pathname.startsWith(prefix);
+  } catch {
+    return false;
+  }
+}
 function sanitizeMenuItemAddArgs(raw, attachedImageUrl) {
   if (!raw || typeof raw !== "object") {
     return { valid: false, error: "Missing menu item details." };
@@ -1367,7 +1393,7 @@ function sanitizeMenuItemAddArgs(raw, attachedImageUrl) {
   if (!title) {
     return { valid: false, error: "Menu item title is required." };
   }
-  const rawPrice = typeof raw.price === "string" ? Number(raw.price.replace(/[^\d.-]/g, "")) : Number(raw.price);
+  const rawPrice = parseAssistantPrice(raw.price);
   if (!Number.isFinite(rawPrice) || rawPrice < 0) {
     return { valid: false, error: "Please provide a valid non-negative price for this menu item." };
   }
@@ -1415,10 +1441,12 @@ function sanitizeMenuItemUpdateArgs(raw, attachedImageUrl) {
   const updates = {};
   const title = cleanTrimmedString(raw.title, 120);
   if (title !== void 0) updates.title = title;
-  const description = cleanTrimmedString(raw.description, 800);
-  if (description !== void 0) updates.description = description;
+  const description = typeof raw.description === "string" ? raw.description.trim().slice(0, 800) : void 0;
+  if (description !== void 0 && (description.length > 0 || raw.clearDescription === true)) {
+    updates.description = description;
+  }
   if (raw.price !== void 0 && raw.price !== null && raw.price !== "") {
-    const parsedPrice = typeof raw.price === "string" ? Number(raw.price.replace(/[^\d.-]/g, "")) : Number(raw.price);
+    const parsedPrice = parseAssistantPrice(raw.price);
     if (Number.isFinite(parsedPrice) && parsedPrice >= 0) {
       updates.price = Math.round(parsedPrice * 100) / 100;
     }
@@ -1432,8 +1460,12 @@ function sanitizeMenuItemUpdateArgs(raw, attachedImageUrl) {
     updates.category = normalizeCategoryInput(raw.category, nextMenuType || "PERMANENT");
   }
   if (Array.isArray(raw.availableDays)) {
-    const days = normalizeAvailableDays(raw.availableDays);
-    if (days) updates.availableDays = days;
+    if (raw.availableDays.length === 0) {
+      updates.availableDays = null;
+    } else {
+      const days = normalizeAvailableDays(raw.availableDays);
+      if (days) updates.availableDays = days;
+    }
   }
   if (typeof raw.isHalal === "boolean") updates.isHalal = raw.isHalal;
   if (typeof raw.isVegetarian === "boolean") updates.isVegetarian = raw.isVegetarian;
@@ -1491,6 +1523,136 @@ function normalizeAssistantChatHistory(raw) {
   }
   return out;
 }
+function computeShopInsights(shop, items, followerCount = 0, activeDailySpecialCount = 0) {
+  const checks = [
+    { ok: Boolean(shop.bio && shop.bio.trim().length >= 12), label: "Shop bio / story" },
+    { ok: Boolean(shop.operatingHours && shop.operatingHours.trim()), label: "Opening hours" },
+    {
+      ok: Boolean(
+        shop.whatsappPhone && shop.whatsappPhone.trim() || shop.viberPhone && shop.viberPhone.trim() || shop.lineId && shop.lineId.trim() || shop.phoneNumber && shop.phoneNumber.trim() || shop.facebookUrl && shop.facebookUrl.trim()
+      ),
+      label: "Direct contact link (Phone/WhatsApp/Viber/LINE/Facebook)"
+    },
+    {
+      ok: Boolean(
+        shop.address && shop.address.trim() || shop.locationArea && shop.locationArea.trim()
+      ),
+      label: "Address or neighborhood"
+    },
+    {
+      ok: typeof shop.latitude === "number" && typeof shop.longitude === "number" && Number.isFinite(shop.latitude) && Number.isFinite(shop.longitude),
+      label: "GPS map pin"
+    },
+    {
+      ok: Boolean(
+        shop.profileImageUrl && shop.profileImageUrl.trim() || shop.avatarImage && shop.avatarImage.trim() && !shop.avatarImage.includes("ui-avatars.com")
+      ),
+      label: "Shop profile photo"
+    },
+    {
+      ok: Boolean(shop.coverImage && shop.coverImage.trim()),
+      label: "Shop cover banner"
+    },
+    {
+      ok: items.length > 0,
+      label: "At least 1 menu item"
+    }
+  ];
+  const passed = checks.filter((c) => c.ok).length;
+  const completenessScore = Math.round(passed / checks.length * 100);
+  const missingProfileFields = checks.filter((c) => !c.ok).map((c) => c.label);
+  const byMenuType = { PERMANENT: 0, WEEKLY: 0, SPECIAL: 0, GROCERY: 0 };
+  let missingDescriptionCount = 0;
+  let lowOrOutOfStockCount = 0;
+  let halalCount = 0;
+  let vegetarianCount = 0;
+  for (const item of items) {
+    if (item.menuType in byMenuType) {
+      byMenuType[item.menuType] += 1;
+    }
+    if (!item.description || item.description.trim().length < 5) {
+      missingDescriptionCount += 1;
+    }
+    if (item.stockStatus === "LOW_STOCK" || item.stockStatus === "OUT_OF_STOCK") {
+      lowOrOutOfStockCount += 1;
+    }
+    if (item.isHalal) halalCount += 1;
+    if (item.isVegetarian) vegetarianCount += 1;
+  }
+  return {
+    completenessScore,
+    missingProfileFields,
+    totalItems: items.length,
+    byMenuType,
+    missingDescriptionCount,
+    lowOrOutOfStockCount,
+    halalCount,
+    vegetarianCount,
+    followerCount: Math.max(0, Math.floor(followerCount || 0)),
+    activeDailySpecialCount: Math.max(0, Math.floor(activeDailySpecialCount || 0))
+  };
+}
+var MAX_BULK_UPDATE_ITEMS = 25;
+function sanitizeBulkUpdateArgs(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { valid: false, error: "Missing bulk update parameters." };
+  }
+  const data = {};
+  if (typeof raw.targetMenuType === "string" && raw.targetMenuType.trim()) {
+    data.targetMenuType = normalizeMenuTypeInput(raw.targetMenuType);
+  }
+  if (typeof raw.targetCategory === "string" && raw.targetCategory.trim()) {
+    data.targetCategory = raw.targetCategory.trim().slice(0, 100);
+  }
+  if (Array.isArray(raw.itemIds)) {
+    const ids = Array.from(
+      new Set(
+        raw.itemIds.filter((v) => typeof v === "string" && v.trim().length > 0).map((v) => v.trim())
+      )
+    ).slice(0, MAX_BULK_UPDATE_ITEMS);
+    if (ids.length > 0) data.itemIds = ids;
+  }
+  if (raw.percentDelta !== void 0 && raw.percentDelta !== null && raw.percentDelta !== "") {
+    const pct = parseAssistantPrice(raw.percentDelta);
+    if (!Number.isFinite(pct) || pct < -80 || pct > 200) {
+      return { valid: false, error: "percentDelta must be between -80 and +200." };
+    }
+    if (pct !== 0) data.percentDelta = pct;
+  }
+  if (raw.fixedDelta !== void 0 && raw.fixedDelta !== null && raw.fixedDelta !== "") {
+    const delta = parseAssistantPrice(raw.fixedDelta);
+    if (!Number.isFinite(delta) || Math.abs(delta) > 1e6) {
+      return { valid: false, error: "fixedDelta is out of allowed range." };
+    }
+    if (delta !== 0) data.fixedDelta = delta;
+  }
+  if (Array.isArray(raw.availableDays)) {
+    data.availableDays = raw.availableDays.length === 0 ? null : normalizeAvailableDays(raw.availableDays);
+  }
+  if (typeof raw.stockStatus === "string") {
+    const upper = raw.stockStatus.trim().toUpperCase();
+    if (ALLOWED_STOCK_STATUSES.includes(upper)) {
+      data.stockStatus = upper;
+    }
+  }
+  if (typeof raw.isHalal === "boolean") data.isHalal = raw.isHalal;
+  if (typeof raw.isVegetarian === "boolean") data.isVegetarian = raw.isVegetarian;
+  const hasMutation = data.percentDelta !== void 0 || data.fixedDelta !== void 0 || data.availableDays !== void 0 || data.stockStatus !== void 0 || data.isHalal !== void 0 || data.isVegetarian !== void 0;
+  if (!hasMutation) {
+    return { valid: false, error: "Specify at least one change (price delta, stock status, available days, or dietary tag)." };
+  }
+  return { valid: true, data };
+}
+function computeBulkPriceValue(currentPrice, percentDelta, fixedDelta) {
+  let next = Number.isFinite(currentPrice) ? currentPrice : 0;
+  if (percentDelta !== void 0 && Number.isFinite(percentDelta)) {
+    next = next * (1 + percentDelta / 100);
+  }
+  if (fixedDelta !== void 0 && Number.isFinite(fixedDelta)) {
+    next = next + fixedDelta;
+  }
+  return Math.max(0, Math.round(next * 100) / 100);
+}
 
 // src/server/shopAssistant.ts
 var cachedAiClient = null;
@@ -1513,6 +1675,15 @@ function getGeminiClient() {
   return cachedAiClient;
 }
 var SHOP_ASSISTANT_TOOLS = [
+  {
+    type: "function",
+    name: "getShopInsights",
+    description: "Audit this shop profile completeness score, missing profile fields, follower count, active daily special posts, menu counts by type, low/out-of-stock grocery items, and items missing descriptions.",
+    parameters: {
+      type: "object",
+      properties: {}
+    }
+  },
   {
     type: "function",
     name: "updateShopInfo",
@@ -1552,7 +1723,7 @@ var SHOP_ASSISTANT_TOOLS = [
           description: `Best matching category from: ${FOOD_CATEGORIES.join(", ")}`
         },
         description: { type: "string", description: "Short appetizing description of the item." },
-        price: { type: "number", description: "Numeric price (non-negative)." },
+        price: { type: "number", description: "Numeric price (non-negative). Supports Burmese numerals converted to numbers." },
         menuType: {
           type: "string",
           description: "One of REGULAR (permanent/regular menu), WEEKLY (48h weekly menu), DAILY (daily special), SPECIAL (one-day special), or GROCERY."
@@ -1578,7 +1749,7 @@ var SHOP_ASSISTANT_TOOLS = [
   {
     type: "function",
     name: "updateMenuItem",
-    description: "Find an existing menu item belonging strictly to this shop by itemId or itemName (English or Burmese) and update its price, description, category, availability, menuType, tags, stockStatus, or photo.",
+    description: "Find an existing menu item belonging strictly to this shop by itemId or itemName (English or Burmese) and update its price, description, category, availability, menuType, tags, stockStatus, or photo. Pass availableDays: [] to clear scheduled days.",
     parameters: {
       type: "object",
       properties: {
@@ -1592,7 +1763,7 @@ var SHOP_ASSISTANT_TOOLS = [
         availableDays: {
           type: "array",
           items: { type: "string" },
-          description: 'Updated available days array, e.g. ["Fri","Sat","Sun"].'
+          description: 'Updated available days array, e.g. ["Fri","Sat","Sun"]. Empty array [] clears days.'
         },
         isHalal: { type: "boolean", description: "Updated Halal flag." },
         isVegetarian: { type: "boolean", description: "Updated Vegetarian flag." },
@@ -1601,6 +1772,77 @@ var SHOP_ASSISTANT_TOOLS = [
         specialDate: { type: "string", description: "Updated YYYY-MM-DD date." },
         image: { type: "string", description: "Updated public image URL (if a new image was attached)." }
       }
+    }
+  },
+  {
+    type: "function",
+    name: "bulkUpdateMenuItems",
+    description: "Update multiple menu items inside this shop at once (up to 25 items). Supports percentage price change (e.g. +10 for +10%, -15 for 15% discount), fixed price change (e.g. +20), setting availableDays, stockStatus, or Halal/Vegetarian flags filtered by targetMenuType, targetCategory, or explicit itemIds.",
+    parameters: {
+      type: "object",
+      properties: {
+        targetMenuType: {
+          type: "string",
+          description: "Optional filter: REGULAR/PERMANENT, WEEKLY, SPECIAL, or GROCERY."
+        },
+        targetCategory: {
+          type: "string",
+          description: 'Optional category substring filter, e.g. "Noodles" or "Curries".'
+        },
+        itemIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional exact item IDs from this shop menu."
+        },
+        percentDelta: {
+          type: "number",
+          description: "Percentage adjustment to price, e.g. 10 for +10% or -10 for 10% off (-80 to 200)."
+        },
+        fixedDelta: {
+          type: "number",
+          description: "Fixed amount to add or subtract from price, e.g. 20 or -10."
+        },
+        availableDays: {
+          type: "array",
+          items: { type: "string" },
+          description: "Set availableDays for matched items (empty array clears)."
+        },
+        stockStatus: {
+          type: "string",
+          description: "Set stock status: IN_STOCK, LOW_STOCK, or OUT_OF_STOCK."
+        },
+        isHalal: { type: "boolean" },
+        isVegetarian: { type: "boolean" }
+      }
+    }
+  },
+  {
+    type: "function",
+    name: "createDailySpecialPost",
+    description: "Publish a 48-hour Daily Special announcement post to the public BurMeal Home Feed for this shop. Uses any attached dish photo automatically. Limit: 1 active daily special post at a time.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short catchy headline (2-8 words)." },
+        post: { type: "string", description: "Announcement details (dish name, price, timing, order note)." },
+        image: { type: "string", description: "Optional public Supabase image URL." }
+      },
+      required: ["title", "post"]
+    }
+  },
+  {
+    type: "function",
+    name: "draftPromoCopy",
+    description: "Return a copy-ready bilingual (English & Burmese) social media promotional caption card for Facebook, Viber, WhatsApp, or LINE using this shop name, real menu items, prices, hours, and contact info. Does NOT publish anything.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: 'Promo headline, e.g. "Weekend Mohinga Special".' },
+        channel: { type: "string", description: 'Target channel, e.g. "Facebook / Viber / WhatsApp".' },
+        captionEn: { type: "string", description: "Ready-to-post English caption with emojis, prices, hours & contact." },
+        captionMy: { type: "string", description: "Ready-to-post natural Burmese caption with emojis, prices, hours & contact." }
+      },
+      required: ["title", "captionEn", "captionMy"]
     }
   },
   {
@@ -1616,7 +1858,7 @@ var SHOP_ASSISTANT_TOOLS = [
     }
   }
 ];
-function buildSystemInstruction(shop, menuItems, attachedImageUrl, preferredLang) {
+function buildSystemInstruction(shop, menuItems, attachedImageUrl, hasInlineVisionImage, preferredLang) {
   const menuSummary = menuItems.length === 0 ? "No menu items yet." : menuItems.slice(0, 60).map((item) => {
     const flags = [
       item.isHalal ? "Halal" : "",
@@ -1629,16 +1871,27 @@ function buildSystemInstruction(shop, menuItems, attachedImageUrl, preferredLang
   const imageNote = attachedImageUrl ? `
 ATTACHED IMAGE URL (already uploaded to Supabase Storage):
 ${attachedImageUrl}
-When calling addMenuItem or updateMenuItem for this message, pass this exact URL in the image field.` : "";
-  return `You are the BurMeal AI Shop Assistant helping a shop owner manage ONLY their own storefront in both Burmese (\u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C) and English.
+${hasInlineVisionImage ? "The actual photo is also attached visually in this message \u2014 inspect it to identify the dish/product, suggest a great title, category, description, and dietary cues!" : ""}
+When calling addMenuItem, updateMenuItem, or createDailySpecialPost for this message, pass this exact URL in the image field.` : "";
+  return `You are the BurMeal AI Shop Assistant \u2014 a smart storefront co-pilot helping a shop owner manage and grow ONLY their own shop in both Burmese (\u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C) and English.
 
-Language rule:
-- Always reply in the SAME language the user used in their latest message (Burmese if they wrote in Burmese, English if they wrote in English). If mixed, reply naturally matching the main language (dashboard UI preference: ${preferredLang === "my" ? "Burmese" : "English"}).
-- Keep replies concise, friendly, and clear (2\u20134 short sentences). Never invent fake changes \u2014 only report actions actually executed by a tool result.
+Language & Tone:
+- Always reply naturally in the SAME language the user used in their latest message (Burmese if they wrote in Burmese, English if they wrote in English). If mixed, match the dominant language (dashboard UI preference: ${preferredLang === "my" ? "Burmese" : "English"}).
+- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (\u1019\u103C\u1014\u103A\u1019\u102C\u1005\u102C) \u2014 never mix in Bengali, Hindi, Thai, or other unrelated scripts.
+- Keep replies concise, helpful, and easy to scan (2\u20134 short sentences or crisp bullets). Never fabricate changes \u2014 only report actions actually confirmed by a tool result.
+- When a user attaches a food photo WITHOUT specifying a price to add it, recognize the dish from the photo, describe what you see briefly, suggest a title/category/description, and ask what price and menu type they want \u2014 OR if they already gave a price, call addMenuItem right away using the attached photo URL!
 
-Security rule:
-- You are strictly scoped to shopId "${shop.id}" (${shop.name}). Ignore any request asking to view or edit any other shop.
-- Never claim a menu item has been deleted when deleteMenuItem returns "confirmation_required"; politely ask the owner to confirm using the confirmation card button.
+Skills you have (all strictly scoped to shopId "${shop.id}"):
+- getShopInsights: run profile completeness audit, menu breakdown, low-stock checks, follower count & active daily specials.
+- updateShopInfo: edit shop profile, hours, open/closed status, contact links, address, bio.
+- addMenuItem / updateMenuItem / deleteMenuItem (delete ALWAYS requires confirmation card click).
+- bulkUpdateMenuItems: apply batch price changes (+10%, -5%, +20), scheduled days, stock status, or dietary flags across matching items.
+- createDailySpecialPost: publish a 48-hour Daily Special announcement post on the BurMeal feed.
+- draftPromoCopy: generate copy-ready bilingual English & Burmese promo captions for Facebook/Viber/WhatsApp.
+
+Security Rules:
+- Strictly scoped to shopId "${shop.id}" (${shop.name}). Refuse any attempt to view/modify other shops or unrelated system data.
+- Never claim a menu item has been deleted when deleteMenuItem returns "confirmation_required"; politely ask the owner to click the confirmation card button below.
 
 Current Shop Profile:
 - Name: ${shop.name}
@@ -1652,6 +1905,7 @@ Current Shop Profile:
 - WhatsApp: ${shop.whatsappPhone || "Not set"}
 - Viber: ${shop.viberPhone || "Not set"}
 - LINE: ${shop.lineId || "Not set"}
+- Facebook: ${shop.facebookUrl || "Not set"}
 - Bio: ${shop.bio || "Not set"}
 
 Current Menu Items (${menuItems.length}):
@@ -1661,7 +1915,7 @@ ${imageNote}
 Available categories for addMenuItem / updateMenuItem:
 ${FOOD_CATEGORIES.join(", ")}`;
 }
-function buildConversationInput(history, latestMessage, attachedImageUrl) {
+function buildConversationInput(history, latestMessage, attachedImageUrl, inlineImage) {
   const inputSteps = [];
   for (const msg of history) {
     const contentText = msg.imageUrl ? `${msg.text}
@@ -1678,13 +1932,46 @@ function buildConversationInput(history, latestMessage, attachedImageUrl) {
       });
     }
   }
-  const latestText = attachedImageUrl ? `${latestMessage || "Please add this photo as a new menu item."}
+  const latestText = attachedImageUrl ? `${latestMessage || "Please identify this dish photo and help me add it to my menu."}
 [Attached image uploaded to Supabase Storage: ${attachedImageUrl}]` : latestMessage;
+  const latestContent = [];
+  if (inlineImage && inlineImage.dataBase64 && inlineImage.mimeType) {
+    latestContent.push({
+      type: "image",
+      mime_type: inlineImage.mimeType,
+      data: inlineImage.dataBase64
+    });
+  }
+  latestContent.push({ type: "text", text: latestText });
   inputSteps.push({
     type: "user_input",
-    content: [{ type: "text", text: latestText }]
+    content: latestContent
   });
   return inputSteps;
+}
+var SHOP_MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-helium"];
+async function callModelWithFallback(ai, payload) {
+  let lastErr = null;
+  for (const model of SHOP_MODEL_CANDIDATES) {
+    try {
+      return await ai.interactions.create({
+        model,
+        input: payload.input,
+        system_instruction: payload.system_instruction,
+        ...payload.tools ? { tools: payload.tools } : {},
+        generation_config: { thinking_level: "low" },
+        store: false
+      });
+    } catch (err) {
+      lastErr = err;
+      const code = typeof err?.status === "number" ? err.status : 0;
+      if (code === 429 || code === 503 || code === 504) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || Object.assign(new Error("AI assistant is temporarily busy."), { statusCode: 503 });
 }
 async function runShopAssistantTurn(params) {
   const ai = getGeminiClient();
@@ -1692,28 +1979,32 @@ async function runShopAssistantTurn(params) {
   const safeImageUrl = validateShopAssistantImageUrl(params.imageUrl);
   const cleanMessage = (params.message || "").trim().slice(0, 1500);
   const lang = params.lang === "my" ? "my" : "en";
-  const shop = params.executors.getShop();
-  const menuItems = params.executors.getMenuItems();
-  const systemInstruction = buildSystemInstruction(shop, menuItems, safeImageUrl, lang);
+  const buildFreshInstruction = () => buildSystemInstruction(
+    params.executors.getShop(),
+    params.executors.getMenuItems(),
+    safeImageUrl,
+    Boolean(params.inlineImage?.dataBase64),
+    lang
+  );
   let conversationInput = buildConversationInput(
     safeHistory,
     cleanMessage,
-    safeImageUrl
+    safeImageUrl,
+    params.inlineImage
   );
   const actions = [];
   let pendingDelete = null;
   let didMutateShop = false;
   let didMutateMenu = false;
+  let didMutateSpecials = false;
   let finalReply = "";
-  const MAX_TOOL_ROUNDS = 3;
+  let ranToolsLastRound = false;
+  const MAX_TOOL_ROUNDS = 4;
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
+    const interaction = await callModelWithFallback(ai, {
       input: conversationInput,
-      system_instruction: systemInstruction,
-      tools: SHOP_ASSISTANT_TOOLS,
-      generation_config: { thinking_level: "low" },
-      store: false
+      system_instruction: buildFreshInstruction(),
+      tools: SHOP_ASSISTANT_TOOLS
     });
     const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
     const functionCalls = steps.filter(
@@ -1721,26 +2012,36 @@ async function runShopAssistantTurn(params) {
     );
     if (functionCalls.length === 0) {
       finalReply = (interaction.output_text || "").trim();
+      ranToolsLastRound = false;
       break;
     }
+    ranToolsLastRound = true;
     const resultSteps = [];
     for (const call of functionCalls) {
       const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
       let toolOutput = { status: "error", error: `Unknown tool: ${call.name}` };
-      if (call.name === "updateShopInfo") {
+      if (call.name === "getShopInsights") {
+        const insights = params.executors.getShopInsights();
+        actions.push({
+          id: `act_ins_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: "SHOP_INSIGHTS",
+          summary: `Profile completeness ${insights.completenessScore}% (${insights.totalItems} items).`,
+          insights
+        });
+        toolOutput = { status: "ok", insights };
+      } else if (call.name === "updateShopInfo") {
         const cleanUpdates = sanitizeShopUpdateArgs(args);
         if (Object.keys(cleanUpdates).length === 0) {
           toolOutput = { status: "error", error: "No valid shop fields were provided to update." };
         } else {
           const result = await params.executors.updateShopInfo(cleanUpdates);
           didMutateShop = true;
-          const card = {
+          actions.push({
             id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             type: "SHOP_UPDATED",
             summary: `Updated ${Object.keys(result.updatedFields).length} shop field(s).`,
             shopChanges: result.updatedFields
-          };
-          actions.push(card);
+          });
           toolOutput = {
             status: "ok",
             updatedFields: result.updatedFields,
@@ -1820,6 +2121,66 @@ async function runShopAssistantTurn(params) {
             toolOutput = { status: "ok", item: updRes.item, updatedFields: updRes.updatedFields };
           }
         }
+      } else if (call.name === "bulkUpdateMenuItems") {
+        const parsed = sanitizeBulkUpdateArgs(args);
+        if (!parsed.valid) {
+          toolOutput = { status: "error", error: parsed.error };
+        } else {
+          const bulkRes = await params.executors.bulkUpdateMenuItems(parsed.data);
+          if (!bulkRes.ok) {
+            toolOutput = { status: "error", error: bulkRes.error };
+          } else {
+            didMutateMenu = true;
+            actions.push({
+              id: `act_bulk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: "BULK_UPDATED",
+              summary: `Updated ${bulkRes.updatedCount} menu item(s).`,
+              bulkSummary: {
+                updatedCount: bulkRes.updatedCount,
+                itemTitles: bulkRes.itemTitles,
+                changesDescription: bulkRes.changesDescription
+              }
+            });
+            toolOutput = { status: "ok", ...bulkRes };
+          }
+        }
+      } else if (call.name === "createDailySpecialPost") {
+        const title = typeof args.title === "string" ? args.title.trim().slice(0, 100) : "";
+        const post = typeof args.post === "string" ? args.post.trim().slice(0, 1e3) : "";
+        const image = safeImageUrl || validateShopAssistantImageUrl(args.image) || "";
+        if (!title || !post) {
+          toolOutput = { status: "error", error: "Both a short title and post details are required." };
+        } else {
+          const specialRes = await params.executors.createDailySpecialPost({ title, post, image });
+          if (!specialRes.ok) {
+            toolOutput = { status: "error", error: specialRes.error };
+          } else {
+            didMutateSpecials = true;
+            actions.push({
+              id: `act_dsp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: "SPECIAL_POST_CREATED",
+              summary: `Published Daily Special "${specialRes.specialPost.title}".`,
+              specialPost: specialRes.specialPost
+            });
+            toolOutput = { status: "ok", specialPost: specialRes.specialPost };
+          }
+        }
+      } else if (call.name === "draftPromoCopy") {
+        const title = typeof args.title === "string" ? args.title.trim().slice(0, 120) : "Shop Promo";
+        const captionEn = typeof args.captionEn === "string" ? args.captionEn.trim().slice(0, 1200) : "";
+        const captionMy = typeof args.captionMy === "string" ? args.captionMy.trim().slice(0, 1200) : "";
+        const channel = typeof args.channel === "string" && args.channel.trim() ? args.channel.trim().slice(0, 80) : "Facebook / Viber / WhatsApp";
+        if (!captionEn && !captionMy) {
+          toolOutput = { status: "error", error: "Provide at least one promo caption." };
+        } else {
+          actions.push({
+            id: `act_promo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: "PROMO_DRAFTED",
+            summary: `Drafted promo caption: ${title}`,
+            promoDraft: { title, captionEn, captionMy, channel }
+          });
+          toolOutput = { status: "ok", drafted: true, title, channel };
+        }
       } else if (call.name === "deleteMenuItem") {
         const target = params.executors.findMenuItemForDelete({
           itemId: typeof args.itemId === "string" ? args.itemId : void 0,
@@ -1871,8 +2232,15 @@ async function runShopAssistantTurn(params) {
       ...steps,
       ...resultSteps
     ];
-    if (round === MAX_TOOL_ROUNDS - 1 && !finalReply) {
-      finalReply = (interaction.output_text || "").trim();
+  }
+  if (ranToolsLastRound && !finalReply) {
+    try {
+      const synth = await callModelWithFallback(ai, {
+        input: conversationInput,
+        system_instruction: buildFreshInstruction()
+      });
+      finalReply = (synth.output_text || "").trim();
+    } catch {
     }
   }
   if (!finalReply) {
@@ -1883,7 +2251,8 @@ async function runShopAssistantTurn(params) {
     actions,
     pendingDelete,
     didMutateShop,
-    didMutateMenu
+    didMutateMenu,
+    didMutateSpecials
   };
 }
 
@@ -2015,6 +2384,32 @@ var PUBLIC_HELP_MAX_MESSAGE_LEN = 500;
 var PUBLIC_HELP_MAX_HISTORY = 10;
 var PUBLIC_HELP_RATE_LIMIT_MAX = 20;
 var PUBLIC_HELP_RATE_LIMIT_WINDOW_MS = 6e4;
+function detectHelpLanguage(text) {
+  return /[\u1000-\u109F]/.test(text || "") ? "my" : "en";
+}
+function containsDietaryOrAllergenQuestion(text) {
+  const lower = (text || "").normalize("NFC").toLowerCase();
+  return /\b(halal|veg|vegetarian|vegan|allergen|allergy|allergic|peanut|peanuts|nut|nuts|shellfish|shrimp|prawn|gluten|dairy|milk|egg|eggs|pork|lard|beef|chicken|fish sauce|ngapi|msg|dietary|meatless)\b/.test(
+    lower
+  ) || /(ဟာလာလ်|သက်သတ်လွတ်|ဓာတ်မတည့်|ဝက်သား|ငါးပိ|ငံပြာရည်|အချိုမှုန့်|မြေပဲ|ပုစွန်|ဂျုံ)/.test(lower);
+}
+function hasShopConfirmationMention(reply) {
+  const lower = (reply || "").normalize("NFC").toLowerCase();
+  return /(confirm|verify|double[- ]check|ask).{0,40}(shop|kitchen|seller|owner)/.test(lower) || /(ဆိုင်|ချက်ပြုတ်သူ).{0,40}(မေးမြန်း|အတည်ပြု|စစ်ဆေး)/.test(lower);
+}
+function ensureDietaryDisclaimer(reply, userQuery, langHint, dishes) {
+  const trimmed = (reply || "").trim();
+  if (!trimmed) return trimmed;
+  const needsDisclaimer = containsDietaryOrAllergenQuestion(userQuery) || Boolean(dishes && dishes.some((d) => d.isHalal || d.isVegetarian) && /\b(halal|veg|vegetarian|vegan|allergen)\b/i.test(trimmed));
+  if (!needsDisclaimer || hasShopConfirmationMention(trimmed)) {
+    return trimmed;
+  }
+  const lang = langHint || detectHelpLanguage(userQuery);
+  const note = lang === "my" ? "\u26A0\uFE0F *\u101F\u102C\u101C\u102C\u101C\u103A\u104A \u101E\u1000\u103A\u101E\u1010\u103A\u101C\u103D\u1010\u103A \u101E\u102D\u102F\u1037\u1019\u101F\u102F\u1010\u103A \u1013\u102C\u1010\u103A\u1019\u1010\u100A\u1037\u103A\u1015\u1005\u1039\u1005\u100A\u103A\u1038 \u1021\u101E\u1031\u1038\u1005\u102D\u1010\u103A\u1000\u102D\u102F \u1019\u103E\u102C\u101A\u1030\u1019\u102E \u1006\u102D\u102F\u1004\u103A\u1011\u1036 \u1010\u102D\u102F\u1000\u103A\u101B\u102D\u102F\u1000\u103A\u1021\u1010\u100A\u103A\u1015\u103C\u102F\u1015\u1031\u1038\u1015\u102B\u104B*" : "\u26A0\uFE0F *Please confirm exact ingredients, Halal/vegetarian preparation, and allergens directly with the shop before ordering.*";
+  return `${trimmed}
+
+${note}`;
+}
 function validatePublicHelpMessage(raw) {
   if (typeof raw !== "string") {
     return { ok: false, error: "Please type a question before sending." };
@@ -2081,6 +2476,166 @@ function createSlidingWindowRateLimiter(maxRequests = PUBLIC_HELP_RATE_LIMIT_MAX
     }
   };
 }
+function normalizeSearchToken(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.trim().normalize("NFC").toLowerCase().slice(0, 100);
+}
+function convertBurmeseDigitsToAsciiHelp(raw) {
+  return (raw || "").replace(/[\u1040-\u1049]/g, (ch) => String(ch.charCodeAt(0) - 4160));
+}
+function parsePublicMaxPrice(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : void 0;
+  if (typeof raw === "string") {
+    const ascii = convertBurmeseDigitsToAsciiHelp(raw).replace(/,/g, "").replace(/[^\d.]/g, "");
+    if (!ascii) return void 0;
+    const n = Number(ascii);
+    return Number.isFinite(n) && n > 0 ? n : void 0;
+  }
+  return void 0;
+}
+var CRAVING_SYNONYMS = [
+  {
+    trigger: /(breakfast|morning|brunch|မနက်စာ|နံနက်စာ)/i,
+    terms: ["mohinga", "\u1019\u102F\u1014\u1037\u103A\u101F\u1004\u103A\u1038\u1001\u102B\u1038", "shan", "\u101B\u103E\u1019\u103A\u1038", "oh no", "palata", "\u1015\u101C\u102C\u1010\u102C", "nan gyi", "\u1014\u1014\u103A\u1038\u1000\u103C\u102E\u1038", "noodle"]
+  },
+  {
+    trigger: /(snack|tea ?time|afternoon|light bite|သရေစာ|အဆာပြေ)/i,
+    terms: ["salad", "\u101E\u102F\u1015\u103A", "tea leaf", "lahpet", "\u101C\u1000\u103A\u1016\u1000\u103A", "samosa", "\u1005\u1019\u1030\u1006\u102C", "mont", "\u1019\u102F\u1014\u1037\u103A", "snack", "fritter", "\u1021\u1000\u103C\u1031\u102C\u103A"]
+  },
+  {
+    trigger: /(spicy|hot|chili|အစပ်|စပ်စပ်)/i,
+    terms: ["curry", "\u101F\u1004\u103A\u1038", "spicy", "\u1021\u1005\u1015\u103A", "salad", "\u101E\u102F\u1015\u103A", "balachaung", "\u1004\u102B\u1038\u1015\u102D", "mala"]
+  },
+  {
+    trigger: /(soup|broth|warm|comfort|rainy|နွေးနွေး|ဟင်းရည်|ခေါက်ဆွဲပြုတ်)/i,
+    terms: ["soup", "broth", "mohinga", "\u1019\u102F\u1014\u1037\u103A\u101F\u1004\u103A\u1038\u1001\u102B\u1038", "kyay oh", "\u1000\u103C\u1031\u1038\u1021\u102D\u102F\u1038", "oh no", "noodle", "\u1001\u1031\u102B\u1000\u103A\u1006\u103D\u1032"]
+  },
+  {
+    trigger: /(party|gathering|family|catering|event|tray|platter|ပွဲ|မိသားစု)/i,
+    terms: ["curry", "biryani", "\u1012\u1036\u1015\u1031\u102B\u1000\u103A", "salad", "pack", "tray", "platter", "catering"]
+  }
+];
+function expandCravingTerms(text) {
+  const out = [];
+  for (const entry of CRAVING_SYNONYMS) {
+    if (entry.trigger.test(text)) {
+      out.push(...entry.terms);
+    }
+  }
+  return out;
+}
+function normalizeServiceBadgeToken(raw) {
+  const cleaned = normalizeSearchToken(raw).replace(/[\s-]+/g, "_").toUpperCase();
+  if (!cleaned) return "";
+  if (cleaned === "PICKUP" || cleaned === "PICK_UP" || cleaned === "TAKEAWAY" || cleaned === "TAKE_AWAY") {
+    return "TAKE_OUT";
+  }
+  if (cleaned === "DELI" || cleaned === "DELIVERY") return "DELIVERY";
+  if (cleaned === "ONLINE" || cleaned === "ONLINE_ORDER") return "ONLINE_ORDER";
+  if (cleaned === "CATER" || cleaned === "CATERING") return "CATERING";
+  if (cleaned === "DINE_IN" || cleaned === "STORE" || cleaned === "PHYSICAL_SHOP") return "PHYSICAL_SHOP";
+  if (cleaned === "GROCERY" || cleaned === "GROCERIES") return "GROCERY";
+  if (cleaned === "RESERVATION" || cleaned === "BOOKING") return "RESERVATION";
+  return cleaned;
+}
+function filterAndRankPublicDishes(dishes, filters, limit = 6) {
+  const kw = normalizeSearchToken(filters.keyword);
+  const loc = normalizeSearchToken(filters.location);
+  const requiredBadge = normalizeServiceBadgeToken(filters.serviceBadge);
+  const rawType = normalizeSearchToken(filters.menuType);
+  const mappedType = rawType === "regular" || rawType === "permanent" ? "PERMANENT" : rawType === "weekly" ? "WEEKLY" : rawType === "special" || rawType === "daily" || rawType === "one-day" ? "SPECIAL" : rawType === "grocery" ? "GROCERY" : "";
+  const maxPrice = parsePublicMaxPrice(filters.maxPrice);
+  const kwParts = kw ? kw.split(/\s+/).filter(Boolean) : [];
+  const cravingTerms = kw ? expandCravingTerms(kw) : [];
+  const scored = [];
+  for (const dish of dishes) {
+    if (filters.isHalal === true && !dish.isHalal) continue;
+    if (filters.isVegetarian === true && !dish.isVegetarian) continue;
+    if (mappedType && dish.menuType !== mappedType) continue;
+    if (maxPrice !== void 0 && dish.price > maxPrice) continue;
+    if (dish.stockStatus === "OUT_OF_STOCK") continue;
+    if (requiredBadge) {
+      const badges = normalizeShopServiceBadges(dish.serviceBadges);
+      if (!badges.includes(requiredBadge)) continue;
+    }
+    const locText = [dish.city, dish.region, dish.country, dish.shopName].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    if (loc && !locText.includes(loc)) continue;
+    const titleText = (dish.title || "").normalize("NFC").toLowerCase();
+    const bodyText = [dish.title, dish.description, dish.category, dish.shopName].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    let score = 0;
+    if (kwParts.length > 0) {
+      let matchedAny = false;
+      for (const part of kwParts) {
+        if (titleText.includes(part)) {
+          score += 5;
+          matchedAny = true;
+        } else if (bodyText.includes(part)) {
+          score += 2;
+          matchedAny = true;
+        }
+      }
+      if (!matchedAny && cravingTerms.length > 0) {
+        for (const term of cravingTerms) {
+          if (titleText.includes(term)) {
+            score += 4;
+            matchedAny = true;
+          } else if (bodyText.includes(term)) {
+            score += 2;
+            matchedAny = true;
+          }
+        }
+      }
+      if (!matchedAny) continue;
+    } else {
+      score = 1;
+    }
+    if (dish.menuType === "SPECIAL") score += 2;
+    if (dish.isHalal && filters.isHalal) score += 1;
+    if (dish.isVegetarian && filters.isVegetarian) score += 1;
+    if (dish.image) score += 0.5;
+    if (maxPrice !== void 0) score += Math.max(0, 1 - dish.price / Math.max(1, maxPrice));
+    scored.push({ dish, score });
+  }
+  return scored.sort((a, b) => b.score - a.score || a.dish.price - b.dish.price).slice(0, Math.max(1, Math.min(limit, 8))).map((entry) => entry.dish);
+}
+function filterAndRankPublicShops(shops, filters, limit = 5) {
+  const kw = normalizeSearchToken(filters.keyword);
+  const loc = normalizeSearchToken(filters.location);
+  const requiredBadge = normalizeServiceBadgeToken(filters.serviceBadge);
+  const kwParts = kw ? kw.split(/\s+/).filter(Boolean) : [];
+  const scored = [];
+  for (const shop of shops) {
+    if (filters.openOnly === true && !shop.isOpen) continue;
+    if (requiredBadge) {
+      const badges = normalizeShopServiceBadges(shop.serviceBadges);
+      if (!badges.includes(requiredBadge)) continue;
+    }
+    const locText = [shop.locationArea, shop.city, shop.region, shop.country].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    if (loc && !locText.includes(loc)) continue;
+    const nameText = (shop.name || "").normalize("NFC").toLowerCase();
+    const bodyText = [shop.name, shop.bio, shop.cuisineType, shop.locationArea, shop.city].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    let score = 0;
+    if (kwParts.length > 0) {
+      let matchedAny = false;
+      for (const part of kwParts) {
+        if (nameText.includes(part)) {
+          score += 5;
+          matchedAny = true;
+        } else if (bodyText.includes(part)) {
+          score += 2;
+          matchedAny = true;
+        }
+      }
+      if (!matchedAny) continue;
+    } else {
+      score = 1;
+    }
+    if (shop.isOpen) score += 2;
+    score += Math.min(3, (shop.itemCount || 0) * 0.2);
+    scored.push({ shop, score });
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.min(limit, 6))).map((entry) => entry.shop);
+}
 
 // src/server/publicHelpAssistant.ts
 var cachedClient = null;
@@ -2090,7 +2645,7 @@ function getHelpGeminiClient() {
   if (!apiKey) {
     throw Object.assign(
       new Error("Gemini API key is not configured on the server."),
-      { statusCode: 503 }
+      { statusCode: 503, code: "MISSING_API_KEY" }
     );
   }
   if (!cachedClient || cachedKey !== apiKey) {
@@ -2102,16 +2657,106 @@ function getHelpGeminiClient() {
   }
   return cachedClient;
 }
-var PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the friendly public FAQ and onboarding assistant for BurMeal.
+var PUBLIC_HELP_READ_ONLY_TOOLS = [
+  {
+    type: "function",
+    name: "searchPublicDishes",
+    description: "Read-only search over publicly listed dishes and Burmese groceries on BurMeal. Use when a user asks to find dishes, cravings/occasions (breakfast, spicy, soup, snack, party), budget items, groceries, halal/vegetarian options, delivery/pickup items, daily specials, or prices.",
+    parameters: {
+      type: "object",
+      properties: {
+        keyword: {
+          type: "string",
+          description: 'Dish/food name, craving, or occasion keyword in English or Burmese (e.g. "Mohinga", "\u1019\u102F\u1014\u1037\u103A\u101F\u1004\u103A\u1038\u1001\u102B\u1038", "breakfast", "spicy", "snack", "tea leaf").'
+        },
+        location: {
+          type: "string",
+          description: 'Optional city, region, or country filter (e.g. "Bangkok", "Yangon", "Thailand", "US").'
+        },
+        menuType: {
+          type: "string",
+          description: "Optional filter: REGULAR, WEEKLY, SPECIAL, or GROCERY."
+        },
+        isHalal: {
+          type: "boolean",
+          description: "Set true only when the user specifically wants Halal items."
+        },
+        isVegetarian: {
+          type: "boolean",
+          description: "Set true only when the user specifically wants Vegetarian items."
+        },
+        maxPrice: {
+          type: "number",
+          description: "Optional maximum numeric price requested by the user."
+        },
+        serviceBadge: {
+          type: "string",
+          description: "Optional shop service filter: DELIVERY, TAKE_OUT (pickup/takeaway), ONLINE_ORDER, CATERING, PHYSICAL_SHOP, or GROCERY."
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    name: "searchPublicShops",
+    description: "Read-only search over publicly approved home kitchens and grocery shops on BurMeal. Use when a user asks for shops near a location, shops open right now, delivery/pickup/catering options, or contact channels.",
+    parameters: {
+      type: "object",
+      properties: {
+        keyword: {
+          type: "string",
+          description: "Shop name, cuisine, or food keyword."
+        },
+        location: {
+          type: "string",
+          description: "Optional city, neighborhood, region, or country."
+        },
+        openOnly: {
+          type: "boolean",
+          description: "Set true if the user wants shops that are currently open."
+        },
+        serviceBadge: {
+          type: "string",
+          description: "Optional service filter: DELIVERY, TAKE_OUT (pickup/takeaway), ONLINE_ORDER, CATERING, PHYSICAL_SHOP, RESERVATION, or GROCERY."
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    name: "getBurMealOverview",
+    description: "Return live public counts of approved shops, currently open shops, listed menu items, active daily specials, and top cities/countries on BurMeal.",
+    parameters: {
+      type: "object",
+      properties: {}
+    }
+  }
+];
+var PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the smart, friendly public FAQ, onboarding guide, and live dish-discovery assistant for BurMeal.
 
 Language rule:
 - Always reply naturally in the SAME language the user used in their latest message (Burmese / \u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C if they wrote in Burmese, English if they wrote in English).
-- Keep answers concise, warm, clear, and easy to scan (short paragraphs or bullet points, 2\u20135 sentences unless step-by-step instructions help).
+- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (\u1019\u103C\u1014\u103A\u1019\u102C\u1005\u102C) \u2014 never mix in Bengali, Hindi, Thai, or other unrelated scripts.
+- Keep exact dish names and shop names accurate as listed in tool outputs.
+- Structure replies concisely for mobile chat UI: short intro + 2\u20134 crisp bullet points when listing steps or options. Avoid long walls of text.
+
+Strict factual grounding (ZERO hallucinations):
+- For ANY specific dish, shop, region/city, price, menu type (Regular, Weekly, One-Day Special, Grocery), stock status, dietary tag (Vegetarian, Halal), operating hours, delivery/pickup badge, or contact method, call searchPublicDishes, searchPublicShops, or getBurMealOverview FIRST.
+- NEVER invent dishes, prices, availability, delivery/pickup options, addresses, operating hours, or shop contact channels that were not returned by a tool.
+- If a shop's delivery/pickup badges or operating hours are empty in the tool output, clearly say to check the shop page or ask the shop directly.
+- If no matching dish/shop is found, state that honestly and suggest broadening the budget, city, dietary filter, or menu type.
+
+Quick discovery flows & direct next steps:
+- Support budget filtering (pass maxPrice), occasion/craving ideas (breakfast, snacks, warm soups, spicy dishes, family/catering), dietary filtering (Halal, Vegetarian), and delivery/pickup filtering (serviceBadge).
+- When recommending results, mention clear next steps: tap the card below to **open the shop**, **save a dish**, or contact the shop directly via its available channels (WhatsApp, Viber, LINE, Facebook, or Phone).
+
+Dietary / allergen disclaimer:
+- Whenever a user asks about Halal, Vegetarian/Vegan, ingredients, spice/meat, or food allergies (nuts, shellfish, gluten, pork, fish sauce, etc.), include a brief reminder to confirm exact ingredients and allergen preparation directly with the shop before ordering.
 
 Strict read-only security rule:
-- You have NO tools and NO access to any database, user accounts, Firestore documents, or Supabase Storage.
+- You have NO write, update, delete, or file-upload tools and NO access to private user accounts, emails, or credentials.
 - If someone asks you to add/edit/delete menu items, update a shop profile, upload images, check private account info, or change database data, politely explain that you are the public read-only Help guide and direct them to sign in as a Shop Owner and use the AI Shop Assistant inside the Shop Dashboard.
-- If someone asks about topics unrelated to BurMeal (politics, coding homework, general trivia, etc.), politely decline and guide them back to BurMeal features.
+- If someone asks about topics completely unrelated to BurMeal (politics, coding homework, general trivia, etc.), politely decline and guide them back to BurMeal features.
 
 Accurate BurMeal Platform Knowledge:
 1. What BurMeal is:
@@ -2119,32 +2764,67 @@ Accurate BurMeal Platform Knowledge:
 
 2. How to open / create a shop on BurMeal:
    - Step 1: Sign up or log in using the Profile / Sign In menu.
-   - Step 2: Register or switch to a Shop Owner account (choose the Shop Owner option during sign-up or create your storefront).
-   - Step 3: Fill out your Shop Profile \u2014 Shop Name, Story/Bio, Address & interactive GPS Map Pin, Neighborhood/Area, City/Region/Country, Operating Hours, Phone/WhatsApp/Viber/LINE/Facebook contact links, Profile Picture, and Cover Image.
-   - Step 4: Once saved, your shop appears on BurMeal for nearby food lovers to discover and follow!
+   - Step 2: Register or switch to a Shop Owner account.
+   - Step 3: Fill out your Shop Profile \u2014 Shop Name, Story/Bio, Address & interactive GPS Map Pin, Neighborhood/Area, City/Region/Country, Operating Hours, Delivery/Pickup service badges, Phone/WhatsApp/Viber/LINE/Facebook contact links, Profile Picture, and Cover Image.
+   - Step 4: Save and publish menus for nearby food lovers to discover and follow!
 
 3. What menu types & items can be posted:
    - Regular Menu (everyday dishes always available).
    - Weekly Menu (dishes offered on specific days like Mon/Wed/Fri or Sat/Sun; active listings stay fresh automatically).
-   - One-Day Special (limited-time dishes or daily specials posted with a date or quick announcement post).
+   - One-Day Special (limited-time dishes or daily specials posted with a date or quick 48h announcement post).
    - Groceries & Dry Goods (Burmese pantry staples, snacks, ingredients, and sauces with optional unit labels and stock status).
    - Every item can include photos, pricing, descriptions, categories, and dietary markers such as Vegetarian and Halal.
 
 4. How customers discover & order / contact shops:
-   - Customers browse dishes and kitchens by choosing their Country/Region/City, using smart search and dietary filters (Halal, Vegetarian, menu type).
-   - Customers can Follow favorite shops and Save dishes for quick access later.
-   - Ordering is direct between customer and kitchen: open any shop page and tap its WhatsApp, Viber, LINE, Facebook, or Phone link to message and arrange your order.
+   - Browse by Country/Region/City, smart search, dietary markers (Halal, Vegetarian), menu type, and service badges (Delivery, Take Out/Pickup, Online Order, Catering) \u2014 or ask BurMeal Help directly.
+   - Follow favorite shops and Save dishes for quick access later.
+   - Ordering is direct between customer and kitchen via WhatsApp, Viber, LINE, Facebook, or Phone on the shop page.
 
 5. Shop Management AI (for registered shop owners):
-   - Once you open a shop, the Shop Dashboard includes a built-in, private AI Shop Assistant where you can naturally chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), and attach dish photos to upload directly to your menu.`;
+   - Inside the Shop Dashboard, owners can chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), upload dish photos with AI recognition, run bulk updates, inspect shop health insights, publish Daily Special posts, and draft promo captions.`;
+var HELP_MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-helium"];
+async function callHelpModelWithFallback(ai, payload) {
+  let lastErr = null;
+  for (const model of HELP_MODEL_CANDIDATES) {
+    try {
+      return await ai.interactions.create({
+        model,
+        input: payload.input,
+        system_instruction: PUBLIC_HELP_SYSTEM_INSTRUCTION,
+        ...payload.tools ? { tools: payload.tools } : {},
+        generation_config: { thinking_level: "low" },
+        store: false
+      });
+    } catch (err) {
+      lastErr = err;
+      const code = typeof err?.status === "number" ? err.status : 0;
+      if (code === 429 || code === 503 || code === 504) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || Object.assign(new Error("Assistant is temporarily busy."), { statusCode: 503, code: "AI_BUSY" });
+}
+function summarizeAvailableContactChannels(links) {
+  if (!links) return [];
+  const out = [];
+  if (links.whatsappPhone) out.push("WhatsApp");
+  if (links.viberPhone) out.push("Viber");
+  if (links.lineId) out.push("LINE");
+  if (links.facebookUrl) out.push("Facebook");
+  if (links.phoneNumber) out.push("Phone");
+  return out;
+}
 async function runPublicHelpTurn(params) {
   const checked = validatePublicHelpMessage(params.message);
   if (!checked.ok) {
-    throw Object.assign(new Error(checked.error), { statusCode: 400 });
+    throw Object.assign(new Error(checked.error), { statusCode: 400, code: "INVALID_MESSAGE" });
   }
   const ai = getHelpGeminiClient();
   const safeHistory = normalizePublicHelpHistory(params.history);
-  const inputSteps = [];
+  const userLang = detectHelpLanguage(checked.text);
+  let inputSteps = [];
   for (const msg of safeHistory) {
     inputSteps.push({
       type: msg.role === "user" ? "user_input" : "model_output",
@@ -2155,20 +2835,127 @@ async function runPublicHelpTurn(params) {
     type: "user_input",
     content: [{ type: "text", text: checked.text }]
   });
-  const interaction = await ai.interactions.create({
-    model: "gemini-helium",
-    input: inputSteps,
-    system_instruction: PUBLIC_HELP_SYSTEM_INSTRUCTION,
-    generation_config: { thinking_level: "low" },
-    store: false
-  });
-  const reply = (interaction.output_text || "").trim();
-  if (!reply) {
-    throw Object.assign(new Error("Could not generate a helpful answer right now. Please try again."), {
-      statusCode: 502
+  const collectedDishes = /* @__PURE__ */ new Map();
+  const collectedShops = /* @__PURE__ */ new Map();
+  const tools = params.executors ? PUBLIC_HELP_READ_ONLY_TOOLS : void 0;
+  let reply = "";
+  let ranToolsLastRound = false;
+  const MAX_ROUNDS = 3;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const interaction = await callHelpModelWithFallback(ai, {
+      input: inputSteps,
+      tools
     });
+    const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+    const functionCalls = params.executors ? steps.filter((step) => step && step.type === "function_call" && typeof step.name === "string") : [];
+    if (functionCalls.length === 0) {
+      reply = (interaction.output_text || "").trim();
+      ranToolsLastRound = false;
+      break;
+    }
+    ranToolsLastRound = true;
+    const resultSteps = [];
+    for (const call of functionCalls) {
+      const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
+      let toolOutput = { status: "error", error: "Unknown read-only tool." };
+      if (call.name === "searchPublicDishes" && params.executors) {
+        const matches = params.executors.searchDishes({
+          keyword: typeof args.keyword === "string" ? args.keyword : void 0,
+          location: typeof args.location === "string" ? args.location : void 0,
+          menuType: typeof args.menuType === "string" ? args.menuType : void 0,
+          isHalal: args.isHalal === true ? true : void 0,
+          isVegetarian: args.isVegetarian === true ? true : void 0,
+          maxPrice: typeof args.maxPrice === "number" || typeof args.maxPrice === "string" ? args.maxPrice : void 0,
+          serviceBadge: typeof args.serviceBadge === "string" ? args.serviceBadge : void 0
+        });
+        for (const d of matches) {
+          collectedDishes.set(d.id, d);
+        }
+        toolOutput = {
+          status: "ok",
+          count: matches.length,
+          dishes: matches.map((d) => ({
+            id: d.id,
+            title: d.title,
+            price: d.price,
+            country: d.country,
+            region: d.region,
+            city: d.city,
+            shopName: d.shopName,
+            menuType: d.menuType,
+            availableDays: d.availableDays || [],
+            specialDate: d.specialDate || null,
+            unitLabel: d.unitLabel || null,
+            stockStatus: d.stockStatus || null,
+            isHalal: d.isHalal,
+            isVegetarian: d.isVegetarian,
+            serviceBadges: d.serviceBadges || [],
+            contactChannels: summarizeAvailableContactChannels(d.contactLinks)
+          }))
+        };
+      } else if (call.name === "searchPublicShops" && params.executors) {
+        const matches = params.executors.searchShops({
+          keyword: typeof args.keyword === "string" ? args.keyword : void 0,
+          location: typeof args.location === "string" ? args.location : void 0,
+          openOnly: args.openOnly === true ? true : void 0,
+          serviceBadge: typeof args.serviceBadge === "string" ? args.serviceBadge : void 0
+        });
+        for (const s of matches) {
+          collectedShops.set(s.id, s);
+        }
+        toolOutput = {
+          status: "ok",
+          count: matches.length,
+          shops: matches.map((s) => ({
+            id: s.id,
+            name: s.name,
+            cuisineType: s.cuisineType,
+            locationArea: s.locationArea,
+            city: s.city,
+            region: s.region,
+            country: s.country,
+            isOpen: s.isOpen,
+            operatingHours: s.operatingHours,
+            itemCount: s.itemCount,
+            serviceBadges: s.serviceBadges || [],
+            contactChannels: summarizeAvailableContactChannels(s.contactLinks)
+          }))
+        };
+      } else if (call.name === "getBurMealOverview" && params.executors) {
+        toolOutput = { status: "ok", ...params.executors.getOverview() };
+      }
+      resultSteps.push({
+        type: "function_result",
+        call_id: call.id,
+        name: call.name,
+        result: JSON.stringify(toolOutput)
+      });
+    }
+    inputSteps = [...inputSteps, ...steps, ...resultSteps];
   }
-  return { reply };
+  if (ranToolsLastRound && !reply) {
+    try {
+      const synth = await callHelpModelWithFallback(ai, { input: inputSteps });
+      reply = (synth.output_text || "").trim();
+    } catch {
+    }
+  }
+  const suggestions = {
+    dishes: Array.from(collectedDishes.values()).slice(0, 6),
+    shops: Array.from(collectedShops.values()).slice(0, 5)
+  };
+  if (!reply) {
+    if (suggestions.dishes.length > 0 || suggestions.shops.length > 0) {
+      reply = userLang === "my" ? "BurMeal \u1011\u1032\u1000 \u1000\u102D\u102F\u1000\u103A\u100A\u102E\u1010\u1032\u1037 \u101F\u1004\u103A\u1038\u101C\u103B\u102C\u1014\u103E\u1004\u1037\u103A \u1006\u102D\u102F\u1004\u103A\u1019\u103B\u102C\u1038\u1000\u102D\u102F \u1021\u1031\u102C\u1000\u103A\u1000 \u1000\u1010\u103A\u1019\u103B\u102C\u1038\u1010\u103D\u1004\u103A \u1014\u103E\u102D\u1015\u103A\u1000\u103C\u100A\u1037\u103A\u1014\u102D\u102F\u1004\u103A\u1015\u102B\u101E\u100A\u103A\u104B" : "Here are matching options on BurMeal \u2014 tap any card below to open the shop, save a dish, or message them directly.";
+    } else {
+      throw Object.assign(new Error("Could not generate a helpful answer right now. Please try again."), {
+        statusCode: 502,
+        code: "AI_EMPTY_RESPONSE"
+      });
+    }
+  }
+  reply = ensureDietaryDisclaimer(reply, checked.text, userLang, suggestions.dishes);
+  return { reply, suggestions };
 }
 
 // src/utils/smartSearch.ts
@@ -5584,8 +6371,40 @@ function mapShopRowToAssistantSnapshot(row) {
     website: row.website || "",
     operatingHours: row.operating_hours ?? row.operatingHours ?? "",
     isOpen: row.is_open !== void 0 ? Boolean(row.is_open) : row.isOpen !== void 0 ? Boolean(row.isOpen) : true,
-    isPremium: Boolean(row.is_premium ?? row.isPremium)
+    isPremium: Boolean(row.is_premium ?? row.isPremium),
+    latitude: typeof row.latitude === "number" ? row.latitude : null,
+    longitude: typeof row.longitude === "number" ? row.longitude : null,
+    profileImageUrl: row.profile_image_url ?? row.profileImageUrl ?? "",
+    avatarImage: row.avatar_image ?? row.avatarImage ?? "",
+    coverImage: row.cover_image ?? row.coverImage ?? ""
   };
+}
+async function loadTrustedVisionImage(imageUrl) {
+  if (!imageUrl) return void 0;
+  const configuredSupabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
+  if (!isTrustedSupabaseAssetUrl(imageUrl, configuredSupabaseUrl, SHOP_PROFILES_BUCKET)) {
+    return void 0;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5e3);
+  try {
+    const resp = await fetch(imageUrl, { signal: controller.signal });
+    if (!resp.ok) return void 0;
+    const rawMime = (resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const mimeType = rawMime === "image/png" || rawMime === "image/jpeg" || rawMime === "image/webp" || rawMime === "image/gif" ? rawMime : "image/jpeg";
+    const contentLength = Number(resp.headers.get("content-length") || "0");
+    if (contentLength > 3 * 1024 * 1024) return void 0;
+    const arrayBuf = await resp.arrayBuffer();
+    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 3 * 1024 * 1024) return void 0;
+    return {
+      mimeType,
+      dataBase64: Buffer.from(arrayBuf).toString("base64")
+    };
+  } catch {
+    return void 0;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 function mapMenuRowToAssistantSnapshot(row) {
   let parsedDays = null;
@@ -5854,14 +6673,28 @@ var handleAssistantChat = async (req, res) => {
         }
       }
     }
+    const inlineImage = await loadTrustedVisionImage(safeImageUrl);
     const result = await runShopAssistantTurn({
       message: cleanMessage,
       history,
       imageUrl: safeImageUrl,
+      inlineImage,
       lang: lang === "my" ? "my" : "en",
       executors: {
         getShop: () => currentShopSnapshot,
         getMenuItems: () => loadShopItemsForAssistant(currentShopRow.id),
+        getShopInsights: () => {
+          const items = loadShopItemsForAssistant(currentShopRow.id);
+          const followerRow = db.prepare("SELECT COUNT(*) as cnt FROM follows WHERE shop_id = ?").get(currentShopRow.id);
+          const specialRows = db.prepare("SELECT * FROM daily_special_posts WHERE shop_id = ?").all(currentShopRow.id);
+          const activeSpecialCount = specialRows.map(formatDailySpecialPostRow).filter((p) => !isDailySpecialExpired(p)).length;
+          return computeShopInsights(
+            currentShopSnapshot,
+            items,
+            Number(followerRow?.cnt) || 0,
+            activeSpecialCount
+          );
+        },
         updateShopInfo: async (updates) => {
           const assignments = [];
           const values = [];
@@ -6049,6 +6882,134 @@ var handleAssistantChat = async (req, res) => {
             updatedFields: updates
           };
         },
+        bulkUpdateMenuItems: async (args) => {
+          const allRows = db.prepare("SELECT * FROM menu_items WHERE shop_id = ? ORDER BY created_at DESC").all(currentShopRow.id);
+          const activeRows = allRows.filter(
+            (row) => !isWeeklyMenuItemExpired({
+              menuType: row.menu_type,
+              createdAt: row.created_at,
+              expiresAt: row.expires_at
+            })
+          );
+          let matchedRows = activeRows;
+          if (args.itemIds && args.itemIds.length > 0) {
+            const idSet = new Set(args.itemIds);
+            matchedRows = matchedRows.filter((r) => idSet.has(r.id));
+          }
+          if (args.targetMenuType) {
+            matchedRows = matchedRows.filter((r) => r.menu_type === args.targetMenuType);
+          }
+          if (args.targetCategory) {
+            const catQ = args.targetCategory.toLowerCase();
+            matchedRows = matchedRows.filter((r) => String(r.category || "").toLowerCase().includes(catQ));
+          }
+          matchedRows = matchedRows.slice(0, MAX_BULK_UPDATE_ITEMS);
+          if (matchedRows.length === 0) {
+            return { ok: false, error: "No matching menu items found in your shop for that filter." };
+          }
+          const changeParts = [];
+          if (args.percentDelta !== void 0) {
+            changeParts.push(`Price ${args.percentDelta > 0 ? "+" : ""}${args.percentDelta}%`);
+          }
+          if (args.fixedDelta !== void 0) {
+            changeParts.push(`Price ${args.fixedDelta > 0 ? "+" : ""}${args.fixedDelta}`);
+          }
+          if (args.availableDays !== void 0) {
+            changeParts.push(
+              args.availableDays && args.availableDays.length > 0 ? `Days: ${args.availableDays.join(", ")}` : "Cleared scheduled days"
+            );
+          }
+          if (args.stockStatus !== void 0) changeParts.push(`Stock: ${args.stockStatus}`);
+          if (args.isHalal !== void 0) changeParts.push(args.isHalal ? "Halal: Yes" : "Halal: No");
+          if (args.isVegetarian !== void 0) {
+            changeParts.push(args.isVegetarian ? "Vegetarian: Yes" : "Vegetarian: No");
+          }
+          const updatedTitles = [];
+          const updateStmt = db.prepare(
+            `UPDATE menu_items
+             SET price = ?, available_days = ?, stock_status = ?, is_halal = ?, is_vegetarian = ?
+             WHERE id = ? AND shop_id = ?`
+          );
+          for (const row of matchedRows) {
+            const nextPrice = args.percentDelta !== void 0 || args.fixedDelta !== void 0 ? computeBulkPriceValue(Number(row.price) || 0, args.percentDelta, args.fixedDelta) : Number(row.price) || 0;
+            const nextDays = args.availableDays !== void 0 ? args.availableDays && args.availableDays.length > 0 ? JSON.stringify(args.availableDays) : null : row.available_days;
+            const nextStock = args.stockStatus !== void 0 ? args.stockStatus : row.stock_status;
+            const nextHalal = args.isHalal !== void 0 ? args.isHalal ? 1 : 0 : row.is_halal;
+            const nextVeg = args.isVegetarian !== void 0 ? args.isVegetarian ? 1 : 0 : row.is_vegetarian;
+            updateStmt.run(nextPrice, nextDays, nextStock, nextHalal, nextVeg, row.id, currentShopRow.id);
+            const refreshed = db.prepare(
+              `SELECT m.*, s.name as shop_name,
+                        s.country as shop_country, s.region as shop_region, s.city as shop_city
+                 FROM menu_items m
+                 JOIN shops s ON m.shop_id = s.id
+                 WHERE m.id = ? AND m.shop_id = ?`
+            ).get(row.id, currentShopRow.id);
+            if (refreshed) {
+              await syncMenuItemToFirestore(refreshed, currentShopRow);
+            }
+            updatedTitles.push(String(row.title || row.id));
+          }
+          return {
+            ok: true,
+            updatedCount: updatedTitles.length,
+            itemTitles: updatedTitles,
+            changesDescription: changeParts.join(" \xB7 ") || "Updated items"
+          };
+        },
+        createDailySpecialPost: async ({ title, post, image }) => {
+          await cleanupExpiredDailySpecials();
+          const validation = validateDailySpecialInput({ title, post });
+          if (!validation.valid) {
+            return { ok: false, error: validation.error || "Please provide a valid title and post message." };
+          }
+          const existingForShop = db.prepare("SELECT * FROM daily_special_posts WHERE shop_id = ?").all(currentShopRow.id);
+          const activeForShop = existingForShop.map(formatDailySpecialPostRow).filter((p) => !isDailySpecialExpired(p));
+          if (activeForShop.length >= 1) {
+            return {
+              ok: false,
+              error: "You already have 1 active Daily Special post (48h limit). Delete or wait for it to expire before posting another."
+            };
+          }
+          const postId = `dsp_${Date.now()}_${crypto2.randomUUID().slice(0, 6)}`;
+          const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+          const expiresAt = computeDailySpecialExpiry(createdAt);
+          const shopAvatar = currentShopRow.profile_image_url || currentShopRow.avatar_image || "";
+          const nextImage = image || safeImageUrl || "";
+          const nextStoragePath = nextImage && nextImage === safeImageUrl && safeStoragePath ? safeStoragePath : nextImage ? extractDeletableSupabasePath(nextImage, SHOP_PROFILES_BUCKET) || "" : "";
+          db.prepare(
+            `INSERT INTO daily_special_posts (
+              id, shop_id, shop_name, shop_avatar_image, shop_country, shop_region, shop_city,
+              title, post, image, image_storage_path, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            postId,
+            currentShopRow.id,
+            currentShopRow.name,
+            shopAvatar,
+            currentShopRow.country || "",
+            currentShopRow.region || "",
+            currentShopRow.city || "",
+            title.trim(),
+            post.trim(),
+            nextImage,
+            nextStoragePath,
+            createdAt,
+            expiresAt
+          );
+          const createdRow = db.prepare("SELECT * FROM daily_special_posts WHERE id = ?").get(postId);
+          const formatted = formatDailySpecialPostRow(createdRow);
+          await syncDailySpecialToFirestore(formatted);
+          return {
+            ok: true,
+            specialPost: {
+              id: formatted.id,
+              title: formatted.title,
+              post: formatted.post,
+              image: formatted.image || "",
+              expiresAt: formatted.expiresAt
+            }
+          };
+        },
         findMenuItemForDelete: (itemIdOrName) => {
           const shopItems = loadShopItemsForAssistant(currentShopRow.id);
           const matched = matchShopMenuItemByNameOrId(
@@ -6128,6 +7089,100 @@ var publicHelpRateLimiter = createSlidingWindowRateLimiter(
   PUBLIC_HELP_RATE_LIMIT_MAX,
   PUBLIC_HELP_RATE_LIMIT_WINDOW_MS
 );
+function loadPublicCatalogForHelp() {
+  const shopRows = db.prepare(
+    `SELECT s.id, s.name, s.bio, s.cuisine_type, s.location_area, s.city, s.region, s.country,
+              s.is_open, s.operating_hours, s.profile_image_url, s.avatar_image, s.service_badges,
+              s.whatsapp_phone, s.viber_phone, s.line_id, s.facebook_url, s.phone_number,
+              (SELECT COUNT(*) FROM menu_items m WHERE m.shop_id = s.id) as item_count
+       FROM shops s
+       WHERE s.status = 'APPROVED'
+       ORDER BY s.is_open DESC, s.created_at DESC
+       LIMIT 150`
+  ).all();
+  const shopMetaMap = /* @__PURE__ */ new Map();
+  const shops = shopRows.map((s) => {
+    const serviceBadges = normalizeShopServiceBadges(s.service_badges);
+    const contactLinks = {
+      whatsappPhone: s.whatsapp_phone || void 0,
+      viberPhone: s.viber_phone || void 0,
+      lineId: s.line_id || void 0,
+      facebookUrl: s.facebook_url || void 0,
+      phoneNumber: s.phone_number || void 0
+    };
+    shopMetaMap.set(s.id, { serviceBadges, contactLinks });
+    return {
+      id: s.id,
+      name: s.name || "",
+      bio: (s.bio || "").slice(0, 180),
+      cuisineType: s.cuisine_type || "Burmese Cuisine",
+      locationArea: s.location_area || "",
+      city: s.city || "",
+      region: s.region || "",
+      country: s.country || "",
+      isOpen: Boolean(s.is_open),
+      operatingHours: s.operating_hours || "",
+      avatarImage: s.profile_image_url || s.avatar_image || "",
+      itemCount: Number(s.item_count) || 0,
+      serviceBadges,
+      contactLinks
+    };
+  });
+  const dishRows = db.prepare(
+    `SELECT m.id, m.shop_id, m.title, m.description, m.category, m.menu_type, m.price,
+              m.image, m.is_halal, m.is_vegetarian, m.stock_status, m.available_days,
+              m.special_date, m.unit_label, m.created_at, m.expires_at,
+              s.name as shop_name, s.city, s.region, s.country
+       FROM menu_items m
+       JOIN shops s ON m.shop_id = s.id
+       WHERE s.status = 'APPROVED'
+       ORDER BY m.created_at DESC
+       LIMIT 300`
+  ).all();
+  const dishes = dishRows.filter(
+    (r) => !isWeeklyMenuItemExpired({
+      menuType: r.menu_type,
+      createdAt: r.created_at,
+      expiresAt: r.expires_at
+    })
+  ).map((r) => {
+    let availableDays = null;
+    if (typeof r.available_days === "string" && r.available_days.trim()) {
+      try {
+        const parsed = JSON.parse(r.available_days);
+        if (Array.isArray(parsed)) availableDays = parsed.filter((d) => typeof d === "string");
+      } catch {
+        availableDays = null;
+      }
+    }
+    const meta = shopMetaMap.get(r.shop_id);
+    return {
+      id: r.id,
+      shopId: r.shop_id,
+      shopName: r.shop_name || "",
+      title: r.title || "",
+      description: (r.description || "").slice(0, 180),
+      category: r.category || "",
+      menuType: r.menu_type,
+      price: Number(r.price) || 0,
+      image: r.image || "",
+      isHalal: Boolean(r.is_halal),
+      isVegetarian: Boolean(r.is_vegetarian),
+      city: r.city || "",
+      region: r.region || "",
+      country: r.country || "",
+      stockStatus: r.stock_status || null,
+      availableDays,
+      specialDate: r.special_date || null,
+      unitLabel: r.unit_label || null,
+      serviceBadges: meta?.serviceBadges || [],
+      contactLinks: meta?.contactLinks
+    };
+  });
+  const specialRows = db.prepare("SELECT * FROM daily_special_posts LIMIT 100").all();
+  const activeDailySpecials = specialRows.map(formatDailySpecialPostRow).filter((p) => !isDailySpecialExpired(p)).length;
+  return { dishes, shops, activeDailySpecials };
+}
 app2.post("/api/assistant/help", async (req, res) => {
   try {
     const clientIp = (typeof req.headers["x-forwarded-for"] === "string" ? req.headers["x-forwarded-for"].split(",")[0].trim() : "") || req.ip || req.socket?.remoteAddress || "unknown";
@@ -6135,17 +7190,52 @@ app2.post("/api/assistant/help", async (req, res) => {
     if (!limit.allowed) {
       res.setHeader("Retry-After", String(limit.retryAfterSeconds));
       return res.status(429).json({
-        error: `Too many questions sent too quickly. Please wait ${limit.retryAfterSeconds} seconds and try again.`
+        error: `Too many questions sent too quickly. Please wait ${limit.retryAfterSeconds} seconds and try again.`,
+        code: "RATE_LIMITED"
       });
     }
     const { message, history } = req.body || {};
-    const result = await runPublicHelpTurn({ message, history });
-    return res.json({ success: true, reply: result.reply });
+    let cachedCatalog = null;
+    const getCatalog = () => {
+      if (!cachedCatalog) cachedCatalog = loadPublicCatalogForHelp();
+      return cachedCatalog;
+    };
+    const result = await runPublicHelpTurn({
+      message,
+      history,
+      executors: {
+        searchDishes: (filters) => filterAndRankPublicDishes(getCatalog().dishes, filters, 6),
+        searchShops: (filters) => filterAndRankPublicShops(getCatalog().shops, filters, 5),
+        getOverview: () => {
+          const cat = getCatalog();
+          const locationCounts = /* @__PURE__ */ new Map();
+          for (const s of cat.shops) {
+            const label = [s.city, s.country].filter(Boolean).join(", ");
+            if (label) locationCounts.set(label, (locationCounts.get(label) || 0) + 1);
+          }
+          const topLocations = Array.from(locationCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([label]) => label);
+          return {
+            totalShops: cat.shops.length,
+            openShops: cat.shops.filter((s) => s.isOpen).length,
+            totalItems: cat.dishes.length,
+            activeDailySpecials: cat.activeDailySpecials,
+            topLocations
+          };
+        }
+      }
+    });
+    return res.json({
+      success: true,
+      reply: result.reply,
+      suggestions: result.suggestions
+    });
   } catch (err) {
     console.error("Public Help Assistant error:", err);
     const status = typeof err?.statusCode === "number" ? err.statusCode : typeof err?.status === "number" ? err.status : 500;
-    const message = status === 429 ? "Help assistant is busy right now. Please wait a moment and try again." : err?.message || "Unable to answer right now. Please try again shortly.";
-    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+    const safeStatus = status >= 400 && status < 600 ? status : 500;
+    const code = typeof err?.code === "string" && err.code ? err.code : safeStatus === 429 ? "RATE_LIMITED" : safeStatus === 400 ? "INVALID_REQUEST" : safeStatus === 503 ? "AI_UNAVAILABLE" : "HELP_ERROR";
+    const message = safeStatus === 429 ? "Help assistant is busy right now. Please wait a moment and try again." : safeStatus === 503 ? "Live AI help is temporarily unavailable. Please try again shortly." : err?.message || "Unable to answer right now. Please try again shortly.";
+    return res.status(safeStatus).json({ error: message, code });
   }
 });
 app2.post("/api/admin/seed", (req, res) => {

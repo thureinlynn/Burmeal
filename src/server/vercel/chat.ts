@@ -3,31 +3,31 @@ import { collection, getDocs, query, where } from 'firebase/firestore';
 import {
   AssistantMenuItemSnapshot,
   runShopAssistantTurn,
-} from '../../src/server/shopAssistant';
+} from '../shopAssistant';
 import {
   adjustShopItemCountInFirestore,
   serverDb,
   syncDailySpecialToFirestore,
   syncMenuItemToFirestore,
   syncShopToFirestore,
-} from '../../src/server/firestoreSync';
+} from '../firestoreSync';
 import {
   MAX_BULK_UPDATE_ITEMS,
   computeBulkPriceValue,
   computeShopInsights,
   matchShopMenuItemByNameOrId,
   validateShopAssistantImageUrl,
-} from '../../src/utils/shopAssistantHelpers';
+} from '../../utils/shopAssistantHelpers';
 import {
   computeDailySpecialExpiry,
   isDailySpecialExpired,
   validateDailySpecialInput,
-} from '../../src/utils/dailySpecialHelpers';
-import { isLimitedMenuType, validateMenuItemLimit } from '../../src/utils/menuLimitHelpers';
+} from '../../utils/dailySpecialHelpers';
+import { isLimitedMenuType, validateMenuItemLimit } from '../../utils/menuLimitHelpers';
 import {
   computeWeeklyMenuExpiry,
   resolveMenuItemExpiryOnUpdate,
-} from '../../src/utils/weeklyMenuHelpers';
+} from '../../utils/weeklyMenuHelpers';
 import {
   SHOP_PROFILES_BUCKET,
   ensurePostJson,
@@ -37,7 +37,7 @@ import {
   mapFsShopToSnapshot,
   readJsonBody,
   verifyOwnedShopInFirestore,
-} from '../_assistantShared';
+} from './assistantShared';
 
 export default async function handler(req: any, res: any) {
   if (!ensurePostJson(req, res)) return;

@@ -3644,8 +3644,97 @@ export default function App() {
       {user?.role !== 'SHOP_OWNER' && currentTab !== 'admin' && (
         <PublicHelpDrawer
           onSelectShop={handleSelectShop}
+          savedItemIds={effectiveSavedIds}
+          catalogShops={allKnownShops
+            .filter((s) => s.status === 'APPROVED')
+            .map((s) => ({
+              id: s.id,
+              name: s.name,
+              bio: (s.bio || '').slice(0, 180),
+              cuisineType: s.cuisineType || 'Burmese Cuisine',
+              locationArea: s.locationArea || '',
+              city: s.city || '',
+              region: s.region || '',
+              country: s.country || '',
+              isOpen: s.isOpen !== false,
+              operatingHours: s.operatingHours || '',
+              avatarImage: s.profileImageUrl || s.avatarImage || '',
+              itemCount: s.itemCount || 0,
+              serviceBadges: s.serviceBadges || [],
+              contactLinks: {
+                whatsappPhone: s.whatsappPhone,
+                viberPhone: s.viberPhone,
+                lineId: s.lineId,
+                facebookUrl: s.facebookUrl,
+                phoneNumber: s.phoneNumber,
+              },
+            }))}
+          catalogDishes={allKnownItems
+            .filter((i) => i.menuType !== 'ALL')
+            .map((i) => {
+              const parentShop = allKnownShops.find((s) => s.id === i.shopId);
+              return {
+                id: i.id,
+                shopId: i.shopId,
+                shopName: i.shopName || parentShop?.name || '',
+                title: i.title,
+                description: (i.description || '').slice(0, 180),
+                category: i.category || '',
+                menuType: i.menuType as 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY',
+                price: Number(i.price) || 0,
+                image: i.image || '',
+                isHalal: Boolean(i.isHalal),
+                isVegetarian: Boolean(i.isVegetarian),
+                city: i.shopCity || parentShop?.city || '',
+                region: i.shopRegion || parentShop?.region || '',
+                country: i.shopCountry || i.country || parentShop?.country || '',
+                stockStatus: i.stockStatus || null,
+                availableDays: i.availableDays || null,
+                specialDate: i.specialDate || null,
+                unitLabel: i.unitLabel || null,
+                serviceBadges: parentShop?.serviceBadges || [],
+                contactLinks: parentShop
+                  ? {
+                      whatsappPhone: parentShop.whatsappPhone,
+                      viberPhone: parentShop.viberPhone,
+                      lineId: parentShop.lineId,
+                      facebookUrl: parentShop.facebookUrl,
+                      phoneNumber: parentShop.phoneNumber,
+                    }
+                  : i.contactLinks,
+              };
+            })}
+          onToggleSaveItem={(dish) => {
+            const existing = allKnownItems.find((m) => m.id === dish.id);
+            if (existing) {
+              void handleToggleSave(existing);
+              return;
+            }
+            void handleToggleSave({
+              id: dish.id,
+              shopId: dish.shopId,
+              shopName: dish.shopName,
+              title: dish.title,
+              description: dish.description,
+              category: dish.category,
+              menuType: dish.menuType,
+              price: dish.price,
+              image: dish.image,
+              isHalal: dish.isHalal,
+              isVegetarian: dish.isVegetarian,
+              shopCity: dish.city,
+              shopRegion: dish.region,
+              shopCountry: dish.country,
+              stockStatus: (dish.stockStatus as MenuItem['stockStatus']) || undefined,
+              availableDays: dish.availableDays || undefined,
+              specialDate: dish.specialDate || undefined,
+              unitLabel: dish.unitLabel || undefined,
+              contactLinks: dish.contactLinks,
+              createdAt: new Date().toISOString(),
+            });
+          }}
           onSelectItemById={(dish) => {
-            const existing = menuItems.find((m) => m.id === dish.id);
+            const existing = allKnownItems.find((m) => m.id === dish.id);
             if (existing) {
               handleSelectItem(existing);
               return;
@@ -3667,6 +3756,9 @@ export default function App() {
               shopCountry: dish.country,
               stockStatus: (dish.stockStatus as MenuItem['stockStatus']) || undefined,
               availableDays: dish.availableDays || undefined,
+              specialDate: dish.specialDate || undefined,
+              unitLabel: dish.unitLabel || undefined,
+              contactLinks: dish.contactLinks,
               createdAt: new Date().toISOString(),
             });
           }}

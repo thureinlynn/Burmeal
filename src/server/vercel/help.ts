@@ -1,16 +1,16 @@
-import { runPublicHelpTurn } from '../../src/server/publicHelpAssistant';
+import { runPublicHelpTurn } from '../publicHelpAssistant';
 import {
   PUBLIC_HELP_RATE_LIMIT_MAX,
   PUBLIC_HELP_RATE_LIMIT_WINDOW_MS,
   createSlidingWindowRateLimiter,
   filterAndRankPublicDishes,
   filterAndRankPublicShops,
-} from '../../src/utils/publicHelpHelpers';
+} from '../../utils/publicHelpHelpers';
 import {
   ensurePostJson,
   loadPublicCatalogFromFirestore,
   readJsonBody,
-} from '../_assistantShared';
+} from './assistantShared';
 
 const rateLimiter = createSlidingWindowRateLimiter(
   PUBLIC_HELP_RATE_LIMIT_MAX,
@@ -32,6 +32,7 @@ export default async function handler(req: any, res: any) {
       res.setHeader('Retry-After', String(limit.retryAfterSeconds));
       return res.status(429).json({
         error: `Too many questions sent too quickly. Please wait ${limit.retryAfterSeconds} seconds and try again.`,
+        code: 'RATE_LIMITED',
       });
     }
 
@@ -86,10 +87,23 @@ export default async function handler(req: any, res: any) {
         : typeof err?.status === 'number'
         ? err.status
         : 500;
+    const safeStatus = status >= 400 && status < 600 ? status : 500;
+    const code =
+      typeof err?.code === 'string' && err.code
+        ? err.code
+        : safeStatus === 429
+        ? 'RATE_LIMITED'
+        : safeStatus === 400
+        ? 'INVALID_REQUEST'
+        : safeStatus === 503
+        ? 'AI_UNAVAILABLE'
+        : 'HELP_ERROR';
     const message =
-      status === 429
+      safeStatus === 429
         ? 'Help assistant is busy right now. Please wait a moment and try again.'
+        : safeStatus === 503
+        ? 'Live AI help is temporarily unavailable. Please try again shortly.'
         : err?.message || 'Unable to answer right now. Please try again shortly.';
-    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+    return res.status(safeStatus).json({ error: message, code });
   }
 }

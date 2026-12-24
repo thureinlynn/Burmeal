@@ -4254,7 +4254,8 @@ function loadPublicCatalogForHelp(): {
   const shopRows = db
     .prepare(
       `SELECT s.id, s.name, s.bio, s.cuisine_type, s.location_area, s.city, s.region, s.country,
-              s.is_open, s.operating_hours, s.profile_image_url, s.avatar_image,
+              s.is_open, s.operating_hours, s.profile_image_url, s.avatar_image, s.service_badges,
+              s.whatsapp_phone, s.viber_phone, s.line_id, s.facebook_url, s.phone_number,
               (SELECT COUNT(*) FROM menu_items m WHERE m.shop_id = s.id) as item_count
        FROM shops s
        WHERE s.status = 'APPROVED'
@@ -4263,26 +4264,44 @@ function loadPublicCatalogForHelp(): {
     )
     .all() as any[];
 
-  const shops: PublicShopSuggestion[] = shopRows.map((s) => ({
-    id: s.id,
-    name: s.name || '',
-    bio: (s.bio || '').slice(0, 180),
-    cuisineType: s.cuisine_type || 'Burmese Cuisine',
-    locationArea: s.location_area || '',
-    city: s.city || '',
-    region: s.region || '',
-    country: s.country || '',
-    isOpen: Boolean(s.is_open),
-    operatingHours: s.operating_hours || '',
-    avatarImage: s.profile_image_url || s.avatar_image || '',
-    itemCount: Number(s.item_count) || 0,
-  }));
+  const shopMetaMap = new Map<
+    string,
+    { serviceBadges: string[]; contactLinks: PublicShopSuggestion['contactLinks'] }
+  >();
+
+  const shops: PublicShopSuggestion[] = shopRows.map((s) => {
+    const serviceBadges = normalizeShopServiceBadges(s.service_badges);
+    const contactLinks = {
+      whatsappPhone: s.whatsapp_phone || undefined,
+      viberPhone: s.viber_phone || undefined,
+      lineId: s.line_id || undefined,
+      facebookUrl: s.facebook_url || undefined,
+      phoneNumber: s.phone_number || undefined,
+    };
+    shopMetaMap.set(s.id, { serviceBadges, contactLinks });
+    return {
+      id: s.id,
+      name: s.name || '',
+      bio: (s.bio || '').slice(0, 180),
+      cuisineType: s.cuisine_type || 'Burmese Cuisine',
+      locationArea: s.location_area || '',
+      city: s.city || '',
+      region: s.region || '',
+      country: s.country || '',
+      isOpen: Boolean(s.is_open),
+      operatingHours: s.operating_hours || '',
+      avatarImage: s.profile_image_url || s.avatar_image || '',
+      itemCount: Number(s.item_count) || 0,
+      serviceBadges,
+      contactLinks,
+    };
+  });
 
   const dishRows = db
     .prepare(
       `SELECT m.id, m.shop_id, m.title, m.description, m.category, m.menu_type, m.price,
               m.image, m.is_halal, m.is_vegetarian, m.stock_status, m.available_days,
-              m.created_at, m.expires_at,
+              m.special_date, m.unit_label, m.created_at, m.expires_at,
               s.name as shop_name, s.city, s.region, s.country
        FROM menu_items m
        JOIN shops s ON m.shop_id = s.id
@@ -4311,6 +4330,7 @@ function loadPublicCatalogForHelp(): {
           availableDays = null;
         }
       }
+      const meta = shopMetaMap.get(r.shop_id);
       return {
         id: r.id,
         shopId: r.shop_id,
@@ -4328,6 +4348,10 @@ function loadPublicCatalogForHelp(): {
         country: r.country || '',
         stockStatus: r.stock_status || null,
         availableDays,
+        specialDate: r.special_date || null,
+        unitLabel: r.unit_label || null,
+        serviceBadges: meta?.serviceBadges || [],
+        contactLinks: meta?.contactLinks,
       };
     });
 
@@ -4354,6 +4378,7 @@ app.post('/api/assistant/help', async (req: Request, res: Response) => {
       res.setHeader('Retry-After', String(limit.retryAfterSeconds));
       return res.status(429).json({
         error: `Too many questions sent too quickly. Please wait ${limit.retryAfterSeconds} seconds and try again.`,
+        code: 'RATE_LIMITED',
       });
     }
 
@@ -4404,11 +4429,24 @@ app.post('/api/assistant/help', async (req: Request, res: Response) => {
         : typeof err?.status === 'number'
         ? err.status
         : 500;
+    const safeStatus = status >= 400 && status < 600 ? status : 500;
+    const code =
+      typeof err?.code === 'string' && err.code
+        ? err.code
+        : safeStatus === 429
+        ? 'RATE_LIMITED'
+        : safeStatus === 400
+        ? 'INVALID_REQUEST'
+        : safeStatus === 503
+        ? 'AI_UNAVAILABLE'
+        : 'HELP_ERROR';
     const message =
-      status === 429
+      safeStatus === 429
         ? 'Help assistant is busy right now. Please wait a moment and try again.'
+        : safeStatus === 503
+        ? 'Live AI help is temporarily unavailable. Please try again shortly.'
         : err?.message || 'Unable to answer right now. Please try again shortly.';
-    return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+    return res.status(safeStatus).json({ error: message, code });
   }
 });
 

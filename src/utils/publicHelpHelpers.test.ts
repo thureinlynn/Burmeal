@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {
   PUBLIC_HELP_MAX_MESSAGE_LEN,
   PUBLIC_HELP_STARTER_CHIPS,
+  buildLocalHelpFallback,
+  containsDietaryOrAllergenQuestion,
   createSlidingWindowRateLimiter,
+  detectHelpLanguage,
+  ensureDietaryDisclaimer,
   filterAndRankPublicDishes,
   filterAndRankPublicShops,
   normalizePublicHelpHistory,
@@ -143,6 +147,7 @@ test('filterAndRankPublicShops filters openOnly and ranks matching open shops fi
       isOpen: false,
       avatarImage: '',
       itemCount: 3,
+      serviceBadges: ['DELIVERY'],
     },
     {
       id: 's2',
@@ -155,11 +160,157 @@ test('filterAndRankPublicShops filters openOnly and ranks matching open shops fi
       isOpen: true,
       avatarImage: '',
       itemCount: 8,
+      serviceBadges: ['TAKE_OUT'],
     },
   ];
 
   const openOnly = filterAndRankPublicShops(shops, { keyword: 'noodle', openOnly: true });
   assert.equal(openOnly.length, 1);
   assert.equal(openOnly[0].id, 's2');
+
+  const pickup = filterAndRankPublicShops(shops, { serviceBadge: 'pickup' });
+  assert.equal(pickup.length, 1);
+  assert.equal(pickup[0].id, 's2');
 });
+
+test('detectHelpLanguage and ensureDietaryDisclaimer append disclaimer only when needed in matching language', () => {
+  assert.equal(detectHelpLanguage('Find halal mohinga'), 'en');
+  assert.equal(detectHelpLanguage('ဟာလာလ် မုန့်ဟင်းခါး'), 'my');
+  assert.equal(containsDietaryOrAllergenQuestion('Any peanut allergy safe dishes?'), true);
+  assert.equal(containsDietaryOrAllergenQuestion('What hours are you open?'), false);
+
+  const withDisclaimer = ensureDietaryDisclaimer('Try Lahpet Thoke.', 'Is this vegetarian?');
+  assert.match(withDisclaimer, /confirm exact ingredients/i);
+
+  const myDisclaimer = ensureDietaryDisclaimer('လက်ဖက်သုပ် ရှိပါတယ်။', 'သက်သတ်လွတ် ဟုတ်လား?');
+  assert.match(myDisclaimer, /ဆိုင်ထံ တိုက်ရိုက်အတည်ပြု/);
+
+  const alreadyMentioned = ensureDietaryDisclaimer(
+    'Please confirm with the shop directly before ordering.',
+    'Is this Halal?'
+  );
+  assert.equal(alreadyMentioned, 'Please confirm with the shop directly before ordering.');
+});
+
+test('filterAndRankPublicDishes supports craving synonyms and serviceBadge delivery/pickup filters', () => {
+  const sample = [
+    {
+      id: 'b1',
+      shopId: 's1',
+      shopName: 'Morning Kitchen',
+      title: 'Classic Mohinga',
+      description: 'Hot fish noodle broth',
+      category: 'Noodles',
+      menuType: 'PERMANENT' as const,
+      price: 12,
+      image: '',
+      isHalal: false,
+      isVegetarian: false,
+      country: 'United States',
+      serviceBadges: ['DELIVERY'],
+    },
+    {
+      id: 'b2',
+      shopId: 's2',
+      shopName: 'Tea Corner',
+      title: 'Crispy Samosa',
+      description: 'Savory fried snack',
+      category: 'Snacks',
+      menuType: 'SPECIAL' as const,
+      price: 6,
+      image: '',
+      isHalal: true,
+      isVegetarian: true,
+      country: 'United States',
+      serviceBadges: ['TAKE_OUT'],
+    },
+  ];
+
+  const breakfast = filterAndRankPublicDishes(sample, { keyword: 'breakfast' });
+  assert.equal(breakfast[0]?.id, 'b1');
+
+  const pickup = filterAndRankPublicDishes(sample, { serviceBadge: 'pickup' });
+  assert.equal(pickup.length, 1);
+  assert.equal(pickup[0].id, 'b2');
+});
+
+test('buildLocalHelpFallback answers onboarding, filters real catalog by budget/dietary/service, and never invents data', () => {
+  const shops = [
+    {
+      id: 's1',
+      name: 'Little Myanmar',
+      bio: 'Homestyle Burmese food',
+      cuisineType: 'Burmese',
+      locationArea: 'Southside',
+      city: 'Indianapolis',
+      country: 'United States',
+      isOpen: true,
+      avatarImage: '',
+      itemCount: 2,
+      serviceBadges: ['DELIVERY', 'TAKE_OUT'],
+      contactLinks: { whatsappPhone: '13175551234' },
+    },
+  ];
+  const dishes = [
+    {
+      id: 'd1',
+      shopId: 's1',
+      shopName: 'Little Myanmar',
+      title: 'Lahpet Thoke',
+      description: 'Tea leaf salad',
+      category: 'Salads',
+      menuType: 'PERMANENT' as const,
+      price: 11,
+      image: '',
+      isHalal: true,
+      isVegetarian: true,
+      city: 'Indianapolis',
+      country: 'United States',
+      serviceBadges: ['DELIVERY', 'TAKE_OUT'],
+    },
+    {
+      id: 'd2',
+      shopId: 's1',
+      shopName: 'Little Myanmar',
+      title: 'Royal Curry Combo',
+      description: 'Feast platter',
+      category: 'Curries',
+      menuType: 'SPECIAL' as const,
+      price: 28,
+      image: '',
+      isHalal: false,
+      isVegetarian: false,
+      city: 'Indianapolis',
+      country: 'United States',
+      serviceBadges: ['DELIVERY', 'TAKE_OUT'],
+    },
+  ];
+
+  const faq = buildLocalHelpFallback({
+    message: 'ဆိုင်ဘယ်လိုဖွင့်ရမလဲ?',
+    dishes,
+    shops,
+  });
+  assert.equal(faq.usedFallback, true);
+  assert.match(faq.reply, /Shop Owner/);
+
+  const budgetVeg = buildLocalHelpFallback({
+    message: 'Vegetarian dishes under $15 with delivery',
+    dishes,
+    shops,
+  });
+  assert.equal(budgetVeg.suggestions.dishes.length, 1);
+  assert.equal(budgetVeg.suggestions.dishes[0].id, 'd1');
+  assert.match(budgetVeg.reply, /confirm exact ingredients/i);
+
+  const emptyResult = buildLocalHelpFallback({
+    message: 'Find sushi under $5',
+    dishes: [],
+    shops: [],
+  });
+  assert.equal(emptyResult.suggestions.dishes.length, 0);
+  assert.equal(emptyResult.suggestions.shops.length, 0);
+  assert.match(emptyResult.reply, /No matching dishes or shops/i);
+});
+
 

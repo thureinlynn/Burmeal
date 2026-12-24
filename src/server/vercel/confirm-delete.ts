@@ -3,11 +3,11 @@ import {
   deleteMenuItemFromFirestore,
   getMenuItemFromFirestore,
   getMenuItemsByIdsFromFirestore,
-} from '../../src/server/firestoreSync';
+} from '../firestoreSync';
 import {
   AssistantActionCard,
   shouldExecuteDelete,
-} from '../../src/utils/shopAssistantHelpers';
+} from '../../utils/shopAssistantHelpers';
 import {
   SHOP_PROFILES_BUCKET,
   ensurePostJson,
@@ -15,7 +15,7 @@ import {
   getServiceSupabase,
   readJsonBody,
   verifyOwnedShopInFirestore,
-} from '../_assistantShared';
+} from './assistantShared';
 
 export default async function handler(req: any, res: any) {
   if (!ensurePostJson(req, res)) return;

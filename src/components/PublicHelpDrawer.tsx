@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
+  ExternalLink,
+  Heart,
   Loader2,
   MapPin,
+  MessageCircle,
+  Phone,
   RotateCcw,
   Send,
   Store,
@@ -11,7 +15,8 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { AnimatedBotButton } from './AnimatedBotButton';
-import { formatPrice } from '../utils/filter';
+import { buildContactLinks, formatPrice } from '../utils/filter';
+import { getShopServiceBadgeLabel, normalizeShopServiceBadges } from '../utils/shopServiceBadges';
 import {
   PUBLIC_HELP_MAX_MESSAGE_LEN,
   PUBLIC_HELP_STARTER_CHIPS,
@@ -19,6 +24,7 @@ import {
   PublicHelpHistoryMessage,
   PublicHelpSuggestions,
   PublicShopSuggestion,
+  buildLocalHelpFallback,
 } from '../utils/publicHelpHelpers';
 
 interface HelpChatMessage {
@@ -27,12 +33,18 @@ interface HelpChatMessage {
   text: string;
   suggestions?: PublicHelpSuggestions;
   isError?: boolean;
+  isFallback?: boolean;
+  fallbackReason?: string;
   retryText?: string;
 }
 
 interface PublicHelpDrawerProps {
   onSelectShop?: (shopId: string) => void;
   onSelectItemById?: (item: PublicDishSuggestion) => void;
+  onToggleSaveItem?: (item: PublicDishSuggestion) => void;
+  savedItemIds?: Set<string>;
+  catalogDishes?: PublicDishSuggestion[];
+  catalogShops?: PublicShopSuggestion[];
 }
 
 function renderInlineFormatted(text: string): React.ReactNode {
@@ -77,14 +89,86 @@ function renderFormattedText(text: string): React.ReactNode {
   });
 }
 
+function formatMenuTypeTag(menuType: PublicDishSuggestion['menuType'], isBurmese: boolean): string {
+  switch (menuType) {
+    case 'SPECIAL':
+      return isBurmese ? 'တစ်ရက်စာ' : 'One-Day Special';
+    case 'WEEKLY':
+      return isBurmese ? 'အပတ်စဉ်' : 'Weekly';
+    case 'GROCERY':
+      return isBurmese ? 'ကုန်ခြောက်' : 'Grocery';
+    default:
+      return isBurmese ? 'ပုံမှန်' : 'Regular';
+  }
+}
+
+function buildQuickContactActions(shop: PublicShopSuggestion) {
+  const links = buildContactLinks({
+    ...(shop.contactLinks || {}),
+    shopName: shop.name,
+  });
+  const actions: Array<{ id: string; label: string; href: string; external: boolean; color: string }> = [];
+  if (links.whatsappUrl) {
+    actions.push({
+      id: 'wa',
+      label: 'WhatsApp',
+      href: links.whatsappUrl,
+      external: true,
+      color: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+    });
+  }
+  if (links.viberUrl) {
+    actions.push({
+      id: 'viber',
+      label: 'Viber',
+      href: links.viberUrl,
+      external: false,
+      color: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800',
+    });
+  }
+  if (links.lineUrl && /^https?:\/\//i.test(links.lineUrl)) {
+    actions.push({
+      id: 'line',
+      label: 'LINE',
+      href: links.lineUrl,
+      external: true,
+      color: 'bg-lime-50 text-lime-700 border-lime-200 dark:bg-lime-950/50 dark:text-lime-300 dark:border-lime-800',
+    });
+  }
+  if (links.fbUrl && /^https?:\/\//i.test(links.fbUrl)) {
+    actions.push({
+      id: 'fb',
+      label: 'Facebook',
+      href: links.fbUrl,
+      external: true,
+      color: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800',
+    });
+  }
+  if (links.telUrl) {
+    actions.push({
+      id: 'phone',
+      label: 'Call',
+      href: links.telUrl,
+      external: false,
+      color: 'bg-stone-100 text-stone-700 border-stone-200 dark:bg-stone-800 dark:text-stone-200 dark:border-stone-700',
+    });
+  }
+  return actions.slice(0, 4);
+}
+
 /**
  * Public read-only FAQ, onboarding & live dish-discovery Help Assistant ("BurMeal Help").
  * Strictly separated from the authenticated Shop Owner Management Assistant:
  * text-only Q&A, no image uploads, zero write/update/delete tools.
+ * Includes a grounded local catalog fallback if the live AI endpoint is temporarily unreachable.
  */
 export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
   onSelectShop,
   onSelectItemById,
+  onToggleSaveItem,
+  savedItemIds,
+  catalogDishes = [],
+  catalogShops = [],
 }) => {
   const { lang } = useLanguage();
   const isBurmese = lang === 'my';
@@ -150,20 +234,53 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       const data = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+
+      // Clean validation feedback for HTTP 400 (no fallback needed for invalid user input)
+      if (res.status === 400) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `herr_${Date.now()}`,
+            role: 'assistant',
+            text:
+              data?.error ||
+              (isBurmese
+                ? 'မေးခွန်းကို ပြန်လည်စစ်ဆေးပြီး ပို့ပေးပါ။'
+                : 'Please check your question and try again.'),
+            isError: true,
+            retryText: text,
+          },
+        ]);
+        return;
+      }
+
       if (!res.ok || !data?.reply) {
-        const unreachableMsg =
-          res.status === 404 || res.status === 405
-            ? isBurmese
-              ? 'လက်ရှိဆာဗာတွင် AI အကူအညီ API ကို မတွေ့ရှိပါ။'
-              : 'The Help Assistant API is not available on this host (requires the Node backend).'
-            : '';
-        throw new Error(
-          data?.error ||
-            unreachableMsg ||
-            (isBurmese
-              ? 'လက်ရှိတွင် ပြန်ဖြေ၍မရပါ။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။'
-              : 'Unable to answer right now. Please try again in a moment.')
-        );
+        const reason =
+          typeof data?.error === 'string' && data.error.trim()
+            ? data.error.trim()
+            : `HTTP ${res.status || 'unreachable'}`;
+        const fallback = buildLocalHelpFallback({
+          message: text,
+          dishes: catalogDishes,
+          shops: catalogShops,
+          langHint: isBurmese ? 'my' : 'en',
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `hfb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: fallback.reply,
+            suggestions:
+              fallback.suggestions.dishes.length > 0 || fallback.suggestions.shops.length > 0
+                ? fallback.suggestions
+                : undefined,
+            isFallback: true,
+            fallbackReason: reason,
+            retryText: text,
+          },
+        ]);
+        return;
       }
 
       const rawSuggestions = data.suggestions as PublicHelpSuggestions | undefined;
@@ -187,17 +304,24 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
         },
       ]);
     } catch (err: any) {
+      const fallback = buildLocalHelpFallback({
+        message: text,
+        dishes: catalogDishes,
+        shops: catalogShops,
+        langHint: isBurmese ? 'my' : 'en',
+      });
       setMessages((prev) => [
         ...prev,
         {
-          id: `herr_${Date.now()}`,
+          id: `hfb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           role: 'assistant',
-          text:
-            err?.message ||
-            (isBurmese
-              ? 'ချိတ်ဆက်မှု အခက်အခဲဖြစ်နေပါသည်။ ထပ်စမ်းကြည့်ပါ။'
-              : 'Something went wrong. Please try again shortly.'),
-          isError: true,
+          text: fallback.reply,
+          suggestions:
+            fallback.suggestions.dishes.length > 0 || fallback.suggestions.shops.length > 0
+              ? fallback.suggestions
+              : undefined,
+          isFallback: true,
+          fallbackReason: err?.message || (isBurmese ? 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်။' : 'Network unreachable'),
           retryText: text,
         },
       ]);
@@ -245,7 +369,7 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
           aria-modal="false"
           aria-label="BurMeal Help"
           data-testid="public-help-drawer"
-          className="fixed bottom-0 right-0 md:bottom-6 md:right-6 z-50 w-full md:w-[395px] h-[78vh] md:h-[590px] max-h-[calc(100dvh-1rem)] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-t-3xl md:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+          className="fixed bottom-0 right-0 md:bottom-6 md:right-6 z-50 w-full md:w-[395px] h-[78vh] md:h-[600px] max-h-[calc(100dvh-1rem)] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-t-3xl md:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Distinct Minimalist Header */}
           <div className="px-4 py-3.5 bg-white dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 shrink-0">
@@ -299,8 +423,8 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
                   </div>
                   <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">
                     {isBurmese
-                      ? 'ဟင်းလျာ၊ ဟာလာလ်/သက်သတ်လွတ် အစားအစာနဲ့ ဆိုင်တွေကို တိုက်ရိုက်ရှာဖွေနိုင်သလို BurMeal မှာ ဆိုင်ဖွင့်နည်း၊ မီနူးတင်နည်းတွေကိုလည်း မေးမြန်းနိုင်ပါတယ်။'
-                      : 'Ask me to find Burmese dishes, Halal or Vegetarian meals, and open shops — or ask how to open a shop and post menus.'}
+                      ? 'ဟင်းလျာ၊ စျေးနှုန်းသက်သာသော အစားအစာ၊ ဟာလာလ်/သက်သတ်လွတ်နှင့် ပို့ဆောင်ပေးသောဆိုင်များကို ရှာဖွေနိုင်သလို ဆိုင်ဖွင့်နည်းနှင့် မီနူးတင်နည်းများကိုလည်း မေးမြန်းနိုင်ပါတယ်။'
+                      : 'Ask me to find Burmese dishes by craving, budget, Halal/Vegetarian tags, or delivery/pickup — or ask how to open a shop and post menus.'}
                   </p>
                 </div>
 
@@ -332,7 +456,7 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
+                      className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
                         isUser
                           ? 'bg-[#7A1A21] text-white rounded-br-sm'
                           : msg.isError
@@ -340,6 +464,28 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
                           : 'bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-stone-800 dark:text-stone-100 rounded-bl-sm shadow-xs'
                       }`}
                     >
+                      {msg.isFallback && (
+                        <div
+                          data-testid="public-help-fallback-banner"
+                          className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-2.5 py-1.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                        >
+                          <span className="truncate">
+                            {isBurmese
+                              ? 'Catalog မှ တိုက်ရိုက်ရှာပြထားပါသည် (AI ယာယီမရသေးပါ)'
+                              : 'Catalog mode · Live AI temporarily unavailable'}
+                          </span>
+                          {msg.retryText && (
+                            <button
+                              type="button"
+                              onClick={() => void sendQuestion(msg.retryText)}
+                              className="shrink-0 inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
+                            >
+                              <RotateCcw className="w-2.5 h-2.5" />
+                              {isBurmese ? 'ထပ်စမ်း' : 'Retry'}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {renderFormattedText(msg.text)}
                       {msg.isError && msg.retryText && (
                         <div className="mt-2">
@@ -355,93 +501,180 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
                       )}
                     </div>
 
-                    {/* Live Read-Only Dish Suggestion Cards */}
+                    {/* Live Read-Only Dish Suggestion Cards + Save Button */}
                     {msg.suggestions?.dishes && msg.suggestions.dishes.length > 0 && (
-                      <div className="mt-2 w-full max-w-[92%] space-y-1.5" data-testid="help-dish-suggestions">
-                        {msg.suggestions.dishes.map((dish) => (
-                          <button
-                            key={dish.id}
-                            type="button"
-                            onClick={() => handleDishClick(dish)}
-                            className="w-full text-left flex items-center gap-2.5 p-2 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/50 transition-colors cursor-pointer"
-                          >
-                            {dish.image ? (
-                              <img
-                                src={dish.image}
-                                alt={dish.title}
-                                className="w-12 h-12 rounded-xl object-cover shrink-0 bg-stone-100 dark:bg-stone-800"
-                              />
-                            ) : (
-                              <div className="w-12 h-12 rounded-xl bg-[#7A1A21]/10 flex items-center justify-center shrink-0">
-                                <UtensilsCrossed className="w-4 h-4 text-[#7A1A21]" />
-                              </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
-                                {dish.title}
-                              </div>
-                              <div className="text-[11px] text-[#7A1A21] dark:text-rose-300 font-semibold">
-                                {formatPrice(dish.price, dish.country)}
-                              </div>
-                              <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
-                                {[dish.shopName, dish.city].filter(Boolean).join(' · ')}
-                                {dish.isHalal ? ' · Halal' : ''}
-                                {dish.isVegetarian ? ' · Veg' : ''}
+                      <div className="mt-2 w-full max-w-[94%] space-y-1.5" data-testid="help-dish-suggestions">
+                        {msg.suggestions.dishes.map((dish) => {
+                          const isSaved = Boolean(savedItemIds?.has(dish.id));
+                          const badges = normalizeShopServiceBadges(dish.serviceBadges);
+                          const hasDelivery = badges.includes('DELIVERY');
+                          const hasTakeOut = badges.includes('TAKE_OUT');
+                          return (
+                            <div
+                              key={dish.id}
+                              className="w-full flex items-center gap-2 p-2 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/50 transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleDishClick(dish)}
+                                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                              >
+                                {dish.image ? (
+                                  <img
+                                    src={dish.image}
+                                    alt={dish.title}
+                                    className="w-12 h-12 rounded-xl object-cover shrink-0 bg-stone-100 dark:bg-stone-800"
+                                  />
+                                ) : (
+                                  <div className="w-12 h-12 rounded-xl bg-[#7A1A21]/10 flex items-center justify-center shrink-0">
+                                    <UtensilsCrossed className="w-4 h-4 text-[#7A1A21]" />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                    {dish.title}
+                                  </div>
+                                  <div className="text-[11px] text-[#7A1A21] dark:text-rose-300 font-semibold flex items-center gap-1.5">
+                                    <span>{formatPrice(dish.price, dish.country)}</span>
+                                    <span className="text-[9px] font-medium px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
+                                      {formatMenuTypeTag(dish.menuType, isBurmese)}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                                    {[dish.shopName, dish.city].filter(Boolean).join(' · ')}
+                                    {dish.isHalal ? ' · Halal' : ''}
+                                    {dish.isVegetarian ? ' · Veg' : ''}
+                                    {hasDelivery ? (isBurmese ? ' · ပို့ဆောင်' : ' · Delivery') : ''}
+                                    {hasTakeOut ? (isBurmese ? ' · ပါဆယ်' : ' · Pickup') : ''}
+                                  </div>
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {onToggleSaveItem && (
+                                  <button
+                                    type="button"
+                                    data-testid={`help-save-dish-${dish.id}`}
+                                    aria-label={isSaved ? 'Unsave dish' : 'Save dish'}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onToggleSaveItem(dish);
+                                    }}
+                                    className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                                      isSaved
+                                        ? 'bg-rose-50 border-rose-200 text-[#7A1A21] dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-300'
+                                        : 'bg-stone-50 border-stone-200 text-stone-400 hover:text-[#7A1A21] dark:bg-stone-800 dark:border-stone-700'
+                                    }`}
+                                  >
+                                    <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label="Open dish"
+                                  onClick={() => handleDishClick(dish)}
+                                  className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer"
+                                >
+                                  <ChevronRight className="w-4 h-4" />
+                                </button>
                               </div>
                             </div>
-                            <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
-                    {/* Live Read-Only Shop Suggestion Cards */}
+                    {/* Live Read-Only Shop Suggestion Cards + Delivery/Pickup & Contact Actions */}
                     {msg.suggestions?.shops && msg.suggestions.shops.length > 0 && (
-                      <div className="mt-2 w-full max-w-[92%] space-y-1.5" data-testid="help-shop-suggestions">
-                        {msg.suggestions.shops.map((shop) => (
-                          <button
-                            key={shop.id}
-                            type="button"
-                            onClick={() => handleShopClick(shop)}
-                            className="w-full text-left flex items-center gap-2.5 p-2 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/50 transition-colors cursor-pointer"
-                          >
-                            {shop.avatarImage ? (
-                              <img
-                                src={shop.avatarImage}
-                                alt={shop.name}
-                                className="w-11 h-11 rounded-full object-cover shrink-0 bg-stone-100 dark:bg-stone-800"
-                              />
-                            ) : (
-                              <div className="w-11 h-11 rounded-full bg-[#7A1A21]/10 flex items-center justify-center shrink-0">
-                                <Store className="w-4 h-4 text-[#7A1A21]" />
-                              </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
-                                  {shop.name}
-                                </span>
-                                <span
-                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
-                                    shop.isOpen
-                                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                      : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
-                                  }`}
-                                >
-                                  {shop.isOpen ? (isBurmese ? 'ဖွင့်' : 'Open') : isBurmese ? 'ပိတ်' : 'Closed'}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate flex items-center gap-1 mt-0.5">
-                                <MapPin className="w-3 h-3 shrink-0" />
-                                <span className="truncate">
-                                  {[shop.locationArea, shop.city, shop.country].filter(Boolean).join(', ') ||
-                                    shop.cuisineType}
-                                </span>
-                              </div>
+                      <div className="mt-2 w-full max-w-[94%] space-y-1.5" data-testid="help-shop-suggestions">
+                        {msg.suggestions.shops.map((shop) => {
+                          const serviceBadges = normalizeShopServiceBadges(shop.serviceBadges).slice(0, 3);
+                          const contactActions = buildQuickContactActions(shop);
+                          return (
+                            <div
+                              key={shop.id}
+                              className="w-full p-2.5 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/50 transition-colors space-y-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleShopClick(shop)}
+                                className="w-full text-left flex items-center gap-2.5 cursor-pointer"
+                              >
+                                {shop.avatarImage ? (
+                                  <img
+                                    src={shop.avatarImage}
+                                    alt={shop.name}
+                                    className="w-11 h-11 rounded-full object-cover shrink-0 bg-stone-100 dark:bg-stone-800"
+                                  />
+                                ) : (
+                                  <div className="w-11 h-11 rounded-full bg-[#7A1A21]/10 flex items-center justify-center shrink-0">
+                                    <Store className="w-4 h-4 text-[#7A1A21]" />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                      {shop.name}
+                                    </span>
+                                    <span
+                                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                                        shop.isOpen
+                                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                          : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
+                                      }`}
+                                    >
+                                      {shop.isOpen ? (isBurmese ? 'ဖွင့်' : 'Open') : isBurmese ? 'ပိတ်' : 'Closed'}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate flex items-center gap-1 mt-0.5">
+                                    <MapPin className="w-3 h-3 shrink-0" />
+                                    <span className="truncate">
+                                      {[shop.locationArea, shop.city, shop.country].filter(Boolean).join(', ') ||
+                                        shop.cuisineType}
+                                    </span>
+                                  </div>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
+                              </button>
+
+                              {serviceBadges.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {serviceBadges.map((badgeId) => (
+                                    <span
+                                      key={badgeId}
+                                      className="text-[9px] font-medium px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300"
+                                    >
+                                      {getShopServiceBadgeLabel(badgeId, isBurmese ? 'my' : 'en')}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              {contactActions.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {contactActions.map((act) => (
+                                    <a
+                                      key={act.id}
+                                      href={act.href}
+                                      target={act.external ? '_blank' : undefined}
+                                      rel={act.external ? 'noopener noreferrer' : undefined}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold transition-opacity hover:opacity-85 ${act.color}`}
+                                    >
+                                      {act.id === 'phone' ? (
+                                        <Phone className="w-2.5 h-2.5" />
+                                      ) : act.external ? (
+                                        <ExternalLink className="w-2.5 h-2.5" />
+                                      ) : (
+                                        <MessageCircle className="w-2.5 h-2.5" />
+                                      )}
+                                      <span>{act.label}</span>
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

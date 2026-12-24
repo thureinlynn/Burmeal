@@ -373,15 +373,19 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       const contentType = res.headers.get('content-type') || '';
       const data = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
       if (!res.ok) {
-        const hostHint =
+        const statusHint =
           res.status === 404 || res.status === 405
             ? isBurmese
-              ? 'လက်ရှိဆာဗာတွင် AI Assistant API မရှိသေးပါ။'
-              : 'The Shop AI Assistant API is not available on this host (requires the Node backend).'
+              ? `AI Assistant API လမ်းကြောင်းကို ရှာမတွေ့ပါ (HTTP ${res.status})။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။`
+              : `Shop AI Assistant endpoint returned HTTP ${res.status}. Please redeploy or try again shortly.`
+            : res.status === 502 || res.status === 503 || res.status === 504
+            ? isBurmese
+              ? `AI အကူအညီစနစ် ယာယီမအားလပ်ပါ (HTTP ${res.status})။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။`
+              : `Shop AI Assistant is temporarily unavailable (HTTP ${res.status}). Please try again shortly.`
             : '';
         throw new Error(
           data?.error ||
-            hostHint ||
+            statusHint ||
             (isBurmese
               ? 'AI အကူအညီစနစ်မှ ပြန်ဖြေ၍မရပါ။'
               : 'The AI Shop Assistant could not complete that request.')

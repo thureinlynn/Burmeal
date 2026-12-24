@@ -4,23 +4,24 @@ import {
   AssistantMenuItemSnapshot,
   AssistantShopSnapshot,
   InlineVisionImage,
-} from '../src/server/shopAssistant';
-import { verifyFirebaseIdToken } from '../src/server/firebaseAuthVerify';
+} from '../shopAssistant';
+import { verifyFirebaseIdToken } from '../firebaseAuthVerify';
 import {
   getShopByIdFromFirestore,
   getShopItemsFromFirestore,
   serverDb,
-} from '../src/server/firestoreSync';
+} from '../firestoreSync';
 import {
   isTrustedSupabaseAssetUrl,
   validateShopAssistantImageUrl,
-} from '../src/utils/shopAssistantHelpers';
+} from '../../utils/shopAssistantHelpers';
 import {
   PublicDishSuggestion,
   PublicShopSuggestion,
-} from '../src/utils/publicHelpHelpers';
-import { isDailySpecialExpired } from '../src/utils/dailySpecialHelpers';
-import { isWeeklyMenuItemExpired } from '../src/utils/weeklyMenuHelpers';
+} from '../../utils/publicHelpHelpers';
+import { isDailySpecialExpired } from '../../utils/dailySpecialHelpers';
+import { isWeeklyMenuItemExpired } from '../../utils/weeklyMenuHelpers';
+import { normalizeShopServiceBadges } from '../../utils/shopServiceBadges';
 
 export const SHOP_PROFILES_BUCKET = 'shop-profiles';
 
@@ -247,6 +248,10 @@ export async function loadPublicCatalogFromFirestore(): Promise<{
 
   const approvedShopIds = new Set<string>();
   const shopNameMap = new Map<string, string>();
+  const shopMetaMap = new Map<
+    string,
+    { serviceBadges: string[]; contactLinks: PublicShopSuggestion['contactLinks'] }
+  >();
   const shops: PublicShopSuggestion[] = [];
 
   shopsSnap?.forEach((d) => {
@@ -254,6 +259,15 @@ export async function loadPublicCatalogFromFirestore(): Promise<{
     const id = d.id;
     approvedShopIds.add(id);
     shopNameMap.set(id, String(s.name || ''));
+    const serviceBadges = normalizeShopServiceBadges(s.serviceBadges ?? s.service_badges);
+    const contactLinks = {
+      whatsappPhone: typeof (s.whatsappPhone || s.whatsapp_phone) === 'string' ? (s.whatsappPhone || s.whatsapp_phone) : undefined,
+      viberPhone: typeof (s.viberPhone || s.viber_phone) === 'string' ? (s.viberPhone || s.viber_phone) : undefined,
+      lineId: typeof (s.lineId || s.line_id) === 'string' ? (s.lineId || s.line_id) : undefined,
+      facebookUrl: typeof (s.facebookUrl || s.facebook_url) === 'string' ? (s.facebookUrl || s.facebook_url) : undefined,
+      phoneNumber: typeof (s.phoneNumber || s.phone_number) === 'string' ? (s.phoneNumber || s.phone_number) : undefined,
+    };
+    shopMetaMap.set(id, { serviceBadges, contactLinks });
     // Strictly public non-PII storefront fields only (never ownerId or ownerEmail).
     shops.push({
       id,
@@ -268,6 +282,8 @@ export async function loadPublicCatalogFromFirestore(): Promise<{
       operatingHours: String(s.operatingHours || s.operating_hours || ''),
       avatarImage: String(s.profileImageUrl || s.avatarImage || ''),
       itemCount: typeof s.itemCount === 'number' ? s.itemCount : 0,
+      serviceBadges,
+      contactLinks,
     });
   });
 
@@ -289,6 +305,7 @@ export async function loadPublicCatalogFromFirestore(): Promise<{
     ) {
       continue;
     }
+    const meta = shopMetaMap.get(shopId);
     dishes.push({
       id: String(r.id),
       shopId,
@@ -308,6 +325,10 @@ export async function loadPublicCatalogFromFirestore(): Promise<{
       availableDays: Array.isArray(r.availableDays)
         ? r.availableDays.filter((v: unknown) => typeof v === 'string')
         : null,
+      specialDate: r.specialDate || r.special_date || null,
+      unitLabel: r.unitLabel || r.unit_label || null,
+      serviceBadges: meta?.serviceBadges || [],
+      contactLinks: meta?.contactLinks,
     });
   }
 

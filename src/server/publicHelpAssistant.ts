@@ -5,6 +5,8 @@ import {
   PublicHelpSuggestions,
   PublicShopFilterInput,
   PublicShopSuggestion,
+  detectHelpLanguage,
+  ensureDietaryDisclaimer,
   normalizePublicHelpHistory,
   validatePublicHelpMessage,
 } from '../utils/publicHelpHelpers';
@@ -31,7 +33,7 @@ function getHelpGeminiClient(): GoogleGenAI {
   if (!apiKey) {
     throw Object.assign(
       new Error('Gemini API key is not configured on the server.'),
-      { statusCode: 503 }
+      { statusCode: 503, code: 'MISSING_API_KEY' }
     );
   }
   if (!cachedClient || cachedKey !== apiKey) {
@@ -53,13 +55,13 @@ const PUBLIC_HELP_READ_ONLY_TOOLS = [
     type: 'function' as const,
     name: 'searchPublicDishes',
     description:
-      'Read-only search over publicly listed dishes and Burmese groceries on BurMeal. Use when a user asks to find dishes, snacks, groceries, halal/vegetarian options, daily specials, or prices.',
+      'Read-only search over publicly listed dishes and Burmese groceries on BurMeal. Use when a user asks to find dishes, cravings/occasions (breakfast, spicy, soup, snack, party), budget items, groceries, halal/vegetarian options, delivery/pickup items, daily specials, or prices.',
     parameters: {
       type: 'object',
       properties: {
         keyword: {
           type: 'string',
-          description: 'Dish/food name or keyword in English or Burmese (e.g. "Mohinga", "မုန့်ဟင်းခါး", "noodles", "tea leaf").',
+          description: 'Dish/food name, craving, or occasion keyword in English or Burmese (e.g. "Mohinga", "မုန့်ဟင်းခါး", "breakfast", "spicy", "snack", "tea leaf").',
         },
         location: {
           type: 'string',
@@ -81,6 +83,10 @@ const PUBLIC_HELP_READ_ONLY_TOOLS = [
           type: 'number',
           description: 'Optional maximum numeric price requested by the user.',
         },
+        serviceBadge: {
+          type: 'string',
+          description: 'Optional shop service filter: DELIVERY, TAKE_OUT (pickup/takeaway), ONLINE_ORDER, CATERING, PHYSICAL_SHOP, or GROCERY.',
+        },
       },
     },
   },
@@ -88,7 +94,7 @@ const PUBLIC_HELP_READ_ONLY_TOOLS = [
     type: 'function' as const,
     name: 'searchPublicShops',
     description:
-      'Read-only search over publicly approved home kitchens and grocery shops on BurMeal. Use when a user asks for shops near a location, shops open right now, or specific cuisine types.',
+      'Read-only search over publicly approved home kitchens and grocery shops on BurMeal. Use when a user asks for shops near a location, shops open right now, delivery/pickup/catering options, or contact channels.',
     parameters: {
       type: 'object',
       properties: {
@@ -103,6 +109,10 @@ const PUBLIC_HELP_READ_ONLY_TOOLS = [
         openOnly: {
           type: 'boolean',
           description: 'Set true if the user wants shops that are currently open.',
+        },
+        serviceBadge: {
+          type: 'string',
+          description: 'Optional service filter: DELIVERY, TAKE_OUT (pickup/takeaway), ONLINE_ORDER, CATERING, PHYSICAL_SHOP, RESERVATION, or GROCERY.',
         },
       },
     },
@@ -123,13 +133,22 @@ const PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the smart, frien
 
 Language rule:
 - Always reply naturally in the SAME language the user used in their latest message (Burmese / မြန်မာဘာသာ if they wrote in Burmese, English if they wrote in English).
-- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (မြန်မာစာ) — never mix in Bengali, Hindi, Thai, or other unrelated scripts.
-- Keep answers concise, warm, clear, and easy to scan (short paragraphs or bullet points, 2–5 sentences unless step-by-step instructions help).
+- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (မြန်မာစာ) — never mix in Thai (e.g., use "BurMeal" or "ပလက်ဖောင်း", never Thai characters), Bengali, Arabic, Hindi, or other unrelated scripts.
+- Keep exact dish names and shop names accurate as listed in tool outputs.
+- Structure replies concisely for mobile chat UI: short intro + 2–4 crisp bullet points when listing steps or options. Avoid long walls of text.
 
-Live Discovery Skills (READ-ONLY):
-- When a user asks to find food, dishes, groceries, halal/vegetarian meals, specials, budget items, or open shops, call searchPublicDishes, searchPublicShops, or getBurMealOverview!
-- When results are returned, summarize them concisely and tell the user they can tap the cards below to view the dish or visit the shop. Never invent dishes, prices, or shops that weren't returned by a tool!
-- If no matching dish/shop is found, kindly mention that nothing matched yet and suggest broadening the search or browsing another city/menu type.
+Strict factual grounding (ZERO hallucinations):
+- For ANY specific dish, shop, region/city, price, menu type (Regular, Weekly, One-Day Special, Grocery), stock status, dietary tag (Vegetarian, Halal), operating hours, delivery/pickup badge, or contact method, call searchPublicDishes, searchPublicShops, or getBurMealOverview FIRST.
+- NEVER invent dishes, prices, availability, delivery/pickup options, addresses, operating hours, or shop contact channels that were not returned by a tool.
+- If a shop's delivery/pickup badges or operating hours are empty in the tool output, clearly say to check the shop page or ask the shop directly.
+- If no matching dish/shop is found, state that honestly and suggest broadening the budget, city, dietary filter, or menu type.
+
+Quick discovery flows & direct next steps:
+- Support budget filtering (pass maxPrice), occasion/craving ideas (breakfast, snacks, warm soups, spicy dishes, family/catering), dietary filtering (Halal, Vegetarian), and delivery/pickup filtering (serviceBadge).
+- When recommending results, mention clear next steps: tap the card below to **open the shop**, **save a dish**, or contact the shop directly via its available channels (WhatsApp, Viber, LINE, Facebook, or Phone).
+
+Dietary / allergen disclaimer:
+- Whenever a user asks about Halal, Vegetarian/Vegan, ingredients, spice/meat, or food allergies (nuts, shellfish, gluten, pork, fish sauce, etc.), include a brief reminder to confirm exact ingredients and allergen preparation directly with the shop before ordering.
 
 Strict read-only security rule:
 - You have NO write, update, delete, or file-upload tools and NO access to private user accounts, emails, or credentials.
@@ -142,9 +161,9 @@ Accurate BurMeal Platform Knowledge:
 
 2. How to open / create a shop on BurMeal:
    - Step 1: Sign up or log in using the Profile / Sign In menu.
-   - Step 2: Register or switch to a Shop Owner account (choose the Shop Owner option during sign-up or create your storefront).
-   - Step 3: Fill out your Shop Profile — Shop Name, Story/Bio, Address & interactive GPS Map Pin, Neighborhood/Area, City/Region/Country, Operating Hours, Phone/WhatsApp/Viber/LINE/Facebook contact links, Profile Picture, and Cover Image.
-   - Step 4: Once saved, your shop appears on BurMeal for nearby food lovers to discover and follow!
+   - Step 2: Register or switch to a Shop Owner account.
+   - Step 3: Fill out your Shop Profile — Shop Name, Story/Bio, Address & interactive GPS Map Pin, Neighborhood/Area, City/Region/Country, Operating Hours, Delivery/Pickup service badges, Phone/WhatsApp/Viber/LINE/Facebook contact links, Profile Picture, and Cover Image.
+   - Step 4: Save and publish menus for nearby food lovers to discover and follow!
 
 3. What menu types & items can be posted:
    - Regular Menu (everyday dishes always available).
@@ -154,12 +173,12 @@ Accurate BurMeal Platform Knowledge:
    - Every item can include photos, pricing, descriptions, categories, and dietary markers such as Vegetarian and Halal.
 
 4. How customers discover & order / contact shops:
-   - Customers browse dishes and kitchens by choosing their Country/Region/City, using smart search and dietary filters (Halal, Vegetarian, menu type) — or by asking BurMeal Help directly!
-   - Customers can Follow favorite shops and Save dishes for quick access later.
-   - Ordering is direct between customer and kitchen: open any shop page and tap its WhatsApp, Viber, LINE, Facebook, or Phone link to message and arrange your order.
+   - Browse by Country/Region/City, smart search, dietary markers (Halal, Vegetarian), menu type, and service badges (Delivery, Take Out/Pickup, Online Order, Catering) — or ask BurMeal Help directly.
+   - Follow favorite shops and Save dishes for quick access later.
+   - Ordering is direct between customer and kitchen via WhatsApp, Viber, LINE, Facebook, or Phone on the shop page.
 
 5. Shop Management AI (for registered shop owners):
-   - Once you open a shop, the Shop Dashboard includes a built-in AI Shop Assistant where you can chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), upload dish photos with AI dish recognition, run bulk price/stock updates, check shop health insights, publish Daily Special posts, and draft promo captions.`;
+   - Inside the Shop Dashboard, owners can chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), upload dish photos with AI recognition, run bulk updates, inspect shop health insights, publish Daily Special posts, and draft promo captions.`;
 
 const HELP_MODEL_CANDIDATES = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
 
@@ -190,7 +209,24 @@ async function callHelpModelWithFallback(
       throw err;
     }
   }
-  throw lastErr || Object.assign(new Error('Assistant is temporarily busy.'), { statusCode: 503 });
+  throw lastErr || Object.assign(new Error('Assistant is temporarily busy.'), { statusCode: 503, code: 'AI_BUSY' });
+}
+
+function summarizeAvailableContactChannels(links?: {
+  whatsappPhone?: string;
+  viberPhone?: string;
+  lineId?: string;
+  facebookUrl?: string;
+  phoneNumber?: string;
+}): string[] {
+  if (!links) return [];
+  const out: string[] = [];
+  if (links.whatsappPhone) out.push('WhatsApp');
+  if (links.viberPhone) out.push('Viber');
+  if (links.lineId) out.push('LINE');
+  if (links.facebookUrl) out.push('Facebook');
+  if (links.phoneNumber) out.push('Phone');
+  return out;
 }
 
 export async function runPublicHelpTurn(params: {
@@ -200,11 +236,12 @@ export async function runPublicHelpTurn(params: {
 }): Promise<{ reply: string; suggestions: PublicHelpSuggestions }> {
   const checked = validatePublicHelpMessage(params.message);
   if (!checked.ok) {
-    throw Object.assign(new Error(checked.error), { statusCode: 400 });
+    throw Object.assign(new Error(checked.error), { statusCode: 400, code: 'INVALID_MESSAGE' });
   }
 
   const ai = getHelpGeminiClient();
   const safeHistory = normalizePublicHelpHistory(params.history);
+  const userLang = detectHelpLanguage(checked.text);
 
   let inputSteps: Array<Record<string, unknown>> = [];
   for (const msg of safeHistory) {
@@ -261,6 +298,7 @@ export async function runPublicHelpTurn(params: {
           isHalal: args.isHalal === true ? true : undefined,
           isVegetarian: args.isVegetarian === true ? true : undefined,
           maxPrice: typeof args.maxPrice === 'number' || typeof args.maxPrice === 'string' ? args.maxPrice : undefined,
+          serviceBadge: typeof args.serviceBadge === 'string' ? args.serviceBadge : undefined,
         });
         for (const d of matches) {
           collectedDishes.set(d.id, d);
@@ -273,11 +311,18 @@ export async function runPublicHelpTurn(params: {
             title: d.title,
             price: d.price,
             country: d.country,
+            region: d.region,
             city: d.city,
             shopName: d.shopName,
             menuType: d.menuType,
+            availableDays: d.availableDays || [],
+            specialDate: d.specialDate || null,
+            unitLabel: d.unitLabel || null,
+            stockStatus: d.stockStatus || null,
             isHalal: d.isHalal,
             isVegetarian: d.isVegetarian,
+            serviceBadges: d.serviceBadges || [],
+            contactChannels: summarizeAvailableContactChannels(d.contactLinks),
           })),
         };
       } else if (call.name === 'searchPublicShops' && params.executors) {
@@ -285,6 +330,7 @@ export async function runPublicHelpTurn(params: {
           keyword: typeof args.keyword === 'string' ? args.keyword : undefined,
           location: typeof args.location === 'string' ? args.location : undefined,
           openOnly: args.openOnly === true ? true : undefined,
+          serviceBadge: typeof args.serviceBadge === 'string' ? args.serviceBadge : undefined,
         });
         for (const s of matches) {
           collectedShops.set(s.id, s);
@@ -298,10 +344,13 @@ export async function runPublicHelpTurn(params: {
             cuisineType: s.cuisineType,
             locationArea: s.locationArea,
             city: s.city,
+            region: s.region,
             country: s.country,
             isOpen: s.isOpen,
             operatingHours: s.operatingHours,
             itemCount: s.itemCount,
+            serviceBadges: s.serviceBadges || [],
+            contactChannels: summarizeAvailableContactChannels(s.contactLinks),
           })),
         };
       } else if (call.name === 'getBurMealOverview' && params.executors) {
@@ -335,13 +384,19 @@ export async function runPublicHelpTurn(params: {
 
   if (!reply) {
     if (suggestions.dishes.length > 0 || suggestions.shops.length > 0) {
-      reply = 'Here are matching options on BurMeal — tap any card below to view details.';
+      reply =
+        userLang === 'my'
+          ? 'BurMeal ထဲက ကိုက်ညီတဲ့ ဟင်းလျာနှင့် ဆိုင်များကို အောက်က ကတ်များတွင် နှိပ်ကြည့်နိုင်ပါသည်။'
+          : 'Here are matching options on BurMeal — tap any card below to open the shop, save a dish, or message them directly.';
     } else {
       throw Object.assign(new Error('Could not generate a helpful answer right now. Please try again.'), {
         statusCode: 502,
+        code: 'AI_EMPTY_RESPONSE',
       });
     }
   }
+
+  reply = ensureDietaryDisclaimer(reply, checked.text, userLang, suggestions.dishes);
 
   return { reply, suggestions };
 }

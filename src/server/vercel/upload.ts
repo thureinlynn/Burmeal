@@ -1,14 +1,14 @@
 import {
   buildAssistantMenuUploadPath,
   parseAssistantBase64Image,
-} from '../../src/server/assistantUploadHelpers';
+} from '../assistantUploadHelpers';
 import {
   SHOP_PROFILES_BUCKET,
   ensurePostJson,
   getServiceSupabase,
   readJsonBody,
   verifyOwnedShopInFirestore,
-} from '../_assistantShared';
+} from './assistantShared';
 
 export default async function handler(req: any, res: any) {
   if (!ensurePostJson(req, res)) return;
