@@ -131,6 +131,24 @@ function normalizeMenuTypeInput(raw) {
   return "PERMANENT";
 }
 var MAX_ASSISTANT_UPLOAD_BYTES = 5 * 1024 * 1024;
+function normalizeSupabaseOriginUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  let cleaned = rawUrl.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('"') && cleaned.endsWith('"') || cleaned.startsWith("'") && cleaned.endsWith("'")) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return null;
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 function normalizeAvailableDays(raw) {
   if (!Array.isArray(raw)) return null;
   const dayLookup = /* @__PURE__ */ new Map([
@@ -218,10 +236,11 @@ function parseAssistantPrice(raw) {
 }
 function isTrustedSupabaseAssetUrl(rawUrl, configuredSupabaseUrl, bucketName) {
   const safe = validateShopAssistantImageUrl(rawUrl);
-  if (!safe || !configuredSupabaseUrl) return false;
+  const baseOrigin = normalizeSupabaseOriginUrl(configuredSupabaseUrl);
+  if (!safe || !baseOrigin) return false;
   try {
     const assetParsed = new URL(safe);
-    const baseParsed = new URL(configuredSupabaseUrl.trim());
+    const baseParsed = new URL(baseOrigin);
     if (assetParsed.protocol !== "https:" || assetParsed.hostname !== baseParsed.hostname) {
       return false;
     }
@@ -1942,7 +1961,7 @@ function extractDeletableSupabasePath(rawUrlOrPath, bucket) {
 async function loadTrustedVisionImage(imageUrl) {
   const safe = validateShopAssistantImageUrl(imageUrl);
   if (!safe) return void 0;
-  const configuredSupabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
+  const configuredSupabaseUrl = normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) || "";
   if (!isTrustedSupabaseAssetUrl(safe, configuredSupabaseUrl, SHOP_PROFILES_BUCKET)) {
     return void 0;
   }

@@ -2,10 +2,11 @@ import {
   ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES,
   MAX_ASSISTANT_UPLOAD_BYTES,
   buildAssistantMenuUploadPath,
+  normalizeSupabaseOriginUrl,
   sanitizeAssistantUploadFilename,
 } from '../utils/shopAssistantHelpers.js';
 
-export { buildAssistantMenuUploadPath, sanitizeAssistantUploadFilename };
+export { buildAssistantMenuUploadPath, normalizeSupabaseOriginUrl, sanitizeAssistantUploadFilename };
 
 export function parseAssistantBase64Image(input: {
   dataBase64?: unknown;

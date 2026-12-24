@@ -56,6 +56,7 @@ import {
 } from './src/server/firebaseAuthVerify.js';
 import {
   buildAssistantMenuUploadPath,
+  normalizeSupabaseOriginUrl,
   parseAssistantBase64Image,
 } from './src/server/assistantUploadHelpers.js';
 import { runPublicHelpTurn } from './src/server/publicHelpAssistant.js';
@@ -106,17 +107,17 @@ import { resolveRequestOrigin, rewriteHtmlShareMetaForOrigin } from './src/utils
 
 initDb();
 
-const SUPABASE_URL = (
-  process.env.SUPABASE_URL ||
-  process.env.VITE_SUPABASE_URL ||
-  'https://oiyejybkorjvxsispjkg.supabase.co'
-).trim();
+const SUPABASE_URL =
+  normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) ||
+  'https://oiyejybkorjvxsispjkg.supabase.co';
 const SUPABASE_KEY = (
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.VITE_SUPABASE_ANON_KEY ||
   process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
   'sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t'
-).trim();
+)
+  .trim()
+  .replace(/^['"]|['"]$/g, '');
 const SHOP_PROFILES_BUCKET = 'shop-profiles';
 
 const serverSupabase =
@@ -3333,7 +3334,8 @@ function mapShopRowToAssistantSnapshot(row: any): AssistantShopSnapshot {
 
 async function loadTrustedVisionImage(imageUrl: string | undefined): Promise<InlineVisionImage | undefined> {
   if (!imageUrl) return undefined;
-  const configuredSupabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const configuredSupabaseUrl =
+    normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) || '';
   if (!isTrustedSupabaseAssetUrl(imageUrl, configuredSupabaseUrl, SHOP_PROFILES_BUCKET)) {
     return undefined;
   }
@@ -3409,8 +3411,8 @@ let cachedAssistantServiceUrl = '';
 let cachedAssistantServiceKey = '';
 
 function getAssistantServiceSupabase() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const url = normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^['"]|['"]$/g, '');
   if (!url || !serviceRoleKey) {
     return null;
   }

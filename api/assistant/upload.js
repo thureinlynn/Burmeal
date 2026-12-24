@@ -45,14 +45,34 @@ var ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES = /* @__PURE__ */ new Set([
   "image/gif"
 ]);
 var MAX_ASSISTANT_UPLOAD_BYTES = 5 * 1024 * 1024;
+function normalizeSupabaseOriginUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  let cleaned = rawUrl.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('"') && cleaned.endsWith('"') || cleaned.startsWith("'") && cleaned.endsWith("'")) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return null;
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 function sanitizeAssistantUploadFilename(rawFilename, mimeType) {
   const extFromMime = mimeType === "image/png" ? ".png" : mimeType === "image/webp" ? ".webp" : mimeType === "image/gif" ? ".gif" : ".jpg";
   const base = typeof rawFilename === "string" ? rawFilename.trim() : "";
   const stripped = base.split(/[\\/]/).pop() || "dish";
-  const cleaned = stripped.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").replace(/\.{2,}/g, ".").slice(0, 64);
-  if (!cleaned) return `dish${extFromMime}`;
-  if (/\.(jpe?g|png|webp|gif)$/i.test(cleaned)) return cleaned;
-  return `${cleaned}${extFromMime}`;
+  const extMatch = stripped.match(/\.([a-z0-9]{2,5})$/i);
+  const rawExt = extMatch ? extMatch[1].toLowerCase() : "";
+  const safeExt = /^(jpe?g|png|webp|gif)$/.test(rawExt) ? `.${rawExt === "jpeg" ? "jpg" : rawExt}` : extFromMime;
+  const rawStem = extMatch ? stripped.slice(0, -extMatch[0].length) : stripped;
+  const cleanStem = rawStem.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56);
+  return `${cleanStem || "dish"}${safeExt}`;
 }
 function buildAssistantMenuUploadPath(shopId, filename, timestampMs, mimeType) {
   const safeShopId = String(shopId || "shop").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
@@ -564,8 +584,10 @@ async function verifyOwnedShopInFirestore(req, shopId) {
   };
 }
 function getServiceSupabase() {
-  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const supabaseUrl = normalizeSupabaseOriginUrl(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
+  );
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim().replace(/^['"]|['"]$/g, "");
   if (!supabaseUrl || !serviceKey) return null;
   return createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false }

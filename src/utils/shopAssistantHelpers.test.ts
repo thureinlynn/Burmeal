@@ -13,6 +13,7 @@ import {
   normalizeAvailableDays,
   normalizeCategoryInput,
   normalizeMenuTypeInput,
+  normalizeSupabaseOriginUrl,
   parseAssistantPrice,
   sanitizeAssistantUploadFilename,
   sanitizeBulkUpdateArgs,
@@ -164,7 +165,7 @@ test('normalizeMenuTypeInput supports DAILY and Burmese menu type labels', () =>
 });
 
 test('upload path and base64 image parser sanitize filenames and block unsafe types', () => {
-  assert.equal(sanitizeAssistantUploadFilename('../../evil/Mohinga Photo!.PNG', 'image/png'), 'mohinga-photo-.png');
+  assert.equal(sanitizeAssistantUploadFilename('../../evil/Mohinga Photo!.PNG', 'image/png'), 'mohinga-photo.png');
   assert.equal(
     buildAssistantMenuUploadPath('shop/123', '../dish.jpg', 1700000000000, 'image/jpeg'),
     'menu-items/shop_123/1700000000000-dish.jpg'
@@ -360,4 +361,29 @@ test('verifyFirebaseIdTokenDetailed reports accurate non-sensitive reason codes'
     iat: Math.floor(Date.now() / 1000) - 3720,
   })}.sig`;
   assert.equal((await verifyFirebaseIdTokenDetailed(expiredToken, 'burmeal-48966')).reason, 'expired');
+});
+
+test('normalizeSupabaseOriginUrl strips /rest/v1, /storage/v1, quotes, and trailing slashes', () => {
+  assert.equal(
+    normalizeSupabaseOriginUrl('https://oiyejybkorjvxsispjkg.supabase.co/rest/v1'),
+    'https://oiyejybkorjvxsispjkg.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseOriginUrl(' "https://oiyejybkorjvxsispjkg.supabase.co/storage/v1/object/public/shop-profiles/" '),
+    'https://oiyejybkorjvxsispjkg.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseOriginUrl('https://oiyejybkorjvxsispjkg.supabase.co/'),
+    'https://oiyejybkorjvxsispjkg.supabase.co'
+  );
+  assert.equal(normalizeSupabaseOriginUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeSupabaseOriginUrl('not-a-url'), null);
+  assert.equal(normalizeSupabaseOriginUrl(''), null);
+});
+
+test('sanitizeAssistantUploadFilename falls back to dish stem for Burmese-only filenames', () => {
+  assert.equal(sanitizeAssistantUploadFilename('မုန့်ဟင်းခါး.jpg', 'image/jpeg'), 'dish.jpg');
+  assert.equal(sanitizeAssistantUploadFilename('မုန့်ဟင်းခါး.PNG', 'image/png'), 'dish.png');
+  assert.equal(sanitizeAssistantUploadFilename('Shan Noodle (2).jpeg', 'image/jpeg'), 'shan-noodle-2.jpg');
+  assert.equal(sanitizeAssistantUploadFilename('.jpg', 'image/jpeg'), 'dish.jpg');
 });

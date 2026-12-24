@@ -208,6 +208,24 @@ var MAX_MENU_ITEM_IMAGE_BYTES = Math.round(1.5 * 1024 * 1024);
 
 // src/utils/shopAssistantHelpers.ts
 var MAX_ASSISTANT_UPLOAD_BYTES = 5 * 1024 * 1024;
+function normalizeSupabaseOriginUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  let cleaned = rawUrl.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('"') && cleaned.endsWith('"') || cleaned.startsWith("'") && cleaned.endsWith("'")) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return null;
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 function shouldExecuteDelete(confirmed) {
   return confirmed === true;
 }
@@ -579,8 +597,10 @@ async function verifyOwnedShopInFirestore(req, shopId) {
   };
 }
 function getServiceSupabase() {
-  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const supabaseUrl = normalizeSupabaseOriginUrl(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
+  );
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim().replace(/^['"]|['"]$/g, "");
   if (!supabaseUrl || !serviceKey) return null;
   return createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false }

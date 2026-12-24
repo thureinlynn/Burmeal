@@ -16,6 +16,7 @@ import {
 } from '../utils/shopLocationHelpers';
 import { buildSupabaseDailySpecialPath } from '../utils/dailySpecialHelpers';
 import { compressImageFileForUpload } from '../utils/imageUploadCompression';
+import { normalizeSupabaseOriginUrl } from '../utils/shopAssistantHelpers';
 
 export const DEFAULT_SUPABASE_URL = 'https://oiyejybkorjvxsispjkg.supabase.co';
 export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t';
@@ -30,8 +31,9 @@ const envAnonKey =
     ? import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
     : undefined;
 
-const supabaseUrl = (envUrl || DEFAULT_SUPABASE_URL).trim();
-const supabaseKey = (envAnonKey || DEFAULT_SUPABASE_PUBLISHABLE_KEY).trim();
+const supabaseUrl =
+  normalizeSupabaseOriginUrl(envUrl) || DEFAULT_SUPABASE_URL;
+const supabaseKey = (envAnonKey || DEFAULT_SUPABASE_PUBLISHABLE_KEY).trim().replace(/^['"]|['"]$/g, '');
 
 export function isSupabaseConfigured(): boolean {
   if (!supabaseUrl || !supabaseKey) return false;

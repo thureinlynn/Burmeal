@@ -23,6 +23,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { auth } from '../firebase';
 import { AnimatedBotButton } from './AnimatedBotButton';
 import { formatPrice } from '../utils/filter';
+import { compressImageFileForUpload } from '../utils/imageUploadCompression';
 import {
   ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES,
   AssistantActionCard,
@@ -295,12 +296,12 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
   };
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const rawFile = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!rawFile) return;
 
-    const mime = (file.type || '').toLowerCase();
-    if (!ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES.has(mime)) {
+    const rawMime = (rawFile.type || '').toLowerCase();
+    if (rawMime && !rawMime.startsWith('image/')) {
       setUploadError(
         isBurmese
           ? 'JPEG, PNG, WebP သို့မဟုတ် GIF ပုံများသာ တင်နိုင်ပါသည်။'
@@ -308,29 +309,50 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       );
       return;
     }
-    if (file.size > MAX_ASSISTANT_UPLOAD_BYTES) {
-      setUploadError(
-        isBurmese
-          ? 'ဓာတ်ပုံအရွယ်အစား 5 MB အောက် ဖြစ်ရပါမည်။'
-          : 'Image must be 5 MB or smaller.'
-      );
-      return;
-    }
 
     setUploadError('');
     setIsUploadingImage(true);
     try {
-      const dataBase64 = await readFileAsDataUrl(file);
+      const preparedFile = await compressImageFileForUpload(rawFile, {
+        maxBytes: Math.round(1.5 * 1024 * 1024),
+        maxWidth: 1400,
+        maxHeight: 1400,
+      });
+
+      const mime = (preparedFile.type || rawMime || '').toLowerCase();
+      if (!ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES.has(mime)) {
+        throw new Error(
+          isBurmese
+            ? 'JPEG, PNG, WebP သို့မဟုတ် GIF ပုံများသာ တင်နိုင်ပါသည်။'
+            : 'Please attach a JPEG, PNG, WebP, or GIF image.'
+        );
+      }
+      if (preparedFile.size > MAX_ASSISTANT_UPLOAD_BYTES) {
+        throw new Error(
+          isBurmese
+            ? 'ဓာတ်ပုံအရွယ်အစား 5 MB အောက် ဖြစ်ရပါမည်။'
+            : 'Image must be 5 MB or smaller.'
+        );
+      }
+
+      const dataBase64 = await readFileAsDataUrl(preparedFile);
       const res = await fetchAssistantWithAuthRetry('/api/assistant/upload', {
         shopId: shop.id,
-        filename: file.name,
+        filename: preparedFile.name,
         mimeType: mime,
         dataBase64,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.publicUrl) {
+        const sizeErr =
+          res.status === 413
+            ? isBurmese
+              ? 'ဓာတ်ပုံအရွယ်အစား ကြီးလွန်းပါသည်။ ပိုသေးသည့်ပုံကို ရွေးချယ်ပေးပါ။'
+              : 'Image file is too large to upload. Please choose a smaller photo.'
+            : '';
         throw new Error(
           data?.error ||
+            sizeErr ||
             (isBurmese
               ? 'ပုံတင်၍မရပါ။ နောက်တစ်ကြိမ် ထပ်စမ်းကြည့်ပါ။'
               : 'Could not upload image to storage. Please try again.')
@@ -340,7 +362,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       setAttachedImage({
         publicUrl: data.publicUrl,
         storagePath: data.storagePath || '',
-        fileName: file.name,
+        fileName: rawFile.name,
       });
     } catch (err: any) {
       setUploadError(

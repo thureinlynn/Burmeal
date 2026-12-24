@@ -13,6 +13,7 @@ import {
 } from '../firestoreSync';
 import {
   isTrustedSupabaseAssetUrl,
+  normalizeSupabaseOriginUrl,
   validateShopAssistantImageUrl,
 } from '../../utils/shopAssistantHelpers';
 import {
@@ -214,8 +215,10 @@ export async function loadActiveShopItemsFromFirestore(shopId: string): Promise<
 }
 
 export function getServiceSupabase() {
-  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const supabaseUrl = normalizeSupabaseOriginUrl(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
+  );
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^['"]|['"]$/g, '');
   if (!supabaseUrl || !serviceKey) return null;
   return createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -239,7 +242,8 @@ export function extractDeletableSupabasePath(rawUrlOrPath: string, bucket: strin
 export async function loadTrustedVisionImage(imageUrl: string | undefined): Promise<InlineVisionImage | undefined> {
   const safe = validateShopAssistantImageUrl(imageUrl);
   if (!safe) return undefined;
-  const configuredSupabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const configuredSupabaseUrl =
+    normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) || '';
   if (!isTrustedSupabaseAssetUrl(safe, configuredSupabaseUrl, SHOP_PROFILES_BUCKET)) {
     return undefined;
   }

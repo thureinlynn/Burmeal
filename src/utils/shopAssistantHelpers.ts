@@ -272,6 +272,29 @@ export const ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES = new Set([
 
 export const MAX_ASSISTANT_UPLOAD_BYTES = 5 * 1024 * 1024;
 
+export function normalizeSupabaseOriginUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  let cleaned = rawUrl.trim();
+  if (!cleaned) return null;
+  // Strip accidental wrapping quotes from .env or dashboard paste
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return null;
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
 export function sanitizeAssistantUploadFilename(rawFilename: unknown, mimeType?: string): string {
   const extFromMime =
     mimeType === 'image/png'
@@ -283,15 +306,16 @@ export function sanitizeAssistantUploadFilename(rawFilename: unknown, mimeType?:
       : '.jpg';
   const base = typeof rawFilename === 'string' ? rawFilename.trim() : '';
   const stripped = base.split(/[\\/]/).pop() || 'dish';
-  const cleaned = stripped
+  const extMatch = stripped.match(/\.([a-z0-9]{2,5})$/i);
+  const rawExt = extMatch ? extMatch[1].toLowerCase() : '';
+  const safeExt = /^(jpe?g|png|webp|gif)$/.test(rawExt) ? `.${rawExt === 'jpeg' ? 'jpg' : rawExt}` : extFromMime;
+  const rawStem = extMatch ? stripped.slice(0, -extMatch[0].length) : stripped;
+  const cleanStem = rawStem
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .replace(/\.{2,}/g, '.')
-    .slice(0, 64);
-  if (!cleaned) return `dish${extFromMime}`;
-  if (/\.(jpe?g|png|webp|gif)$/i.test(cleaned)) return cleaned;
-  return `${cleaned}${extFromMime}`;
+    .slice(0, 56);
+  return `${cleanStem || 'dish'}${safeExt}`;
 }
 
 export function buildAssistantMenuUploadPath(
@@ -411,10 +435,11 @@ export function isTrustedSupabaseAssetUrl(
   bucketName: string
 ): boolean {
   const safe = validateShopAssistantImageUrl(rawUrl);
-  if (!safe || !configuredSupabaseUrl) return false;
+  const baseOrigin = normalizeSupabaseOriginUrl(configuredSupabaseUrl);
+  if (!safe || !baseOrigin) return false;
   try {
     const assetParsed = new URL(safe);
-    const baseParsed = new URL(configuredSupabaseUrl.trim());
+    const baseParsed = new URL(baseOrigin);
     if (assetParsed.protocol !== 'https:' || assetParsed.hostname !== baseParsed.hostname) {
       return false;
     }
