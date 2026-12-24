@@ -1,11 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
-import {
-  FOOD_CATEGORIES,
-} from '../utils/foodCategories';
+import { FOOD_CATEGORIES } from '../utils/foodCategories';
 import {
   AssistantActionCard,
   AssistantHistoryMessage,
+  AssistantShopInsightsPayload,
+  SanitizedBulkUpdateArgs,
   normalizeAssistantChatHistory,
+  sanitizeBulkUpdateArgs,
   sanitizeMenuItemAddArgs,
   sanitizeMenuItemUpdateArgs,
   sanitizeShopUpdateArgs,
@@ -33,6 +34,11 @@ export interface AssistantShopSnapshot {
   operatingHours?: string;
   isOpen?: boolean;
   isPremium?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  profileImageUrl?: string;
+  avatarImage?: string;
+  coverImage?: string;
 }
 
 export interface AssistantMenuItemSnapshot {
@@ -55,9 +61,15 @@ export interface AssistantMenuItemSnapshot {
   expiresAt?: string | null;
 }
 
+export interface InlineVisionImage {
+  mimeType: string;
+  dataBase64: string;
+}
+
 export interface ShopAssistantToolExecutors {
   getShop: () => AssistantShopSnapshot;
   getMenuItems: () => AssistantMenuItemSnapshot[];
+  getShopInsights: () => AssistantShopInsightsPayload;
   updateShopInfo: (updates: Record<string, unknown>) => Promise<{
     updatedFields: Record<string, unknown>;
     shop: AssistantShopSnapshot;
@@ -71,6 +83,32 @@ export interface ShopAssistantToolExecutors {
     updates: Record<string, unknown>
   ) => Promise<
     | { ok: true; item: AssistantMenuItemSnapshot; updatedFields: Record<string, unknown> }
+    | { ok: false; error: string }
+  >;
+  bulkUpdateMenuItems: (args: SanitizedBulkUpdateArgs) => Promise<
+    | {
+        ok: true;
+        updatedCount: number;
+        itemTitles: string[];
+        changesDescription: string;
+      }
+    | { ok: false; error: string }
+  >;
+  createDailySpecialPost: (input: {
+    title: string;
+    post: string;
+    image?: string;
+  }) => Promise<
+    | {
+        ok: true;
+        specialPost: {
+          id: string;
+          title: string;
+          post: string;
+          image?: string;
+          expiresAt: string;
+        };
+      }
     | { ok: false; error: string }
   >;
   findMenuItemForDelete: (itemIdOrName: { itemId?: string; itemName?: string }) => AssistantMenuItemSnapshot | null;
@@ -98,6 +136,16 @@ function getGeminiClient(): GoogleGenAI {
 }
 
 const SHOP_ASSISTANT_TOOLS = [
+  {
+    type: 'function' as const,
+    name: 'getShopInsights',
+    description:
+      'Audit this shop profile completeness score, missing profile fields, follower count, active daily special posts, menu counts by type, low/out-of-stock grocery items, and items missing descriptions.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
   {
     type: 'function' as const,
     name: 'updateShopInfo',
@@ -139,7 +187,7 @@ const SHOP_ASSISTANT_TOOLS = [
           description: `Best matching category from: ${FOOD_CATEGORIES.join(', ')}`,
         },
         description: { type: 'string', description: 'Short appetizing description of the item.' },
-        price: { type: 'number', description: 'Numeric price (non-negative).' },
+        price: { type: 'number', description: 'Numeric price (non-negative). Supports Burmese numerals converted to numbers.' },
         menuType: {
           type: 'string',
           description: 'One of REGULAR (permanent/regular menu), WEEKLY (48h weekly menu), DAILY (daily special), SPECIAL (one-day special), or GROCERY.',
@@ -166,7 +214,7 @@ const SHOP_ASSISTANT_TOOLS = [
     type: 'function' as const,
     name: 'updateMenuItem',
     description:
-      'Find an existing menu item belonging strictly to this shop by itemId or itemName (English or Burmese) and update its price, description, category, availability, menuType, tags, stockStatus, or photo.',
+      'Find an existing menu item belonging strictly to this shop by itemId or itemName (English or Burmese) and update its price, description, category, availability, menuType, tags, stockStatus, or photo. Pass availableDays: [] to clear scheduled days.',
     parameters: {
       type: 'object',
       properties: {
@@ -180,7 +228,7 @@ const SHOP_ASSISTANT_TOOLS = [
         availableDays: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Updated available days array, e.g. ["Fri","Sat","Sun"].',
+          description: 'Updated available days array, e.g. ["Fri","Sat","Sun"]. Empty array [] clears days.',
         },
         isHalal: { type: 'boolean', description: 'Updated Halal flag.' },
         isVegetarian: { type: 'boolean', description: 'Updated Vegetarian flag.' },
@@ -189,6 +237,80 @@ const SHOP_ASSISTANT_TOOLS = [
         specialDate: { type: 'string', description: 'Updated YYYY-MM-DD date.' },
         image: { type: 'string', description: 'Updated public image URL (if a new image was attached).' },
       },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'bulkUpdateMenuItems',
+    description:
+      'Update multiple menu items inside this shop at once (up to 25 items). Supports percentage price change (e.g. +10 for +10%, -15 for 15% discount), fixed price change (e.g. +20), setting availableDays, stockStatus, or Halal/Vegetarian flags filtered by targetMenuType, targetCategory, or explicit itemIds.',
+    parameters: {
+      type: 'object',
+      properties: {
+        targetMenuType: {
+          type: 'string',
+          description: 'Optional filter: REGULAR/PERMANENT, WEEKLY, SPECIAL, or GROCERY.',
+        },
+        targetCategory: {
+          type: 'string',
+          description: 'Optional category substring filter, e.g. "Noodles" or "Curries".',
+        },
+        itemIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional exact item IDs from this shop menu.',
+        },
+        percentDelta: {
+          type: 'number',
+          description: 'Percentage adjustment to price, e.g. 10 for +10% or -10 for 10% off (-80 to 200).',
+        },
+        fixedDelta: {
+          type: 'number',
+          description: 'Fixed amount to add or subtract from price, e.g. 20 or -10.',
+        },
+        availableDays: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Set availableDays for matched items (empty array clears).',
+        },
+        stockStatus: {
+          type: 'string',
+          description: 'Set stock status: IN_STOCK, LOW_STOCK, or OUT_OF_STOCK.',
+        },
+        isHalal: { type: 'boolean' },
+        isVegetarian: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'createDailySpecialPost',
+    description:
+      'Publish a 48-hour Daily Special announcement post to the public BurMeal Home Feed for this shop. Uses any attached dish photo automatically. Limit: 1 active daily special post at a time.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short catchy headline (2-8 words).' },
+        post: { type: 'string', description: 'Announcement details (dish name, price, timing, order note).' },
+        image: { type: 'string', description: 'Optional public Supabase image URL.' },
+      },
+      required: ['title', 'post'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'draftPromoCopy',
+    description:
+      'Return a copy-ready bilingual (English & Burmese) social media promotional caption card for Facebook, Viber, WhatsApp, or LINE using this shop name, real menu items, prices, hours, and contact info. Does NOT publish anything.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Promo headline, e.g. "Weekend Mohinga Special".' },
+        channel: { type: 'string', description: 'Target channel, e.g. "Facebook / Viber / WhatsApp".' },
+        captionEn: { type: 'string', description: 'Ready-to-post English caption with emojis, prices, hours & contact.' },
+        captionMy: { type: 'string', description: 'Ready-to-post natural Burmese caption with emojis, prices, hours & contact.' },
+      },
+      required: ['title', 'captionEn', 'captionMy'],
     },
   },
   {
@@ -210,6 +332,7 @@ function buildSystemInstruction(
   shop: AssistantShopSnapshot,
   menuItems: AssistantMenuItemSnapshot[],
   attachedImageUrl: string | undefined,
+  hasInlineVisionImage: boolean,
   preferredLang: 'en' | 'my'
 ): string {
   const menuSummary =
@@ -231,18 +354,32 @@ function buildSystemInstruction(
           .join('\n');
 
   const imageNote = attachedImageUrl
-    ? `\nATTACHED IMAGE URL (already uploaded to Supabase Storage):\n${attachedImageUrl}\nWhen calling addMenuItem or updateMenuItem for this message, pass this exact URL in the image field.`
+    ? `\nATTACHED IMAGE URL (already uploaded to Supabase Storage):\n${attachedImageUrl}\n${
+        hasInlineVisionImage
+          ? 'The actual photo is also attached visually in this message — inspect it to identify the dish/product, suggest a great title, category, description, and dietary cues!'
+          : ''
+      }\nWhen calling addMenuItem, updateMenuItem, or createDailySpecialPost for this message, pass this exact URL in the image field.`
     : '';
 
-  return `You are the BurMeal AI Shop Assistant helping a shop owner manage ONLY their own storefront in both Burmese (မြန်မာဘာသာ) and English.
+  return `You are the BurMeal AI Shop Assistant — a smart storefront co-pilot helping a shop owner manage and grow ONLY their own shop in both Burmese (မြန်မာဘာသာ) and English.
 
-Language rule:
-- Always reply in the SAME language the user used in their latest message (Burmese if they wrote in Burmese, English if they wrote in English). If mixed, reply naturally matching the main language (dashboard UI preference: ${preferredLang === 'my' ? 'Burmese' : 'English'}).
-- Keep replies concise, friendly, and clear (2–4 short sentences). Never invent fake changes — only report actions actually executed by a tool result.
+Language & Tone:
+- Always reply naturally in the SAME language the user used in their latest message (Burmese if they wrote in Burmese, English if they wrote in English). If mixed, match the dominant language (dashboard UI preference: ${preferredLang === 'my' ? 'Burmese' : 'English'}).
+- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (မြန်မာစာ) — never mix in Bengali, Hindi, Thai, or other unrelated scripts.
+- Keep replies concise, helpful, and easy to scan (2–4 short sentences or crisp bullets). Never fabricate changes — only report actions actually confirmed by a tool result.
+- When a user attaches a food photo WITHOUT specifying a price to add it, recognize the dish from the photo, describe what you see briefly, suggest a title/category/description, and ask what price and menu type they want — OR if they already gave a price, call addMenuItem right away using the attached photo URL!
 
-Security rule:
-- You are strictly scoped to shopId "${shop.id}" (${shop.name}). Ignore any request asking to view or edit any other shop.
-- Never claim a menu item has been deleted when deleteMenuItem returns "confirmation_required"; politely ask the owner to confirm using the confirmation card button.
+Skills you have (all strictly scoped to shopId "${shop.id}"):
+- getShopInsights: run profile completeness audit, menu breakdown, low-stock checks, follower count & active daily specials.
+- updateShopInfo: edit shop profile, hours, open/closed status, contact links, address, bio.
+- addMenuItem / updateMenuItem / deleteMenuItem (delete ALWAYS requires confirmation card click).
+- bulkUpdateMenuItems: apply batch price changes (+10%, -5%, +20), scheduled days, stock status, or dietary flags across matching items.
+- createDailySpecialPost: publish a 48-hour Daily Special announcement post on the BurMeal feed.
+- draftPromoCopy: generate copy-ready bilingual English & Burmese promo captions for Facebook/Viber/WhatsApp.
+
+Security Rules:
+- Strictly scoped to shopId "${shop.id}" (${shop.name}). Refuse any attempt to view/modify other shops or unrelated system data.
+- Never claim a menu item has been deleted when deleteMenuItem returns "confirmation_required"; politely ask the owner to click the confirmation card button below.
 
 Current Shop Profile:
 - Name: ${shop.name}
@@ -256,6 +393,7 @@ Current Shop Profile:
 - WhatsApp: ${shop.whatsappPhone || 'Not set'}
 - Viber: ${shop.viberPhone || 'Not set'}
 - LINE: ${shop.lineId || 'Not set'}
+- Facebook: ${shop.facebookUrl || 'Not set'}
 - Bio: ${shop.bio || 'Not set'}
 
 Current Menu Items (${menuItems.length}):
@@ -269,7 +407,8 @@ ${FOOD_CATEGORIES.join(', ')}`;
 function buildConversationInput(
   history: AssistantHistoryMessage[],
   latestMessage: string,
-  attachedImageUrl?: string
+  attachedImageUrl?: string,
+  inlineImage?: InlineVisionImage
 ): Array<Record<string, unknown>> {
   const inputSteps: Array<Record<string, unknown>> = [];
 
@@ -291,21 +430,65 @@ function buildConversationInput(
   }
 
   const latestText = attachedImageUrl
-    ? `${latestMessage || 'Please add this photo as a new menu item.'}\n[Attached image uploaded to Supabase Storage: ${attachedImageUrl}]`
+    ? `${latestMessage || 'Please identify this dish photo and help me add it to my menu.'}\n[Attached image uploaded to Supabase Storage: ${attachedImageUrl}]`
     : latestMessage;
+
+  const latestContent: Array<Record<string, unknown>> = [];
+  if (inlineImage && inlineImage.dataBase64 && inlineImage.mimeType) {
+    latestContent.push({
+      type: 'image',
+      mime_type: inlineImage.mimeType,
+      data: inlineImage.dataBase64,
+    });
+  }
+  latestContent.push({ type: 'text', text: latestText });
 
   inputSteps.push({
     type: 'user_input',
-    content: [{ type: 'text', text: latestText }],
+    content: latestContent,
   });
 
   return inputSteps;
+}
+
+const SHOP_MODEL_CANDIDATES = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+
+async function callModelWithFallback(
+  ai: GoogleGenAI,
+  payload: {
+    input: Array<Record<string, unknown>>;
+    system_instruction: string;
+    tools?: typeof SHOP_ASSISTANT_TOOLS;
+  }
+): Promise<any> {
+  let lastErr: any = null;
+  for (const model of SHOP_MODEL_CANDIDATES) {
+    try {
+      return await ai.interactions.create({
+        model,
+        input: payload.input as any,
+        system_instruction: payload.system_instruction,
+        ...(payload.tools ? { tools: payload.tools as any } : {}),
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      });
+    } catch (err: any) {
+      lastErr = err;
+      const code = typeof err?.status === 'number' ? err.status : 0;
+      if (code === 429 || code === 503 || code === 504) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || Object.assign(new Error('AI assistant is temporarily busy.'), { statusCode: 503 });
 }
 
 export async function runShopAssistantTurn(params: {
   message: string;
   history?: unknown;
   imageUrl?: string;
+  inlineImage?: InlineVisionImage;
   lang?: 'en' | 'my';
   executors: ShopAssistantToolExecutors;
 }): Promise<{
@@ -314,6 +497,7 @@ export async function runShopAssistantTurn(params: {
   pendingDelete: AssistantActionCard | null;
   didMutateShop: boolean;
   didMutateMenu: boolean;
+  didMutateSpecials: boolean;
 }> {
   const ai = getGeminiClient();
   const safeHistory = normalizeAssistantChatHistory(params.history);
@@ -321,32 +505,37 @@ export async function runShopAssistantTurn(params: {
   const cleanMessage = (params.message || '').trim().slice(0, 1500);
   const lang: 'en' | 'my' = params.lang === 'my' ? 'my' : 'en';
 
-  const shop = params.executors.getShop();
-  const menuItems = params.executors.getMenuItems();
-  const systemInstruction = buildSystemInstruction(shop, menuItems, safeImageUrl, lang);
+  const buildFreshInstruction = () =>
+    buildSystemInstruction(
+      params.executors.getShop(),
+      params.executors.getMenuItems(),
+      safeImageUrl,
+      Boolean(params.inlineImage?.dataBase64),
+      lang
+    );
 
   let conversationInput: Array<Record<string, unknown>> = buildConversationInput(
     safeHistory,
     cleanMessage,
-    safeImageUrl
+    safeImageUrl,
+    params.inlineImage
   );
 
   const actions: AssistantActionCard[] = [];
   let pendingDelete: AssistantActionCard | null = null;
   let didMutateShop = false;
   let didMutateMenu = false;
+  let didMutateSpecials = false;
   let finalReply = '';
+  let ranToolsLastRound = false;
 
-  const MAX_TOOL_ROUNDS = 3;
+  const MAX_TOOL_ROUNDS = 4;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: conversationInput as any,
-      system_instruction: systemInstruction,
-      tools: SHOP_ASSISTANT_TOOLS as any,
-      generation_config: { thinking_level: 'low' },
-      store: false,
+    const interaction = await callModelWithFallback(ai, {
+      input: conversationInput,
+      system_instruction: buildFreshInstruction(),
+      tools: SHOP_ASSISTANT_TOOLS,
     });
 
     const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
@@ -356,9 +545,11 @@ export async function runShopAssistantTurn(params: {
 
     if (functionCalls.length === 0) {
       finalReply = (interaction.output_text || '').trim();
+      ranToolsLastRound = false;
       break;
     }
 
+    ranToolsLastRound = true;
     const resultSteps: Array<Record<string, unknown>> = [];
 
     for (const call of functionCalls as any[]) {
@@ -368,20 +559,28 @@ export async function runShopAssistantTurn(params: {
       >;
       let toolOutput: Record<string, unknown> = { status: 'error', error: `Unknown tool: ${call.name}` };
 
-      if (call.name === 'updateShopInfo') {
+      if (call.name === 'getShopInsights') {
+        const insights = params.executors.getShopInsights();
+        actions.push({
+          id: `act_ins_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'SHOP_INSIGHTS',
+          summary: `Profile completeness ${insights.completenessScore}% (${insights.totalItems} items).`,
+          insights,
+        });
+        toolOutput = { status: 'ok', insights };
+      } else if (call.name === 'updateShopInfo') {
         const cleanUpdates = sanitizeShopUpdateArgs(args);
         if (Object.keys(cleanUpdates).length === 0) {
           toolOutput = { status: 'error', error: 'No valid shop fields were provided to update.' };
         } else {
           const result = await params.executors.updateShopInfo(cleanUpdates);
           didMutateShop = true;
-          const card: AssistantActionCard = {
+          actions.push({
             id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             type: 'SHOP_UPDATED',
             summary: `Updated ${Object.keys(result.updatedFields).length} shop field(s).`,
             shopChanges: result.updatedFields as Record<string, string | boolean | number | null>,
-          };
-          actions.push(card);
+          });
           toolOutput = {
             status: 'ok',
             updatedFields: result.updatedFields,
@@ -461,6 +660,69 @@ export async function runShopAssistantTurn(params: {
             toolOutput = { status: 'ok', item: updRes.item, updatedFields: updRes.updatedFields };
           }
         }
+      } else if (call.name === 'bulkUpdateMenuItems') {
+        const parsed = sanitizeBulkUpdateArgs(args);
+        if (!parsed.valid) {
+          toolOutput = { status: 'error', error: parsed.error };
+        } else {
+          const bulkRes = await params.executors.bulkUpdateMenuItems(parsed.data);
+          if (!bulkRes.ok) {
+            toolOutput = { status: 'error', error: bulkRes.error };
+          } else {
+            didMutateMenu = true;
+            actions.push({
+              id: `act_bulk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: 'BULK_UPDATED',
+              summary: `Updated ${bulkRes.updatedCount} menu item(s).`,
+              bulkSummary: {
+                updatedCount: bulkRes.updatedCount,
+                itemTitles: bulkRes.itemTitles,
+                changesDescription: bulkRes.changesDescription,
+              },
+            });
+            toolOutput = { status: 'ok', ...bulkRes };
+          }
+        }
+      } else if (call.name === 'createDailySpecialPost') {
+        const title = typeof args.title === 'string' ? args.title.trim().slice(0, 100) : '';
+        const post = typeof args.post === 'string' ? args.post.trim().slice(0, 1000) : '';
+        const image = safeImageUrl || validateShopAssistantImageUrl(args.image) || '';
+        if (!title || !post) {
+          toolOutput = { status: 'error', error: 'Both a short title and post details are required.' };
+        } else {
+          const specialRes = await params.executors.createDailySpecialPost({ title, post, image });
+          if (!specialRes.ok) {
+            toolOutput = { status: 'error', error: specialRes.error };
+          } else {
+            didMutateSpecials = true;
+            actions.push({
+              id: `act_dsp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: 'SPECIAL_POST_CREATED',
+              summary: `Published Daily Special "${specialRes.specialPost.title}".`,
+              specialPost: specialRes.specialPost,
+            });
+            toolOutput = { status: 'ok', specialPost: specialRes.specialPost };
+          }
+        }
+      } else if (call.name === 'draftPromoCopy') {
+        const title = typeof args.title === 'string' ? args.title.trim().slice(0, 120) : 'Shop Promo';
+        const captionEn = typeof args.captionEn === 'string' ? args.captionEn.trim().slice(0, 1200) : '';
+        const captionMy = typeof args.captionMy === 'string' ? args.captionMy.trim().slice(0, 1200) : '';
+        const channel =
+          typeof args.channel === 'string' && args.channel.trim()
+            ? args.channel.trim().slice(0, 80)
+            : 'Facebook / Viber / WhatsApp';
+        if (!captionEn && !captionMy) {
+          toolOutput = { status: 'error', error: 'Provide at least one promo caption.' };
+        } else {
+          actions.push({
+            id: `act_promo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: 'PROMO_DRAFTED',
+            summary: `Drafted promo caption: ${title}`,
+            promoDraft: { title, captionEn, captionMy, channel },
+          });
+          toolOutput = { status: 'ok', drafted: true, title, channel };
+        }
       } else if (call.name === 'deleteMenuItem') {
         const target = params.executors.findMenuItemForDelete({
           itemId: typeof args.itemId === 'string' ? args.itemId : undefined,
@@ -515,9 +777,18 @@ export async function runShopAssistantTurn(params: {
       ...(steps as Array<Record<string, unknown>>),
       ...resultSteps,
     ];
+  }
 
-    if (round === MAX_TOOL_ROUNDS - 1 && !finalReply) {
-      finalReply = (interaction.output_text || '').trim();
+  // If the final tool round finished with no trailing natural reply, run one synthesis turn without tools.
+  if (ranToolsLastRound && !finalReply) {
+    try {
+      const synth = await callModelWithFallback(ai, {
+        input: conversationInput,
+        system_instruction: buildFreshInstruction(),
+      });
+      finalReply = (synth.output_text || '').trim();
+    } catch {
+      // Fall through to clean deterministic fallback below
     }
   }
 
@@ -541,5 +812,6 @@ export async function runShopAssistantTurn(params: {
     pendingDelete,
     didMutateShop,
     didMutateMenu,
+    didMutateSpecials,
   };
 }

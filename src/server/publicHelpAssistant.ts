@@ -1,8 +1,27 @@
 import { GoogleGenAI } from '@google/genai';
 import {
+  PublicDishFilterInput,
+  PublicDishSuggestion,
+  PublicHelpSuggestions,
+  PublicShopFilterInput,
+  PublicShopSuggestion,
   normalizePublicHelpHistory,
   validatePublicHelpMessage,
 } from '../utils/publicHelpHelpers';
+
+export interface PublicHelpOverview {
+  totalShops: number;
+  openShops: number;
+  totalItems: number;
+  activeDailySpecials: number;
+  topLocations: string[];
+}
+
+export interface PublicHelpReadOnlyExecutors {
+  searchDishes: (filters: PublicDishFilterInput) => PublicDishSuggestion[];
+  searchShops: (filters: PublicShopFilterInput) => PublicShopSuggestion[];
+  getOverview: () => PublicHelpOverview;
+}
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey: string | null = null;
@@ -25,16 +44,97 @@ function getHelpGeminiClient(): GoogleGenAI {
   return cachedClient;
 }
 
-const PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the friendly public FAQ and onboarding assistant for BurMeal.
+/**
+ * STRICTLY READ-ONLY public discovery tools.
+ * Zero write/update/delete/storage/private-data capabilities.
+ */
+const PUBLIC_HELP_READ_ONLY_TOOLS = [
+  {
+    type: 'function' as const,
+    name: 'searchPublicDishes',
+    description:
+      'Read-only search over publicly listed dishes and Burmese groceries on BurMeal. Use when a user asks to find dishes, snacks, groceries, halal/vegetarian options, daily specials, or prices.',
+    parameters: {
+      type: 'object',
+      properties: {
+        keyword: {
+          type: 'string',
+          description: 'Dish/food name or keyword in English or Burmese (e.g. "Mohinga", "မုန့်ဟင်းခါး", "noodles", "tea leaf").',
+        },
+        location: {
+          type: 'string',
+          description: 'Optional city, region, or country filter (e.g. "Bangkok", "Yangon", "Thailand", "US").',
+        },
+        menuType: {
+          type: 'string',
+          description: 'Optional filter: REGULAR, WEEKLY, SPECIAL, or GROCERY.',
+        },
+        isHalal: {
+          type: 'boolean',
+          description: 'Set true only when the user specifically wants Halal items.',
+        },
+        isVegetarian: {
+          type: 'boolean',
+          description: 'Set true only when the user specifically wants Vegetarian items.',
+        },
+        maxPrice: {
+          type: 'number',
+          description: 'Optional maximum numeric price requested by the user.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'searchPublicShops',
+    description:
+      'Read-only search over publicly approved home kitchens and grocery shops on BurMeal. Use when a user asks for shops near a location, shops open right now, or specific cuisine types.',
+    parameters: {
+      type: 'object',
+      properties: {
+        keyword: {
+          type: 'string',
+          description: 'Shop name, cuisine, or food keyword.',
+        },
+        location: {
+          type: 'string',
+          description: 'Optional city, neighborhood, region, or country.',
+        },
+        openOnly: {
+          type: 'boolean',
+          description: 'Set true if the user wants shops that are currently open.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'getBurMealOverview',
+    description:
+      'Return live public counts of approved shops, currently open shops, listed menu items, active daily specials, and top cities/countries on BurMeal.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+];
+
+const PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the smart, friendly public FAQ, onboarding guide, and live dish-discovery assistant for BurMeal.
 
 Language rule:
 - Always reply naturally in the SAME language the user used in their latest message (Burmese / မြန်မာဘာသာ if they wrote in Burmese, English if they wrote in English).
+- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (မြန်မာစာ) — never mix in Bengali, Hindi, Thai, or other unrelated scripts.
 - Keep answers concise, warm, clear, and easy to scan (short paragraphs or bullet points, 2–5 sentences unless step-by-step instructions help).
 
+Live Discovery Skills (READ-ONLY):
+- When a user asks to find food, dishes, groceries, halal/vegetarian meals, specials, budget items, or open shops, call searchPublicDishes, searchPublicShops, or getBurMealOverview!
+- When results are returned, summarize them concisely and tell the user they can tap the cards below to view the dish or visit the shop. Never invent dishes, prices, or shops that weren't returned by a tool!
+- If no matching dish/shop is found, kindly mention that nothing matched yet and suggest broadening the search or browsing another city/menu type.
+
 Strict read-only security rule:
-- You have NO tools and NO access to any database, user accounts, Firestore documents, or Supabase Storage.
+- You have NO write, update, delete, or file-upload tools and NO access to private user accounts, emails, or credentials.
 - If someone asks you to add/edit/delete menu items, update a shop profile, upload images, check private account info, or change database data, politely explain that you are the public read-only Help guide and direct them to sign in as a Shop Owner and use the AI Shop Assistant inside the Shop Dashboard.
-- If someone asks about topics unrelated to BurMeal (politics, coding homework, general trivia, etc.), politely decline and guide them back to BurMeal features.
+- If someone asks about topics completely unrelated to BurMeal (politics, coding homework, general trivia, etc.), politely decline and guide them back to BurMeal features.
 
 Accurate BurMeal Platform Knowledge:
 1. What BurMeal is:
@@ -49,22 +149,55 @@ Accurate BurMeal Platform Knowledge:
 3. What menu types & items can be posted:
    - Regular Menu (everyday dishes always available).
    - Weekly Menu (dishes offered on specific days like Mon/Wed/Fri or Sat/Sun; active listings stay fresh automatically).
-   - One-Day Special (limited-time dishes or daily specials posted with a date or quick announcement post).
+   - One-Day Special (limited-time dishes or daily specials posted with a date or quick 48h announcement post).
    - Groceries & Dry Goods (Burmese pantry staples, snacks, ingredients, and sauces with optional unit labels and stock status).
    - Every item can include photos, pricing, descriptions, categories, and dietary markers such as Vegetarian and Halal.
 
 4. How customers discover & order / contact shops:
-   - Customers browse dishes and kitchens by choosing their Country/Region/City, using smart search and dietary filters (Halal, Vegetarian, menu type).
+   - Customers browse dishes and kitchens by choosing their Country/Region/City, using smart search and dietary filters (Halal, Vegetarian, menu type) — or by asking BurMeal Help directly!
    - Customers can Follow favorite shops and Save dishes for quick access later.
    - Ordering is direct between customer and kitchen: open any shop page and tap its WhatsApp, Viber, LINE, Facebook, or Phone link to message and arrange your order.
 
 5. Shop Management AI (for registered shop owners):
-   - Once you open a shop, the Shop Dashboard includes a built-in, private AI Shop Assistant where you can naturally chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), and attach dish photos to upload directly to your menu.`;
+   - Once you open a shop, the Shop Dashboard includes a built-in AI Shop Assistant where you can chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), upload dish photos with AI dish recognition, run bulk price/stock updates, check shop health insights, publish Daily Special posts, and draft promo captions.`;
+
+const HELP_MODEL_CANDIDATES = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+
+async function callHelpModelWithFallback(
+  ai: GoogleGenAI,
+  payload: {
+    input: Array<Record<string, unknown>>;
+    tools?: typeof PUBLIC_HELP_READ_ONLY_TOOLS;
+  }
+): Promise<any> {
+  let lastErr: any = null;
+  for (const model of HELP_MODEL_CANDIDATES) {
+    try {
+      return await ai.interactions.create({
+        model,
+        input: payload.input as any,
+        system_instruction: PUBLIC_HELP_SYSTEM_INSTRUCTION,
+        ...(payload.tools ? { tools: payload.tools as any } : {}),
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      });
+    } catch (err: any) {
+      lastErr = err;
+      const code = typeof err?.status === 'number' ? err.status : 0;
+      if (code === 429 || code === 503 || code === 504) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || Object.assign(new Error('Assistant is temporarily busy.'), { statusCode: 503 });
+}
 
 export async function runPublicHelpTurn(params: {
   message: unknown;
   history?: unknown;
-}): Promise<{ reply: string }> {
+  executors?: PublicHelpReadOnlyExecutors;
+}): Promise<{ reply: string; suggestions: PublicHelpSuggestions }> {
   const checked = validatePublicHelpMessage(params.message);
   if (!checked.ok) {
     throw Object.assign(new Error(checked.error), { statusCode: 400 });
@@ -73,7 +206,7 @@ export async function runPublicHelpTurn(params: {
   const ai = getHelpGeminiClient();
   const safeHistory = normalizePublicHelpHistory(params.history);
 
-  const inputSteps: Array<Record<string, unknown>> = [];
+  let inputSteps: Array<Record<string, unknown>> = [];
   for (const msg of safeHistory) {
     inputSteps.push({
       type: msg.role === 'user' ? 'user_input' : 'model_output',
@@ -85,20 +218,130 @@ export async function runPublicHelpTurn(params: {
     content: [{ type: 'text', text: checked.text }],
   });
 
-  // Strictly NO tools provided — read-only public FAQ assistant.
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
-    input: inputSteps as any,
-    system_instruction: PUBLIC_HELP_SYSTEM_INSTRUCTION,
-    generation_config: { thinking_level: 'low' },
-    store: false,
-  });
+  const collectedDishes = new Map<string, PublicDishSuggestion>();
+  const collectedShops = new Map<string, PublicShopSuggestion>();
+  const tools = params.executors ? PUBLIC_HELP_READ_ONLY_TOOLS : undefined;
 
-  const reply = (interaction.output_text || '').trim();
-  if (!reply) {
-    throw Object.assign(new Error('Could not generate a helpful answer right now. Please try again.'), {
-      statusCode: 502,
+  let reply = '';
+  let ranToolsLastRound = false;
+  const MAX_ROUNDS = 3;
+
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const interaction = await callHelpModelWithFallback(ai, {
+      input: inputSteps,
+      tools,
     });
+
+    const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+    const functionCalls = params.executors
+      ? steps.filter((step: any) => step && step.type === 'function_call' && typeof step.name === 'string')
+      : [];
+
+    if (functionCalls.length === 0) {
+      reply = (interaction.output_text || '').trim();
+      ranToolsLastRound = false;
+      break;
+    }
+
+    ranToolsLastRound = true;
+    const resultSteps: Array<Record<string, unknown>> = [];
+
+    for (const call of functionCalls as any[]) {
+      const args = (call.arguments && typeof call.arguments === 'object' ? call.arguments : {}) as Record<
+        string,
+        unknown
+      >;
+      let toolOutput: Record<string, unknown> = { status: 'error', error: 'Unknown read-only tool.' };
+
+      if (call.name === 'searchPublicDishes' && params.executors) {
+        const matches = params.executors.searchDishes({
+          keyword: typeof args.keyword === 'string' ? args.keyword : undefined,
+          location: typeof args.location === 'string' ? args.location : undefined,
+          menuType: typeof args.menuType === 'string' ? args.menuType : undefined,
+          isHalal: args.isHalal === true ? true : undefined,
+          isVegetarian: args.isVegetarian === true ? true : undefined,
+          maxPrice: typeof args.maxPrice === 'number' || typeof args.maxPrice === 'string' ? args.maxPrice : undefined,
+        });
+        for (const d of matches) {
+          collectedDishes.set(d.id, d);
+        }
+        toolOutput = {
+          status: 'ok',
+          count: matches.length,
+          dishes: matches.map((d) => ({
+            id: d.id,
+            title: d.title,
+            price: d.price,
+            country: d.country,
+            city: d.city,
+            shopName: d.shopName,
+            menuType: d.menuType,
+            isHalal: d.isHalal,
+            isVegetarian: d.isVegetarian,
+          })),
+        };
+      } else if (call.name === 'searchPublicShops' && params.executors) {
+        const matches = params.executors.searchShops({
+          keyword: typeof args.keyword === 'string' ? args.keyword : undefined,
+          location: typeof args.location === 'string' ? args.location : undefined,
+          openOnly: args.openOnly === true ? true : undefined,
+        });
+        for (const s of matches) {
+          collectedShops.set(s.id, s);
+        }
+        toolOutput = {
+          status: 'ok',
+          count: matches.length,
+          shops: matches.map((s) => ({
+            id: s.id,
+            name: s.name,
+            cuisineType: s.cuisineType,
+            locationArea: s.locationArea,
+            city: s.city,
+            country: s.country,
+            isOpen: s.isOpen,
+            operatingHours: s.operatingHours,
+            itemCount: s.itemCount,
+          })),
+        };
+      } else if (call.name === 'getBurMealOverview' && params.executors) {
+        toolOutput = { status: 'ok', ...params.executors.getOverview() };
+      }
+
+      resultSteps.push({
+        type: 'function_result',
+        call_id: call.id,
+        name: call.name,
+        result: JSON.stringify(toolOutput),
+      });
+    }
+
+    inputSteps = [...inputSteps, ...(steps as Array<Record<string, unknown>>), ...resultSteps];
   }
-  return { reply };
+
+  if (ranToolsLastRound && !reply) {
+    try {
+      const synth = await callHelpModelWithFallback(ai, { input: inputSteps });
+      reply = (synth.output_text || '').trim();
+    } catch {
+      // fall through
+    }
+  }
+
+  const suggestions: PublicHelpSuggestions = {
+    dishes: Array.from(collectedDishes.values()).slice(0, 6),
+    shops: Array.from(collectedShops.values()).slice(0, 5),
+  };
+
+  if (!reply) {
+    if (suggestions.dishes.length > 0 || suggestions.shops.length > 0) {
+      reply = 'Here are matching options on BurMeal — tap any card below to view details.';
+    } else {
+      throw Object.assign(new Error('Could not generate a helpful answer right now. Please try again.'), {
+        statusCode: 502,
+      });
+    }
+  }
+
+  return { reply, suggestions };
 }

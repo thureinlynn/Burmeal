@@ -1,12 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
-  Bot,
+  Check,
   CheckCircle2,
+  Copy,
   ImagePlus,
+  Layers,
   Loader2,
+  Megaphone,
   RotateCcw,
   Send,
+  Sparkles,
   Store,
   Trash2,
   UtensilsCrossed,
@@ -34,6 +39,10 @@ interface ChatMessage {
   imageUrl?: string;
   actions?: AssistantActionCard[];
   isError?: boolean;
+  retryPayload?: {
+    text: string;
+    image?: { publicUrl: string; storagePath: string; fileName: string } | null;
+  };
   createdAt: string;
 }
 
@@ -82,7 +91,7 @@ function formatActionFieldValue(field: string, value: unknown, lang: 'en' | 'my'
   return String(value);
 }
 
-function renderFormattedMessageText(text: string): React.ReactNode {
+function renderInlineFormatted(text: string): React.ReactNode {
   const segments = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
   return segments.map((seg, segIdx) => {
     if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
@@ -100,6 +109,27 @@ function renderFormattedMessageText(text: string): React.ReactNode {
       );
     }
     return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
+  });
+}
+
+function renderFormattedMessageText(text: string): React.ReactNode {
+  const lines = text.split('\n');
+  return lines.map((line, idx) => {
+    const bulletMatch = line.match(/^\s*[-•*]\s+(.*)$/);
+    if (bulletMatch) {
+      return (
+        <div key={idx} className="flex items-start gap-1.5 pl-0.5 my-0.5">
+          <span className="text-[#7A1A21] dark:text-rose-400 font-bold leading-relaxed shrink-0">•</span>
+          <span className="flex-1">{renderInlineFormatted(bulletMatch[1])}</span>
+        </div>
+      );
+    }
+    return (
+      <React.Fragment key={idx}>
+        {renderInlineFormatted(line)}
+        {idx < lines.length - 1 ? '\n' : null}
+      </React.Fragment>
+    );
   });
 }
 
@@ -124,10 +154,25 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
   } | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [confirmingActionId, setConfirmingActionId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  const copyText = (key: string, value: string) => {
+    if (!value) return;
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+  };
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [inputText, isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -260,10 +305,13 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       }));
   };
 
-  const sendMessage = async (overrideText?: string) => {
+  const sendMessage = async (
+    overrideText?: string,
+    overrideImage?: { publicUrl: string; storagePath: string; fileName: string } | null
+  ) => {
     if (isSending || isUploadingImage) return;
     const textToSend = (overrideText ?? inputText).trim();
-    const imageToSend = attachedImage;
+    const imageToSend = overrideImage !== undefined ? overrideImage : attachedImage;
 
     if (!textToSend && !imageToSend) return;
 
@@ -273,8 +321,8 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       text:
         textToSend ||
         (isBurmese
-          ? 'ဒီဓာတ်ပုံကို မီနူးအသစ်အနေနဲ့ ထည့်ပေးပါ။'
-          : 'Please add this dish photo as a new menu item.'),
+          ? 'ဒီဓာတ်ပုံကို ကြည့်ပြီး မီနူးအသစ်အနေနဲ့ ထည့်ကူညီပေးပါ။'
+          : 'Please identify this dish photo and help me add it to my menu.'),
       ...(imageToSend ? { imageUrl: imageToSend.publicUrl } : {}),
       createdAt: new Date().toISOString(),
     };
@@ -282,7 +330,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     const historyPayload = buildHistoryPayload(messages);
     setMessages((prev) => [...prev, userMsg]);
     if (overrideText === undefined) setInputText('');
-    setAttachedImage(null);
+    if (overrideImage === undefined) setAttachedImage(null);
     setUploadError('');
     setIsSending(true);
 
@@ -322,10 +370,18 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
         }
       }
 
-      const data = await res.json().catch(() => ({}));
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
       if (!res.ok) {
+        const hostHint =
+          res.status === 404 || res.status === 405
+            ? isBurmese
+              ? 'လက်ရှိဆာဗာတွင် AI Assistant API မရှိသေးပါ။'
+              : 'The Shop AI Assistant API is not available on this host (requires the Node backend).'
+            : '';
         throw new Error(
           data?.error ||
+            hostHint ||
             (isBurmese
               ? 'AI အကူအညီစနစ်မှ ပြန်ဖြေ၍မရပါ။'
               : 'The AI Shop Assistant could not complete that request.')
@@ -341,10 +397,14 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      if (data.didMutateShop || data.didMutateMenu) {
+      if (data.didMutateShop || data.didMutateMenu || data.didMutateSpecials) {
         onDataChanged();
       }
     } catch (err: any) {
+      // Preserve attached image so the owner never has to re-upload after a hiccup
+      if (imageToSend && overrideImage === undefined) {
+        setAttachedImage(imageToSend);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -356,6 +416,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
               ? 'တစ်ခုခုမှားယွင်းသွားပါသည်။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။'
               : 'Something went wrong. Please try again in a moment.'),
           isError: true,
+          retryPayload: { text: userMsg.text, image: imageToSend || null },
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -684,6 +745,231 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
       );
     }
 
+    if (action.type === 'SHOP_INSIGHTS' && action.insights) {
+      const ins = action.insights;
+      const scoreColor =
+        ins.completenessScore >= 85
+          ? 'bg-emerald-500'
+          : ins.completenessScore >= 60
+          ? 'bg-amber-500'
+          : 'bg-rose-500';
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-shop-insights"
+          className="mt-2 rounded-2xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 p-3 text-xs space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-semibold text-stone-900 dark:text-stone-100">
+              <Activity className="w-4 h-4 text-[#7A1A21] dark:text-rose-400 shrink-0" />
+              <span>{isBurmese ? 'ဆိုင်အခြေအနေ စစ်ဆေးချက်' : 'Shop Health Audit'}</span>
+            </div>
+            <span className="font-bold text-[#7A1A21] dark:text-rose-300">
+              {ins.completenessScore}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-stone-100 dark:bg-stone-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${scoreColor}`}
+              style={{ width: `${Math.min(100, Math.max(0, ins.completenessScore))}%` }}
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="rounded-xl bg-stone-50 dark:bg-stone-800/80 p-2">
+              <div className="font-bold text-stone-900 dark:text-stone-100">{ins.totalItems}</div>
+              <div className="text-[10px] text-stone-500 dark:text-stone-400">
+                {isBurmese ? 'မီနူး' : 'Items'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-stone-50 dark:bg-stone-800/80 p-2">
+              <div className="font-bold text-stone-900 dark:text-stone-100">{ins.followerCount}</div>
+              <div className="text-[10px] text-stone-500 dark:text-stone-400">
+                {isBurmese ? 'နောက်လိုက်' : 'Followers'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-stone-50 dark:bg-stone-800/80 p-2">
+              <div className="font-bold text-stone-900 dark:text-stone-100">
+                {ins.activeDailySpecialCount}/1
+              </div>
+              <div className="text-[10px] text-stone-500 dark:text-stone-400">
+                {isBurmese ? 'အထူးပို့စ်' : 'Daily Post'}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px] text-stone-600 dark:text-stone-300">
+            <span className="px-2 py-0.5 rounded-lg bg-stone-100 dark:bg-stone-800">
+              Regular: {ins.byMenuType.PERMANENT}
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-stone-100 dark:bg-stone-800">
+              Weekly: {ins.byMenuType.WEEKLY}
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-stone-100 dark:bg-stone-800">
+              Special: {ins.byMenuType.SPECIAL}
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-stone-100 dark:bg-stone-800">
+              Grocery: {ins.byMenuType.GROCERY}
+            </span>
+          </div>
+          {(ins.missingProfileFields.length > 0 || ins.lowOrOutOfStockCount > 0 || ins.missingDescriptionCount > 0) && (
+            <div className="pt-1 border-t border-stone-100 dark:border-stone-800 space-y-1 text-[11px] text-amber-800 dark:text-amber-300">
+              {ins.missingProfileFields.length > 0 && (
+                <div>
+                  <span className="font-semibold">
+                    {isBurmese ? 'ဖြည့်ရန်ကျန်:' : 'Missing:'}
+                  </span>{' '}
+                  {ins.missingProfileFields.join(', ')}
+                </div>
+              )}
+              {ins.missingDescriptionCount > 0 && (
+                <div>
+                  {isBurmese
+                    ? `အသေးစိတ်ဖော်ပြချက် မပါသေးသည့် မီနူး ${ins.missingDescriptionCount} ခု`
+                    : `${ins.missingDescriptionCount} item(s) missing descriptions`}
+                </div>
+              )}
+              {ins.lowOrOutOfStockCount > 0 && (
+                <div>
+                  {isBurmese
+                    ? `လက်ကျန်နည်း/ကုန်နေသည့် ပစ္စည်း ${ins.lowOrOutOfStockCount} ခု`
+                    : `${ins.lowOrOutOfStockCount} low or out-of-stock item(s)`}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (action.type === 'BULK_UPDATED' && action.bulkSummary) {
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-bulk-updated"
+          className="mt-2 rounded-2xl border border-[#7A1A21]/25 dark:border-rose-900/70 bg-[#7A1A21]/5 dark:bg-rose-950/35 p-3 text-xs space-y-1.5"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-[#7A1A21] dark:text-rose-300">
+            <Layers className="w-4 h-4 shrink-0" />
+            <span>
+              {isBurmese
+                ? `မီနူး ${action.bulkSummary.updatedCount} ခုကို တစ်ပြိုင်တည်း ပြင်ဆင်ပြီး`
+                : `Bulk Updated ${action.bulkSummary.updatedCount} Item(s)`}
+            </span>
+          </div>
+          <div className="font-medium text-stone-800 dark:text-stone-100">
+            {action.bulkSummary.changesDescription}
+          </div>
+          <div className="text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
+            {action.bulkSummary.itemTitles.slice(0, 8).join(', ')}
+            {action.bulkSummary.itemTitles.length > 8
+              ? ` +${action.bulkSummary.itemTitles.length - 8} more`
+              : ''}
+          </div>
+        </div>
+      );
+    }
+
+    if (action.type === 'SPECIAL_POST_CREATED' && action.specialPost) {
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-special-created"
+          className="mt-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/90 dark:bg-emerald-950/40 p-3 text-xs space-y-2"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
+            <Megaphone className="w-4 h-4 shrink-0" />
+            <span>{isBurmese ? 'Daily Special ပို့စ် တင်ပြီးပါပြီ (48h)' : 'Daily Special Published (48h)'}</span>
+          </div>
+          <div className="flex gap-2.5 items-start">
+            {action.specialPost.image && (
+              <img
+                src={action.specialPost.image}
+                alt={action.specialPost.title}
+                className="w-12 h-12 rounded-xl object-cover shrink-0 border border-emerald-200 dark:border-emerald-800"
+              />
+            )}
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-stone-900 dark:text-stone-100">
+                {action.specialPost.title}
+              </div>
+              <p className="text-[11px] text-stone-700 dark:text-stone-300 leading-relaxed">
+                {action.specialPost.post}
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (action.type === 'PROMO_DRAFTED' && action.promoDraft) {
+      const promo = action.promoDraft;
+      return (
+        <div
+          key={action.id}
+          data-testid="assistant-action-promo-draft"
+          className="mt-2 rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 p-3 text-xs space-y-2.5"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-300">
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span className="truncate">{promo.title}</span>
+          </div>
+          {promo.captionMy && (
+            <div className="rounded-xl bg-white dark:bg-stone-900 border border-amber-200/70 dark:border-stone-700 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-stone-500 dark:text-stone-400">
+                  မြန်မာ · {promo.channel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText(`${action.id}_my`, promo.captionMy)}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#7A1A21] dark:text-rose-300 hover:underline cursor-pointer"
+                >
+                  {copiedKey === `${action.id}_my` ? (
+                    <>
+                      <Check className="w-3 h-3" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] text-stone-800 dark:text-stone-100 whitespace-pre-wrap leading-relaxed">
+                {promo.captionMy}
+              </p>
+            </div>
+          )}
+          {promo.captionEn && (
+            <div className="rounded-xl bg-white dark:bg-stone-900 border border-amber-200/70 dark:border-stone-700 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-stone-500 dark:text-stone-400">
+                  English · {promo.channel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText(`${action.id}_en`, promo.captionEn)}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#7A1A21] dark:text-rose-300 hover:underline cursor-pointer"
+                >
+                  {copiedKey === `${action.id}_en` ? (
+                    <>
+                      <Check className="w-3 h-3" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] text-stone-800 dark:text-stone-100 whitespace-pre-wrap leading-relaxed">
+                {promo.captionEn}
+              </p>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return null;
   };
 
@@ -694,7 +980,6 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
         <AnimatedBotButton
           variant="shop"
           testId="open-shop-assistant-btn"
-          label={isBurmese ? 'AI အကူအညီ' : 'AI Assistant'}
           ariaLabel={isBurmese ? 'AI ဆိုင်အကူအညီ ဖွင့်မည်' : 'Open AI Shop Assistant'}
           onClick={() => {
             setIsOpen(true);
@@ -715,8 +1000,12 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
           {/* Header */}
           <div className="px-4 py-3.5 bg-[#7A1A21] text-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-                <Bot className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-2xl bg-white border border-white/80 shadow-sm flex items-center justify-center shrink-0 overflow-hidden p-0.5">
+                <img
+                  src="/assets/aistudio/Gemini_Generated_Image_64bd73a263bd4941_21beaae4.png"
+                  alt="BurMeal AI Bot"
+                  className="w-full h-full object-contain"
+                />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-bold leading-tight truncate">
@@ -820,6 +1109,18 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
                         />
                       )}
                       {renderFormattedMessageText(msg.text)}
+                      {msg.isError && msg.retryPayload && (
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            onClick={() => void sendMessage(msg.retryPayload!.text, msg.retryPayload!.image)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>{isBurmese ? 'ပြန်ကြိုးစားမည်' : 'Retry'}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                     {msg.actions && msg.actions.length > 0 && (
                       <div className="w-full max-w-[92%]">

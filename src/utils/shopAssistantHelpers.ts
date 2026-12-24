@@ -23,10 +23,16 @@ export const ALLOWED_DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', '
 
 export const SHOP_ASSISTANT_QUICK_PROMPTS = [
   {
-    id: 'hours_en',
+    id: 'insights_en',
     lang: 'en' as const,
-    label: 'Update opening hours',
-    prompt: 'Update my opening hours to 9:00 AM - 9:00 PM and mark the shop as open.',
+    label: 'Shop health check',
+    prompt: 'Check my shop health, menu breakdown, and anything missing from my profile.',
+  },
+  {
+    id: 'promo_en',
+    lang: 'en' as const,
+    label: 'Draft promo post',
+    prompt: 'Write a catchy Facebook and Viber promo caption in Burmese and English using my top menu items.',
   },
   {
     id: 'add_en',
@@ -35,16 +41,22 @@ export const SHOP_ASSISTANT_QUICK_PROMPTS = [
     prompt: 'Add Mohinga for 150 as a weekly menu item, halal, available Sat and Sun.',
   },
   {
+    id: 'insights_my',
+    lang: 'my' as const,
+    label: 'ဆိုင်အခြေအနေ စစ်ဆေးမယ်',
+    prompt: 'ငါ့ဆိုင်ရဲ့ ပရိုဖိုင် ပြည့်စုံမှုနဲ့ မီနူးအခြေအနေကို စစ်ဆေးပြီး အကြံပြုပေးပါ။',
+  },
+  {
+    id: 'promo_my',
+    lang: 'my' as const,
+    label: 'ကြော်ငြာစာ ရေးပေးမယ်',
+    prompt: 'ငါ့ဆိုင်မီနူးတွေနဲ့ Facebook / Viber မှာ တင်လို့ရမယ့် ကြော်ငြာစာတိုလေး ရေးပေးပါ။',
+  },
+  {
     id: 'hours_my',
     lang: 'my' as const,
     label: 'ဆိုင်ဖွင့်ချိန်ပြောင်းမယ်',
     prompt: 'ဆိုင်ဖွင့်ချိန်ကို မနက် ၉ နာရီမှ ည ၈ နာရီအထိ ပြောင်းပြီး ဆိုင်ဖွင့်ထားကြောင်း သတ်မှတ်ပေးပါ။',
-  },
-  {
-    id: 'list_my',
-    lang: 'my' as const,
-    label: 'မီနူးစာရင်းကြည့်မယ်',
-    prompt: 'လက်ရှိဆိုင်မှာရှိတဲ့ မီနူးစာရင်းနဲ့ ဈေးနှုန်းတွေ ပြပေးပါ။',
   },
 ] as const;
 
@@ -53,7 +65,36 @@ export type AssistantActionType =
   | 'ITEM_ADDED'
   | 'ITEM_UPDATED'
   | 'ITEM_DELETED'
-  | 'CONFIRM_DELETE_REQUIRED';
+  | 'CONFIRM_DELETE_REQUIRED'
+  | 'SHOP_INSIGHTS'
+  | 'BULK_UPDATED'
+  | 'SPECIAL_POST_CREATED'
+  | 'PROMO_DRAFTED';
+
+export interface AssistantShopInsightsPayload {
+  completenessScore: number;
+  missingProfileFields: string[];
+  totalItems: number;
+  byMenuType: {
+    PERMANENT: number;
+    WEEKLY: number;
+    SPECIAL: number;
+    GROCERY: number;
+  };
+  missingDescriptionCount: number;
+  lowOrOutOfStockCount: number;
+  halalCount: number;
+  vegetarianCount: number;
+  followerCount: number;
+  activeDailySpecialCount: number;
+}
+
+export interface AssistantPromoDraftPayload {
+  title: string;
+  captionEn: string;
+  captionMy: string;
+  channel: string;
+}
 
 export interface AssistantActionCard {
   id: string;
@@ -77,6 +118,20 @@ export interface AssistantActionCard {
   };
   updatedFields?: Record<string, unknown>;
   resolution?: 'pending' | 'confirmed' | 'cancelled';
+  insights?: AssistantShopInsightsPayload;
+  bulkSummary?: {
+    updatedCount: number;
+    itemTitles: string[];
+    changesDescription: string;
+  };
+  specialPost?: {
+    id: string;
+    title: string;
+    post: string;
+    image?: string;
+    expiresAt: string;
+  };
+  promoDraft?: AssistantPromoDraftPayload;
 }
 
 export interface AssistantHistoryMessage {
@@ -282,6 +337,39 @@ export interface SanitizedNewMenuItemInput {
   specialDate: string | null;
 }
 
+export function convertBurmeseDigitsToAscii(raw: string): string {
+  return raw.replace(/[\u1040-\u1049]/g, (ch) => String(ch.charCodeAt(0) - 0x1040));
+}
+
+export function parseAssistantPrice(raw: unknown): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  if (typeof raw !== 'string') return NaN;
+  const ascii = convertBurmeseDigitsToAscii(raw).replace(/,/g, '');
+  const cleaned = ascii.replace(/[^\d.-]/g, '');
+  if (!cleaned || cleaned === '-' || cleaned === '.') return NaN;
+  return Number(cleaned);
+}
+
+export function isTrustedSupabaseAssetUrl(
+  rawUrl: unknown,
+  configuredSupabaseUrl: string | undefined,
+  bucketName: string
+): boolean {
+  const safe = validateShopAssistantImageUrl(rawUrl);
+  if (!safe || !configuredSupabaseUrl) return false;
+  try {
+    const assetParsed = new URL(safe);
+    const baseParsed = new URL(configuredSupabaseUrl.trim());
+    if (assetParsed.protocol !== 'https:' || assetParsed.hostname !== baseParsed.hostname) {
+      return false;
+    }
+    const prefix = `/storage/v1/object/public/${bucketName}/`;
+    return assetParsed.pathname.startsWith(prefix);
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeMenuItemAddArgs(
   raw: Record<string, unknown> | null | undefined,
   attachedImageUrl?: string
@@ -295,7 +383,7 @@ export function sanitizeMenuItemAddArgs(
     return { valid: false, error: 'Menu item title is required.' };
   }
 
-  const rawPrice = typeof raw.price === 'string' ? Number(raw.price.replace(/[^\d.-]/g, '')) : Number(raw.price);
+  const rawPrice = parseAssistantPrice(raw.price);
   if (!Number.isFinite(rawPrice) || rawPrice < 0) {
     return { valid: false, error: 'Please provide a valid non-negative price for this menu item.' };
   }
@@ -354,12 +442,13 @@ export function sanitizeMenuItemUpdateArgs(
   const title = cleanTrimmedString(raw.title, 120);
   if (title !== undefined) updates.title = title;
 
-  const description = cleanTrimmedString(raw.description, 800);
-  if (description !== undefined) updates.description = description;
+  const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, 800) : undefined;
+  if (description !== undefined && (description.length > 0 || raw.clearDescription === true)) {
+    updates.description = description;
+  }
 
   if (raw.price !== undefined && raw.price !== null && raw.price !== '') {
-    const parsedPrice =
-      typeof raw.price === 'string' ? Number(raw.price.replace(/[^\d.-]/g, '')) : Number(raw.price);
+    const parsedPrice = parseAssistantPrice(raw.price);
     if (Number.isFinite(parsedPrice) && parsedPrice >= 0) {
       updates.price = Math.round(parsedPrice * 100) / 100;
     }
@@ -376,8 +465,12 @@ export function sanitizeMenuItemUpdateArgs(
   }
 
   if (Array.isArray(raw.availableDays)) {
-    const days = normalizeAvailableDays(raw.availableDays);
-    if (days) updates.availableDays = days;
+    if (raw.availableDays.length === 0) {
+      updates.availableDays = null;
+    } else {
+      const days = normalizeAvailableDays(raw.availableDays);
+      if (days) updates.availableDays = days;
+    }
   }
 
   if (typeof raw.isHalal === 'boolean') updates.isHalal = raw.isHalal;
@@ -486,3 +579,215 @@ export function formatShopChangeFieldLabel(field: string, lang: 'en' | 'my'): st
   };
   return labels[field]?.[lang] || field;
 }
+
+export interface ShopInsightsInputShop {
+  name?: string;
+  bio?: string;
+  operatingHours?: string;
+  phoneNumber?: string;
+  whatsappPhone?: string;
+  viberPhone?: string;
+  lineId?: string;
+  facebookUrl?: string;
+  address?: string;
+  locationArea?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  profileImageUrl?: string;
+  avatarImage?: string;
+  coverImage?: string;
+}
+
+export interface ShopInsightsInputItem {
+  id: string;
+  menuType: 'WEEKLY' | 'PERMANENT' | 'SPECIAL' | 'GROCERY';
+  description?: string;
+  isHalal?: boolean;
+  isVegetarian?: boolean;
+  stockStatus?: string | null;
+}
+
+export function computeShopInsights(
+  shop: ShopInsightsInputShop,
+  items: ShopInsightsInputItem[],
+  followerCount = 0,
+  activeDailySpecialCount = 0
+): AssistantShopInsightsPayload {
+  const checks: Array<{ ok: boolean; label: string }> = [
+    { ok: Boolean(shop.bio && shop.bio.trim().length >= 12), label: 'Shop bio / story' },
+    { ok: Boolean(shop.operatingHours && shop.operatingHours.trim()), label: 'Opening hours' },
+    {
+      ok: Boolean(
+        (shop.whatsappPhone && shop.whatsappPhone.trim()) ||
+          (shop.viberPhone && shop.viberPhone.trim()) ||
+          (shop.lineId && shop.lineId.trim()) ||
+          (shop.phoneNumber && shop.phoneNumber.trim()) ||
+          (shop.facebookUrl && shop.facebookUrl.trim())
+      ),
+      label: 'Direct contact link (Phone/WhatsApp/Viber/LINE/Facebook)',
+    },
+    {
+      ok: Boolean(
+        (shop.address && shop.address.trim()) ||
+          (shop.locationArea && shop.locationArea.trim())
+      ),
+      label: 'Address or neighborhood',
+    },
+    {
+      ok: typeof shop.latitude === 'number' && typeof shop.longitude === 'number' && Number.isFinite(shop.latitude) && Number.isFinite(shop.longitude),
+      label: 'GPS map pin',
+    },
+    {
+      ok: Boolean(
+        (shop.profileImageUrl && shop.profileImageUrl.trim()) ||
+          (shop.avatarImage && shop.avatarImage.trim() && !shop.avatarImage.includes('ui-avatars.com'))
+      ),
+      label: 'Shop profile photo',
+    },
+    {
+      ok: Boolean(shop.coverImage && shop.coverImage.trim()),
+      label: 'Shop cover banner',
+    },
+    {
+      ok: items.length > 0,
+      label: 'At least 1 menu item',
+    },
+  ];
+
+  const passed = checks.filter((c) => c.ok).length;
+  const completenessScore = Math.round((passed / checks.length) * 100);
+  const missingProfileFields = checks.filter((c) => !c.ok).map((c) => c.label);
+
+  const byMenuType = { PERMANENT: 0, WEEKLY: 0, SPECIAL: 0, GROCERY: 0 };
+  let missingDescriptionCount = 0;
+  let lowOrOutOfStockCount = 0;
+  let halalCount = 0;
+  let vegetarianCount = 0;
+
+  for (const item of items) {
+    if (item.menuType in byMenuType) {
+      byMenuType[item.menuType] += 1;
+    }
+    if (!item.description || item.description.trim().length < 5) {
+      missingDescriptionCount += 1;
+    }
+    if (item.stockStatus === 'LOW_STOCK' || item.stockStatus === 'OUT_OF_STOCK') {
+      lowOrOutOfStockCount += 1;
+    }
+    if (item.isHalal) halalCount += 1;
+    if (item.isVegetarian) vegetarianCount += 1;
+  }
+
+  return {
+    completenessScore,
+    missingProfileFields,
+    totalItems: items.length,
+    byMenuType,
+    missingDescriptionCount,
+    lowOrOutOfStockCount,
+    halalCount,
+    vegetarianCount,
+    followerCount: Math.max(0, Math.floor(followerCount || 0)),
+    activeDailySpecialCount: Math.max(0, Math.floor(activeDailySpecialCount || 0)),
+  };
+}
+
+export const MAX_BULK_UPDATE_ITEMS = 25;
+
+export interface SanitizedBulkUpdateArgs {
+  targetMenuType?: Exclude<MenuType, 'ALL'>;
+  targetCategory?: string;
+  itemIds?: string[];
+  percentDelta?: number;
+  fixedDelta?: number;
+  availableDays?: string[] | null;
+  stockStatus?: GroceryStockStatus;
+  isHalal?: boolean;
+  isVegetarian?: boolean;
+}
+
+export function sanitizeBulkUpdateArgs(
+  raw: Record<string, unknown> | null | undefined
+): { valid: true; data: SanitizedBulkUpdateArgs } | { valid: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { valid: false, error: 'Missing bulk update parameters.' };
+  }
+
+  const data: SanitizedBulkUpdateArgs = {};
+  if (typeof raw.targetMenuType === 'string' && raw.targetMenuType.trim()) {
+    data.targetMenuType = normalizeMenuTypeInput(raw.targetMenuType);
+  }
+  if (typeof raw.targetCategory === 'string' && raw.targetCategory.trim()) {
+    data.targetCategory = raw.targetCategory.trim().slice(0, 100);
+  }
+  if (Array.isArray(raw.itemIds)) {
+    const ids = Array.from(
+      new Set(
+        raw.itemIds
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map((v) => v.trim())
+      )
+    ).slice(0, MAX_BULK_UPDATE_ITEMS);
+    if (ids.length > 0) data.itemIds = ids;
+  }
+
+  if (raw.percentDelta !== undefined && raw.percentDelta !== null && raw.percentDelta !== '') {
+    const pct = parseAssistantPrice(raw.percentDelta);
+    if (!Number.isFinite(pct) || pct < -80 || pct > 200) {
+      return { valid: false, error: 'percentDelta must be between -80 and +200.' };
+    }
+    if (pct !== 0) data.percentDelta = pct;
+  }
+
+  if (raw.fixedDelta !== undefined && raw.fixedDelta !== null && raw.fixedDelta !== '') {
+    const delta = parseAssistantPrice(raw.fixedDelta);
+    if (!Number.isFinite(delta) || Math.abs(delta) > 1_000_000) {
+      return { valid: false, error: 'fixedDelta is out of allowed range.' };
+    }
+    if (delta !== 0) data.fixedDelta = delta;
+  }
+
+  if (Array.isArray(raw.availableDays)) {
+    data.availableDays = raw.availableDays.length === 0 ? null : normalizeAvailableDays(raw.availableDays);
+  }
+
+  if (typeof raw.stockStatus === 'string') {
+    const upper = raw.stockStatus.trim().toUpperCase();
+    if ((ALLOWED_STOCK_STATUSES as readonly string[]).includes(upper)) {
+      data.stockStatus = upper as GroceryStockStatus;
+    }
+  }
+
+  if (typeof raw.isHalal === 'boolean') data.isHalal = raw.isHalal;
+  if (typeof raw.isVegetarian === 'boolean') data.isVegetarian = raw.isVegetarian;
+
+  const hasMutation =
+    data.percentDelta !== undefined ||
+    data.fixedDelta !== undefined ||
+    data.availableDays !== undefined ||
+    data.stockStatus !== undefined ||
+    data.isHalal !== undefined ||
+    data.isVegetarian !== undefined;
+
+  if (!hasMutation) {
+    return { valid: false, error: 'Specify at least one change (price delta, stock status, available days, or dietary tag).' };
+  }
+
+  return { valid: true, data };
+}
+
+export function computeBulkPriceValue(
+  currentPrice: number,
+  percentDelta?: number,
+  fixedDelta?: number
+): number {
+  let next = Number.isFinite(currentPrice) ? currentPrice : 0;
+  if (percentDelta !== undefined && Number.isFinite(percentDelta)) {
+    next = next * (1 + percentDelta / 100);
+  }
+  if (fixedDelta !== undefined && Number.isFinite(fixedDelta)) {
+    next = next + fixedDelta;
+  }
+  return Math.max(0, Math.round(next * 100) / 100);
+}
+

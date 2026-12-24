@@ -37,10 +37,15 @@ import {
 import {
   AssistantMenuItemSnapshot,
   AssistantShopSnapshot,
+  InlineVisionImage,
   runShopAssistantTurn,
 } from './src/server/shopAssistant.js';
 import {
   AssistantActionCard,
+  MAX_BULK_UPDATE_ITEMS,
+  computeBulkPriceValue,
+  computeShopInsights,
+  isTrustedSupabaseAssetUrl,
   matchShopMenuItemByNameOrId,
   shouldExecuteDelete,
   validateShopAssistantImageUrl,
@@ -57,7 +62,11 @@ import { runPublicHelpTurn } from './src/server/publicHelpAssistant.js';
 import {
   PUBLIC_HELP_RATE_LIMIT_MAX,
   PUBLIC_HELP_RATE_LIMIT_WINDOW_MS,
+  PublicDishSuggestion,
+  PublicShopSuggestion,
   createSlidingWindowRateLimiter,
+  filterAndRankPublicDishes,
+  filterAndRankPublicShops,
 } from './src/utils/publicHelpHelpers.js';
 import {
   buildSupabaseDailySpecialPath,
@@ -3314,7 +3323,43 @@ function mapShopRowToAssistantSnapshot(row: any): AssistantShopSnapshot {
     operatingHours: row.operating_hours ?? row.operatingHours ?? '',
     isOpen: row.is_open !== undefined ? Boolean(row.is_open) : row.isOpen !== undefined ? Boolean(row.isOpen) : true,
     isPremium: Boolean(row.is_premium ?? row.isPremium),
+    latitude: typeof row.latitude === 'number' ? row.latitude : null,
+    longitude: typeof row.longitude === 'number' ? row.longitude : null,
+    profileImageUrl: row.profile_image_url ?? row.profileImageUrl ?? '',
+    avatarImage: row.avatar_image ?? row.avatarImage ?? '',
+    coverImage: row.cover_image ?? row.coverImage ?? '',
   };
+}
+
+async function loadTrustedVisionImage(imageUrl: string | undefined): Promise<InlineVisionImage | undefined> {
+  if (!imageUrl) return undefined;
+  const configuredSupabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  if (!isTrustedSupabaseAssetUrl(imageUrl, configuredSupabaseUrl, SHOP_PROFILES_BUCKET)) {
+    return undefined;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(imageUrl, { signal: controller.signal });
+    if (!resp.ok) return undefined;
+    const rawMime = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const mimeType =
+      rawMime === 'image/png' || rawMime === 'image/jpeg' || rawMime === 'image/webp' || rawMime === 'image/gif'
+        ? rawMime
+        : 'image/jpeg';
+    const contentLength = Number(resp.headers.get('content-length') || '0');
+    if (contentLength > 3 * 1024 * 1024) return undefined;
+    const arrayBuf = await resp.arrayBuffer();
+    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 3 * 1024 * 1024) return undefined;
+    return {
+      mimeType,
+      dataBase64: Buffer.from(arrayBuf).toString('base64'),
+    };
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function mapMenuRowToAssistantSnapshot(row: any): AssistantMenuItemSnapshot {
@@ -3651,14 +3696,35 @@ const handleAssistantChat = async (req: Request, res: Response) => {
       }
     }
 
+    const inlineImage = await loadTrustedVisionImage(safeImageUrl);
+
     const result = await runShopAssistantTurn({
       message: cleanMessage,
       history,
       imageUrl: safeImageUrl,
+      inlineImage,
       lang: lang === 'my' ? 'my' : 'en',
       executors: {
         getShop: () => currentShopSnapshot,
         getMenuItems: () => loadShopItemsForAssistant(currentShopRow.id),
+        getShopInsights: () => {
+          const items = loadShopItemsForAssistant(currentShopRow.id);
+          const followerRow = db
+            .prepare('SELECT COUNT(*) as cnt FROM follows WHERE shop_id = ?')
+            .get(currentShopRow.id) as { cnt?: number } | undefined;
+          const specialRows = db
+            .prepare('SELECT * FROM daily_special_posts WHERE shop_id = ?')
+            .all(currentShopRow.id) as any[];
+          const activeSpecialCount = specialRows
+            .map(formatDailySpecialPostRow)
+            .filter((p) => !isDailySpecialExpired(p)).length;
+          return computeShopInsights(
+            currentShopSnapshot,
+            items,
+            Number(followerRow?.cnt) || 0,
+            activeSpecialCount
+          );
+        },
         updateShopInfo: async (updates) => {
           const assignments: string[] = [];
           const values: unknown[] = [];
@@ -3909,6 +3975,172 @@ const handleAssistantChat = async (req: Request, res: Response) => {
             updatedFields: updates,
           };
         },
+        bulkUpdateMenuItems: async (args) => {
+          const allRows = db
+            .prepare('SELECT * FROM menu_items WHERE shop_id = ? ORDER BY created_at DESC')
+            .all(currentShopRow.id) as any[];
+          const activeRows = allRows.filter(
+            (row) =>
+              !isWeeklyMenuItemExpired({
+                menuType: row.menu_type,
+                createdAt: row.created_at,
+                expiresAt: row.expires_at,
+              })
+          );
+
+          let matchedRows = activeRows;
+          if (args.itemIds && args.itemIds.length > 0) {
+            const idSet = new Set(args.itemIds);
+            matchedRows = matchedRows.filter((r) => idSet.has(r.id));
+          }
+          if (args.targetMenuType) {
+            matchedRows = matchedRows.filter((r) => r.menu_type === args.targetMenuType);
+          }
+          if (args.targetCategory) {
+            const catQ = args.targetCategory.toLowerCase();
+            matchedRows = matchedRows.filter((r) => String(r.category || '').toLowerCase().includes(catQ));
+          }
+          matchedRows = matchedRows.slice(0, MAX_BULK_UPDATE_ITEMS);
+
+          if (matchedRows.length === 0) {
+            return { ok: false, error: 'No matching menu items found in your shop for that filter.' };
+          }
+
+          const changeParts: string[] = [];
+          if (args.percentDelta !== undefined) {
+            changeParts.push(`Price ${args.percentDelta > 0 ? '+' : ''}${args.percentDelta}%`);
+          }
+          if (args.fixedDelta !== undefined) {
+            changeParts.push(`Price ${args.fixedDelta > 0 ? '+' : ''}${args.fixedDelta}`);
+          }
+          if (args.availableDays !== undefined) {
+            changeParts.push(
+              args.availableDays && args.availableDays.length > 0
+                ? `Days: ${args.availableDays.join(', ')}`
+                : 'Cleared scheduled days'
+            );
+          }
+          if (args.stockStatus !== undefined) changeParts.push(`Stock: ${args.stockStatus}`);
+          if (args.isHalal !== undefined) changeParts.push(args.isHalal ? 'Halal: Yes' : 'Halal: No');
+          if (args.isVegetarian !== undefined) {
+            changeParts.push(args.isVegetarian ? 'Vegetarian: Yes' : 'Vegetarian: No');
+          }
+
+          const updatedTitles: string[] = [];
+          const updateStmt = db.prepare(
+            `UPDATE menu_items
+             SET price = ?, available_days = ?, stock_status = ?, is_halal = ?, is_vegetarian = ?
+             WHERE id = ? AND shop_id = ?`
+          );
+
+          for (const row of matchedRows) {
+            const nextPrice =
+              args.percentDelta !== undefined || args.fixedDelta !== undefined
+                ? computeBulkPriceValue(Number(row.price) || 0, args.percentDelta, args.fixedDelta)
+                : Number(row.price) || 0;
+            const nextDays =
+              args.availableDays !== undefined
+                ? args.availableDays && args.availableDays.length > 0
+                  ? JSON.stringify(args.availableDays)
+                  : null
+                : row.available_days;
+            const nextStock = args.stockStatus !== undefined ? args.stockStatus : row.stock_status;
+            const nextHalal = args.isHalal !== undefined ? (args.isHalal ? 1 : 0) : row.is_halal;
+            const nextVeg =
+              args.isVegetarian !== undefined ? (args.isVegetarian ? 1 : 0) : row.is_vegetarian;
+
+            updateStmt.run(nextPrice, nextDays, nextStock, nextHalal, nextVeg, row.id, currentShopRow.id);
+            const refreshed = db
+              .prepare(
+                `SELECT m.*, s.name as shop_name,
+                        s.country as shop_country, s.region as shop_region, s.city as shop_city
+                 FROM menu_items m
+                 JOIN shops s ON m.shop_id = s.id
+                 WHERE m.id = ? AND m.shop_id = ?`
+              )
+              .get(row.id, currentShopRow.id) as any;
+            if (refreshed) {
+              await syncMenuItemToFirestore(refreshed, currentShopRow);
+            }
+            updatedTitles.push(String(row.title || row.id));
+          }
+
+          return {
+            ok: true,
+            updatedCount: updatedTitles.length,
+            itemTitles: updatedTitles,
+            changesDescription: changeParts.join(' · ') || 'Updated items',
+          };
+        },
+        createDailySpecialPost: async ({ title, post, image }) => {
+          await cleanupExpiredDailySpecials();
+          const validation = validateDailySpecialInput({ title, post });
+          if (!validation.valid) {
+            return { ok: false, error: validation.error || 'Please provide a valid title and post message.' };
+          }
+          const existingForShop = db
+            .prepare('SELECT * FROM daily_special_posts WHERE shop_id = ?')
+            .all(currentShopRow.id) as any[];
+          const activeForShop = existingForShop
+            .map(formatDailySpecialPostRow)
+            .filter((p) => !isDailySpecialExpired(p));
+          if (activeForShop.length >= 1) {
+            return {
+              ok: false,
+              error:
+                'You already have 1 active Daily Special post (48h limit). Delete or wait for it to expire before posting another.',
+            };
+          }
+
+          const postId = `dsp_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
+          const createdAt = new Date().toISOString();
+          const expiresAt = computeDailySpecialExpiry(createdAt);
+          const shopAvatar = currentShopRow.profile_image_url || currentShopRow.avatar_image || '';
+          const nextImage = image || safeImageUrl || '';
+          const nextStoragePath =
+            nextImage && nextImage === safeImageUrl && safeStoragePath
+              ? safeStoragePath
+              : nextImage
+              ? extractDeletableSupabasePath(nextImage, SHOP_PROFILES_BUCKET) || ''
+              : '';
+
+          db.prepare(
+            `INSERT INTO daily_special_posts (
+              id, shop_id, shop_name, shop_avatar_image, shop_country, shop_region, shop_city,
+              title, post, image, image_storage_path, created_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            postId,
+            currentShopRow.id,
+            currentShopRow.name,
+            shopAvatar,
+            currentShopRow.country || '',
+            currentShopRow.region || '',
+            currentShopRow.city || '',
+            title.trim(),
+            post.trim(),
+            nextImage,
+            nextStoragePath,
+            createdAt,
+            expiresAt
+          );
+
+          const createdRow = db
+            .prepare('SELECT * FROM daily_special_posts WHERE id = ?')
+            .get(postId) as any;
+          const formatted = formatDailySpecialPostRow(createdRow);
+          await syncDailySpecialToFirestore(formatted);
+          return {
+            ok: true,
+            specialPost: {
+              id: formatted.id,
+              title: formatted.title,
+              post: formatted.post,
+              image: formatted.image || '',
+              expiresAt: formatted.expiresAt,
+            },
+          };
+        },
         findMenuItemForDelete: (itemIdOrName) => {
           const shopItems = loadShopItemsForAssistant(currentShopRow.id);
           const matched = matchShopMenuItemByNameOrId(
@@ -4013,6 +4245,100 @@ const publicHelpRateLimiter = createSlidingWindowRateLimiter(
   PUBLIC_HELP_RATE_LIMIT_WINDOW_MS
 );
 
+// Strictly SELECT-only public catalog loaders (zero owner email, ownerId, credentials, or private rows).
+function loadPublicCatalogForHelp(): {
+  dishes: PublicDishSuggestion[];
+  shops: PublicShopSuggestion[];
+  activeDailySpecials: number;
+} {
+  const shopRows = db
+    .prepare(
+      `SELECT s.id, s.name, s.bio, s.cuisine_type, s.location_area, s.city, s.region, s.country,
+              s.is_open, s.operating_hours, s.profile_image_url, s.avatar_image,
+              (SELECT COUNT(*) FROM menu_items m WHERE m.shop_id = s.id) as item_count
+       FROM shops s
+       WHERE s.status = 'APPROVED'
+       ORDER BY s.is_open DESC, s.created_at DESC
+       LIMIT 150`
+    )
+    .all() as any[];
+
+  const shops: PublicShopSuggestion[] = shopRows.map((s) => ({
+    id: s.id,
+    name: s.name || '',
+    bio: (s.bio || '').slice(0, 180),
+    cuisineType: s.cuisine_type || 'Burmese Cuisine',
+    locationArea: s.location_area || '',
+    city: s.city || '',
+    region: s.region || '',
+    country: s.country || '',
+    isOpen: Boolean(s.is_open),
+    operatingHours: s.operating_hours || '',
+    avatarImage: s.profile_image_url || s.avatar_image || '',
+    itemCount: Number(s.item_count) || 0,
+  }));
+
+  const dishRows = db
+    .prepare(
+      `SELECT m.id, m.shop_id, m.title, m.description, m.category, m.menu_type, m.price,
+              m.image, m.is_halal, m.is_vegetarian, m.stock_status, m.available_days,
+              m.created_at, m.expires_at,
+              s.name as shop_name, s.city, s.region, s.country
+       FROM menu_items m
+       JOIN shops s ON m.shop_id = s.id
+       WHERE s.status = 'APPROVED'
+       ORDER BY m.created_at DESC
+       LIMIT 300`
+    )
+    .all() as any[];
+
+  const dishes: PublicDishSuggestion[] = dishRows
+    .filter(
+      (r) =>
+        !isWeeklyMenuItemExpired({
+          menuType: r.menu_type,
+          createdAt: r.created_at,
+          expiresAt: r.expires_at,
+        })
+    )
+    .map((r) => {
+      let availableDays: string[] | null = null;
+      if (typeof r.available_days === 'string' && r.available_days.trim()) {
+        try {
+          const parsed = JSON.parse(r.available_days);
+          if (Array.isArray(parsed)) availableDays = parsed.filter((d) => typeof d === 'string');
+        } catch {
+          availableDays = null;
+        }
+      }
+      return {
+        id: r.id,
+        shopId: r.shop_id,
+        shopName: r.shop_name || '',
+        title: r.title || '',
+        description: (r.description || '').slice(0, 180),
+        category: r.category || '',
+        menuType: r.menu_type,
+        price: Number(r.price) || 0,
+        image: r.image || '',
+        isHalal: Boolean(r.is_halal),
+        isVegetarian: Boolean(r.is_vegetarian),
+        city: r.city || '',
+        region: r.region || '',
+        country: r.country || '',
+        stockStatus: r.stock_status || null,
+        availableDays,
+      };
+    });
+
+  const specialRows = db.prepare('SELECT * FROM daily_special_posts LIMIT 100').all() as any[];
+  const activeDailySpecials = specialRows
+    .map(formatDailySpecialPostRow)
+    .filter((p) => !isDailySpecialExpired(p)).length;
+
+  return { dishes, shops, activeDailySpecials };
+}
+
 app.post('/api/assistant/help', async (req: Request, res: Response) => {
   try {
     const clientIp =
@@ -4032,8 +4358,44 @@ app.post('/api/assistant/help', async (req: Request, res: Response) => {
     }
 
     const { message, history } = req.body || {};
-    const result = await runPublicHelpTurn({ message, history });
-    return res.json({ success: true, reply: result.reply });
+    let cachedCatalog: ReturnType<typeof loadPublicCatalogForHelp> | null = null;
+    const getCatalog = () => {
+      if (!cachedCatalog) cachedCatalog = loadPublicCatalogForHelp();
+      return cachedCatalog;
+    };
+
+    const result = await runPublicHelpTurn({
+      message,
+      history,
+      executors: {
+        searchDishes: (filters) => filterAndRankPublicDishes(getCatalog().dishes, filters, 6),
+        searchShops: (filters) => filterAndRankPublicShops(getCatalog().shops, filters, 5),
+        getOverview: () => {
+          const cat = getCatalog();
+          const locationCounts = new Map<string, number>();
+          for (const s of cat.shops) {
+            const label = [s.city, s.country].filter(Boolean).join(', ');
+            if (label) locationCounts.set(label, (locationCounts.get(label) || 0) + 1);
+          }
+          const topLocations = Array.from(locationCounts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([label]) => label);
+          return {
+            totalShops: cat.shops.length,
+            openShops: cat.shops.filter((s) => s.isOpen).length,
+            totalItems: cat.dishes.length,
+            activeDailySpecials: cat.activeDailySpecials,
+            topLocations,
+          };
+        },
+      },
+    });
+    return res.json({
+      success: true,
+      reply: result.reply,
+      suggestions: result.suggestions,
+    });
   } catch (err: any) {
     console.error('Public Help Assistant error:', err);
     const status =

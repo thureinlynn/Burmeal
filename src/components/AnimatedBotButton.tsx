@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
-import { HelpCircle, Sparkles } from 'lucide-react';
 
 interface AnimatedBotButtonProps {
   variant: 'shop' | 'help';
-  label: string;
   ariaLabel: string;
   testId: string;
   onClick: () => void;
@@ -18,8 +16,6 @@ const BOT_IMAGE_SRC = '/assets/aistudio/Gemini_Generated_Image_64bd73a263bd4941_
  * blinking/glancing/smiling SVG visor overlay aligned to the bot's dark screen.
  */
 export const AnimatedBotButton: React.FC<AnimatedBotButtonProps> = ({
-  variant,
-  label,
   ariaLabel,
   testId,
   onClick,
@@ -186,22 +182,6 @@ export const AnimatedBotButton: React.FC<AnimatedBotButtonProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Crisp Badge Pill (clearly distinguishes Shop Management AI vs Public BurMeal Help) */}
-      <span
-        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shadow-md transition-all ${
-          variant === 'shop'
-            ? 'bg-[#7A1A21] group-hover:bg-[#5F1319] text-white border border-white/20'
-            : 'bg-white dark:bg-stone-900 text-[#7A1A21] dark:text-rose-200 border border-[#7A1A21]/30 dark:border-rose-700/60 group-hover:bg-[#7A1A21] group-hover:text-white'
-        }`}
-      >
-        {variant === 'shop' ? (
-          <Sparkles className="w-3 h-3 shrink-0" />
-        ) : (
-          <HelpCircle className="w-3 h-3 shrink-0" />
-        )}
-        <span>{label}</span>
-      </span>
     </button>
   );
 };

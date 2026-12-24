@@ -3641,7 +3641,37 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Public read-only BurMeal Help Assistant (completely separated from Shop Owner AI Dashboard) */}
-      {user?.role !== 'SHOP_OWNER' && currentTab !== 'admin' && <PublicHelpDrawer />}
+      {user?.role !== 'SHOP_OWNER' && currentTab !== 'admin' && (
+        <PublicHelpDrawer
+          onSelectShop={handleSelectShop}
+          onSelectItemById={(dish) => {
+            const existing = menuItems.find((m) => m.id === dish.id);
+            if (existing) {
+              handleSelectItem(existing);
+              return;
+            }
+            handleSelectItem({
+              id: dish.id,
+              shopId: dish.shopId,
+              shopName: dish.shopName,
+              title: dish.title,
+              description: dish.description,
+              category: dish.category,
+              menuType: dish.menuType,
+              price: dish.price,
+              image: dish.image,
+              isHalal: dish.isHalal,
+              isVegetarian: dish.isVegetarian,
+              shopCity: dish.city,
+              shopRegion: dish.region,
+              shopCountry: dish.country,
+              stockStatus: (dish.stockStatus as MenuItem['stockStatus']) || undefined,
+              availableDays: dish.availableDays || undefined,
+              createdAt: new Date().toISOString(),
+            });
+          }}
+        />
+      )}
 
       {/* Mobile Bottom Navigation Bar (Strict 3-Tab layout for Shop Owners, 5-Tab for Customers) */}
       <BottomNav

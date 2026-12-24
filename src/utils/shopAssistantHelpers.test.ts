@@ -2,13 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAssistantMenuUploadPath,
+  computeBulkPriceValue,
+  computeShopInsights,
+  convertBurmeseDigitsToAscii,
   formatShopChangeFieldLabel,
+  isTrustedSupabaseAssetUrl,
   matchShopMenuItemByNameOrId,
   normalizeAssistantChatHistory,
   normalizeAvailableDays,
   normalizeCategoryInput,
   normalizeMenuTypeInput,
+  parseAssistantPrice,
   sanitizeAssistantUploadFilename,
+  sanitizeBulkUpdateArgs,
   sanitizeMenuItemAddArgs,
   sanitizeMenuItemUpdateArgs,
   sanitizeShopUpdateArgs,
@@ -181,4 +187,96 @@ test('looksLikeJwt and verifyFirebaseIdToken reject malformed or forged tokens',
   assert.equal(await verifyFirebaseIdToken('tok_abc123'), null);
   assert.equal(await verifyFirebaseIdToken('aaa.bbb.ccc'), null);
 });
+
+test('Burmese numeral conversion and parseAssistantPrice parse Myanmar digits accurately', () => {
+  assert.equal(convertBurmeseDigitsToAscii('၁၅၀'), '150');
+  assert.equal(parseAssistantPrice('၁,၅၀၀ ကျပ်'), 1500);
+  assert.equal(parseAssistantPrice('၁၂.၅'), 12.5);
+  assert.equal(Number.isNaN(parseAssistantPrice('abc')), true);
+});
+
+test('sanitizeMenuItemUpdateArgs allows clearing availableDays with empty array', () => {
+  const cleared = sanitizeMenuItemUpdateArgs({ availableDays: [] });
+  assert.deepEqual(cleared, { availableDays: null });
+});
+
+test('isTrustedSupabaseAssetUrl restricts inline vision fetches strictly to configured Supabase public bucket', () => {
+  const base = 'https://oiyejybkorjvxsispjkg.supabase.co';
+  assert.equal(
+    isTrustedSupabaseAssetUrl(
+      'https://oiyejybkorjvxsispjkg.supabase.co/storage/v1/object/public/shop-profiles/menu-items/s1/dish.jpg',
+      base,
+      'shop-profiles'
+    ),
+    true
+  );
+  assert.equal(
+    isTrustedSupabaseAssetUrl('http://127.0.0.1:8080/internal-secret.png', base, 'shop-profiles'),
+    false
+  );
+  assert.equal(
+    isTrustedSupabaseAssetUrl(
+      'https://evil.example.com/storage/v1/object/public/shop-profiles/dish.jpg',
+      base,
+      'shop-profiles'
+    ),
+    false
+  );
+});
+
+test('computeShopInsights computes profile completeness score, menu breakdown, and alerts', () => {
+  const res = computeShopInsights(
+    {
+      name: 'Shwe Kitchen',
+      bio: 'Authentic Burmese home cooking made fresh daily.',
+      operatingHours: '9 AM - 8 PM',
+      phoneNumber: '09123456',
+      locationArea: 'Sukhumvit',
+      latitude: 13.75,
+      longitude: 100.5,
+      profileImageUrl: 'https://example.com/p.jpg',
+      coverImage: '',
+    },
+    [
+      { id: '1', menuType: 'WEEKLY', description: 'Tasty Mohinga', isHalal: true },
+      { id: '2', menuType: 'GROCERY', description: '', stockStatus: 'LOW_STOCK' },
+    ],
+    12,
+    1
+  );
+  assert.equal(res.completenessScore, 88);
+  assert.deepEqual(res.missingProfileFields, ['Shop cover banner']);
+  assert.equal(res.totalItems, 2);
+  assert.equal(res.byMenuType.WEEKLY, 1);
+  assert.equal(res.byMenuType.GROCERY, 1);
+  assert.equal(res.missingDescriptionCount, 1);
+  assert.equal(res.lowOrOutOfStockCount, 1);
+  assert.equal(res.halalCount, 1);
+  assert.equal(res.followerCount, 12);
+  assert.equal(res.activeDailySpecialCount, 1);
+});
+
+test('sanitizeBulkUpdateArgs and computeBulkPriceValue enforce safe bounds and accurate math', () => {
+  assert.equal(sanitizeBulkUpdateArgs({}).valid, false);
+  assert.equal(sanitizeBulkUpdateArgs({ percentDelta: -95 }).valid, false);
+  assert.equal(sanitizeBulkUpdateArgs({ percentDelta: 300 }).valid, false);
+
+  const ok = sanitizeBulkUpdateArgs({
+    targetMenuType: 'regular',
+    percentDelta: '၁၀',
+    fixedDelta: 5,
+    availableDays: ['Sat', 'Sun'],
+  });
+  assert.equal(ok.valid, true);
+  if (ok.valid) {
+    assert.equal(ok.data.targetMenuType, 'PERMANENT');
+    assert.equal(ok.data.percentDelta, 10);
+    assert.equal(ok.data.fixedDelta, 5);
+    assert.deepEqual(ok.data.availableDays, ['Sat', 'Sun']);
+  }
+
+  assert.equal(computeBulkPriceValue(100, 10, 5), 115);
+  assert.equal(computeBulkPriceValue(50, -50, -100), 0);
+});
+
 
