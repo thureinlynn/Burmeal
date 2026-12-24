@@ -1,6 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, Loader2, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  Loader2,
+  Share,
+  Smartphone,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { getInstallInstructions, getInstallReadinessInfo } from '../utils/pwaHelpers';
 
 interface PWAInstallBannerProps {
   isBlockedByOtherModal?: boolean;
@@ -9,31 +21,62 @@ interface PWAInstallBannerProps {
 export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
   isBlockedByOtherModal,
 }) => {
+  const { lang } = useLanguage();
+  const isBurmese = lang === 'my';
+
   const {
     isInstallable,
     isInstalled,
     isDismissed,
     isInstalling,
     isInIframe,
+    hasWebShare,
+    isMacSafari,
     platform,
+    browserKind,
     topLevelInstallUrl,
+    openInBrowserUrl,
     isDirectInstallSheetOpen,
     showIosSheet,
+    showInAppSheet,
     installToastMessage,
     install,
     dismiss,
+    copyInstallLink,
+    openNativeIosShareSheet,
     closeDirectInstallSheet,
     closeIosSheet,
+    closeInAppSheet,
     dismissToast,
   } = usePWAInstall();
+
+  const readiness = getInstallReadinessInfo({
+    isInstallable,
+    platform,
+    isInIframe,
+    browserKind,
+    hasWebShare,
+    isMacSafari,
+  });
+
+  const instructions = getInstallInstructions(platform, browserKind);
 
   const shouldRenderTopBanner =
     !isInstalled &&
     !isDismissed &&
     !isBlockedByOtherModal &&
-    (isInstallable || isInIframe || platform === 'ios');
+    (isInstallable || isInIframe || platform === 'ios' || platform === 'android' || browserKind === 'in-app');
 
   const showTopLevelSheet = !isInstalled && isDirectInstallSheetOpen;
+
+  const iosShareWhereText =
+    browserKind === 'ios-chrome' || browserKind === 'ios-edge' || browserKind === 'ios-firefox'
+      ? isBurmese
+        ? 'လိပ်စာဘား အပေါ်ညာဘက်'
+        : 'top-right address bar'
+      : isBurmese
+      ? 'Safari အောက်ဘက် တူးလ်ဘား'
+      : 'Safari toolbar';
 
   return (
     <>
@@ -48,7 +91,13 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
             <div className="flex items-center gap-2.5 text-center sm:text-left">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0 hidden sm:inline-block" />
               <span className="font-semibold tracking-tight">
-                Install BurMeal App for one-tap mobile &amp; desktop access with offline speed.
+                {browserKind === 'in-app'
+                  ? isBurmese
+                    ? 'App အဖြစ် ထည့်သွင်းရန် Safari သို့မဟုတ် Chrome ဖြင့် ဖွင့်ပါ။'
+                    : 'Open BurMeal in Safari or Chrome to install as an app.'
+                  : isBurmese
+                  ? 'အမြန်ဝင်ရောက်နိုင်ရန် BurMeal App ကို ဖုန်း/ကွန်ပျူတာတွင် ထည့်သွင်းပါ။'
+                  : 'Install BurMeal App for one-tap mobile & desktop access with offline speed.'}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -62,7 +111,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 text-amber-900 font-bold text-xs shadow-2xs transition-all active:scale-95 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>Install App Now</span>
+                  <span>{isBurmese ? 'App ထည့်သွင်းမည်' : 'Install App Now'}</span>
                   <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                 </a>
               ) : (
@@ -75,10 +124,26 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                 >
                   {isInstalling ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : browserKind === 'in-app' ? (
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                   ) : (
                     <Download className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span>{isInstalling ? 'Installing...' : 'Install App Now'}</span>
+                  <span>
+                    {isInstalling
+                      ? isBurmese
+                        ? 'ထည့်သွင်းနေသည်...'
+                        : 'Installing...'
+                      : browserKind === 'in-app'
+                      ? isBurmese
+                        ? platform === 'ios'
+                          ? 'Safari ဖြင့်ဖွင့်'
+                          : 'Chrome ဖြင့်ဖွင့်'
+                        : readiness.ctaLabel
+                      : isBurmese
+                      ? 'App ထည့်သွင်းမည်'
+                      : 'Install App Now'}
+                  </span>
                 </button>
               )}
               <button
@@ -121,13 +186,15 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
               <div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{isInstallable ? 'Native Installer Ready' : 'Standalone App'}</span>
+                  <span>{readiness.badgeText}</span>
                 </span>
                 <h3 className="text-lg font-bold font-display text-stone-900 dark:text-stone-100 leading-tight mt-0.5">
-                  Install BurMeal App
+                  {readiness.headline}
                 </h3>
                 <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                  Full-screen app experience with instant launch &amp; offline caching.
+                  {isBurmese
+                    ? 'Full-screen အမြန်ဝင်ရောက်မှုနှင့် Offline cache စနစ်ပါဝင်ပါသည်။'
+                    : 'Full-screen app experience with instant launch & offline caching.'}
                 </p>
               </div>
             </div>
@@ -143,12 +210,22 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                 {isInstalling ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Opening Native Installer...</span>
+                    <span>{isBurmese ? 'ဖွင့်နေပါသည်...' : 'Opening Native Installer...'}</span>
                   </>
                 ) : (
                   <>
-                    <Download className="w-4 h-4" />
-                    <span>Install BurMeal Now</span>
+                    {platform === 'ios' && hasWebShare ? (
+                      <Share className="w-4 h-4" />
+                    ) : (
+                      <Download className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isBurmese
+                        ? 'BurMeal ကို ယခုထည့်သွင်းမည်'
+                        : platform === 'ios' && hasWebShare
+                        ? 'Open Share Menu to Install'
+                        : 'Install BurMeal Now'}
+                    </span>
                   </>
                 )}
               </button>
@@ -157,14 +234,84 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                 onClick={closeDirectInstallSheet}
                 className="w-full py-2 rounded-xl text-xs font-semibold text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
               >
-                Continue in Browser
+                {isBurmese ? 'Browser ထဲမှာ ဆက်ကြည့်မည်' : 'Continue in Browser'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* iOS Safari Minimal Visual Add-to-Home Prompt (only on iPhone/iPad Safari) */}
+      {/* In-App Browser Escape Sheet (Facebook / Messenger / Instagram / LINE / Viber) */}
+      {showInAppSheet && !isInstalled && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="pwa-inapp-install-sheet"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <img
+                  src="/pwa-192x192.png"
+                  alt="BurMeal Icon"
+                  className="w-11 h-11 rounded-xl border border-stone-200 dark:border-stone-700 shrink-0 object-cover"
+                />
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
+                    {isBurmese ? 'Phone Browser ဖြင့် ဖွင့်ပါ' : instructions.title}
+                  </h3>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                    {isBurmese
+                      ? 'Facebook / Messenger / LINE / Viber အတွင်း App တိုက်ရိုက်ထည့်၍ မရပါ။'
+                      : instructions.subtitle}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close browser prompt"
+                onClick={closeInAppSheet}
+                className="p-1 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {openInBrowserUrl && (
+                <a
+                  href={openInBrowserUrl}
+                  data-testid="pwa-open-system-browser-link"
+                  className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>
+                    {platform === 'ios'
+                      ? isBurmese
+                        ? 'Safari ဖြင့် တိုက်ရိုက်ဖွင့်မည်'
+                        : 'Open in Safari'
+                      : isBurmese
+                      ? 'Chrome ဖြင့် တိုက်ရိုက်ဖွင့်မည်'
+                      : 'Open in Chrome'}
+                  </span>
+                </a>
+              )}
+              <button
+                type="button"
+                data-testid="pwa-copy-install-link-btn"
+                onClick={() => void copyInstallLink()}
+                className="w-full py-2.5 px-4 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-100 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{isBurmese ? 'လင့်ခ် ကူးယူမည်' : 'Copy Link'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* iOS / iPadOS Native Share-Sheet Prompt (one-tap launches Share menu when supported) */}
       {showIosSheet && platform === 'ios' && !isInstalled && (
         <div
           role="dialog"
@@ -182,10 +329,12 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                 />
                 <div>
                   <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                    Add BurMeal to iPhone
+                    {isBurmese ? 'iPhone / iPad တွင် BurMeal ထည့်ရန်' : 'Add BurMeal to Home Screen'}
                   </h3>
                   <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    iOS Safari installs web apps via the Share icon
+                    {isBurmese
+                      ? 'Apple iOS သည် Share → Add to Home Screen မှသာ ထည့်ခွင့်ပြုပါသည်။'
+                      : 'Apple requires confirming Add to Home Screen from Share.'}
                   </p>
                 </div>
               </div>
@@ -204,26 +353,55 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
                 <Share className="w-4 h-4" />
               </div>
               <span>
-                Tap Safari&apos;s <strong>Share</strong> icon, then tap{' '}
-                <strong className="inline-flex items-center gap-1">
-                  <Smartphone className="w-3.5 h-3.5 inline" /> Add to Home Screen
-                </strong>
-                .
+                {isBurmese ? (
+                  <>
+                    <strong>{iosShareWhereText}</strong> မှ <strong>Share</strong> ကိုနှိပ်ပြီး{' '}
+                    <strong className="inline-flex items-center gap-1">
+                      <Smartphone className="w-3.5 h-3.5 inline" /> Add to Home Screen
+                    </strong>{' '}
+                    ကို ရွေးပါ။
+                  </>
+                ) : (
+                  <>
+                    Tap <strong>Share</strong> ({iosShareWhereText}), then choose{' '}
+                    <strong className="inline-flex items-center gap-1">
+                      <Smartphone className="w-3.5 h-3.5 inline" /> Add to Home Screen
+                    </strong>
+                    .
+                  </>
+                )}
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={closeIosSheet}
-              className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-amber-600 text-white text-xs font-bold transition-colors cursor-pointer"
-            >
-              Done
-            </button>
+            <div className="flex flex-col gap-2">
+              {hasWebShare && (
+                <button
+                  type="button"
+                  data-testid="pwa-ios-open-share-btn"
+                  onClick={() => void openNativeIosShareSheet()}
+                  className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Share className="w-3.5 h-3.5" />
+                  <span>{isBurmese ? 'Share Menu ဖွင့်မည်' : 'Open Share Menu'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={closeIosSheet}
+                className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  hasWebShare
+                    ? 'bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200'
+                    : 'bg-stone-900 hover:bg-amber-600 text-white'
+                }`}
+              >
+                {isBurmese ? 'ပြီးပါပြီ' : 'Done'}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Non-blocking status toast (never an instruction dialog) */}
+      {/* Non-blocking status toast */}
       {installToastMessage && (
         <div
           role="status"

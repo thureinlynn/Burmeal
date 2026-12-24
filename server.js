@@ -2395,7 +2395,7 @@ function containsDietaryOrAllergenQuestion(text) {
 }
 function hasShopConfirmationMention(reply) {
   const lower = (reply || "").normalize("NFC").toLowerCase();
-  return /(confirm|verify|double[- ]check|ask).{0,40}(shop|kitchen|seller|owner)/.test(lower) || /(ဆိုင်|ချက်ပြုတ်သူ).{0,40}(မေးမြန်း|အတည်ပြု|စစ်ဆေး)/.test(lower);
+  return /(confirm|verify|double[- ]check|ask).{0,110}(shop|kitchen|seller|owner)/.test(lower) || /(dietary note|allergen disclaimer)/.test(lower) || /(ဆိုင်|ဆိုင်ရှင်|ချက်ပြုတ်သူ).{0,110}(မေးမြန်း|အတည်ပြု|စစ်ဆေး)/.test(lower);
 }
 function ensureDietaryDisclaimer(reply, userQuery, langHint, dishes) {
   const trimmed = (reply || "").trim();
@@ -2736,7 +2736,7 @@ var PUBLIC_HELP_SYSTEM_INSTRUCTION = `You are "BurMeal Help", the smart, friendl
 
 Language rule:
 - Always reply naturally in the SAME language the user used in their latest message (Burmese / \u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C if they wrote in Burmese, English if they wrote in English).
-- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (\u1019\u103C\u1014\u103A\u1019\u102C\u1005\u102C) \u2014 never mix in Bengali, Hindi, Thai, or other unrelated scripts.
+- When replying in Burmese, use ONLY pure, natural Myanmar Unicode (\u1019\u103C\u1014\u103A\u1019\u102C\u1005\u102C) \u2014 never mix in Thai (e.g., use "BurMeal" or "\u1015\u101C\u1000\u103A\u1016\u1031\u102C\u1004\u103A\u1038", never Thai characters), Bengali, Arabic, Hindi, or other unrelated scripts.
 - Keep exact dish names and shop names accurate as listed in tool outputs.
 - Structure replies concisely for mobile chat UI: short intro + 2\u20134 crisp bullet points when listing steps or options. Avoid long walls of text.
 

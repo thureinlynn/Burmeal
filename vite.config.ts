@@ -48,7 +48,7 @@ export default defineConfig(({ mode }) => {
       disableHmrWebSocketPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
-        useCredentials: true,
+        useCredentials: false,
         includeAssets: [
           'favicon.ico',
           'favicon-32x32.png',

@@ -42,10 +42,20 @@ export const Navbar: React.FC<NavbarProps> = ({
     isInstalling,
     isInIframe,
     platform,
+    browserKind,
+    hasWebShare,
+    isMacSafari,
     topLevelInstallUrl,
     install,
   } = usePWAInstall();
-  const readiness = getInstallReadinessInfo({ isInstallable, platform, isInIframe });
+  const readiness = getInstallReadinessInfo({
+    isInstallable,
+    platform,
+    isInIframe,
+    browserKind,
+    hasWebShare,
+    isMacSafari,
+  });
 
   const handleDirectInstall = async () => {
     await install();

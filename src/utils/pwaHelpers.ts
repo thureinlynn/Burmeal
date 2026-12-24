@@ -1,11 +1,25 @@
 export type InstallPlatform = 'ios' | 'android' | 'desktop';
 
+export type InstallBrowserKind =
+  | 'safari'
+  | 'ios-chrome'
+  | 'ios-edge'
+  | 'ios-firefox'
+  | 'chromium'
+  | 'samsung'
+  | 'firefox'
+  | 'in-app'
+  | 'other';
+
 export type InstallActionMode =
   | 'installed'
   | 'native-prompt'
   | 'web-install-api'
   | 'open-standalone-tab'
+  | 'in-app-escape'
+  | 'ios-share-sheet'
   | 'ios-add-to-home'
+  | 'macos-safari-dock'
   | 'browser-bar-ready';
 
 export function isStandaloneDisplayMode(
@@ -15,15 +29,66 @@ export function isStandaloneDisplayMode(
   return Boolean(matchMediaStandalone || navigatorStandalone === true);
 }
 
-export function detectInstallPlatform(userAgent: string): InstallPlatform {
+/**
+ * Detects iOS / iPadOS accurately including iPadOS 13+ (which reports a desktop Macintosh UA
+ * while exposing maxTouchPoints > 1).
+ */
+export function detectInstallPlatform(
+  userAgent: string,
+  maxTouchPoints = 0
+): InstallPlatform {
   const ua = (userAgent || '').toLowerCase();
   if (/iphone|ipad|ipod/.test(ua)) {
+    return 'ios';
+  }
+  if (/macintosh/.test(ua) && maxTouchPoints > 1) {
     return 'ios';
   }
   if (/android/.test(ua)) {
     return 'android';
   }
   return 'desktop';
+}
+
+/**
+ * Detects browser family including social/messaging in-app WebViews (Facebook, Messenger,
+ * Instagram, LINE, Viber, TikTok, WeChat, etc.) that block PWA installation on iOS & Android.
+ */
+export function detectBrowserKind(
+  userAgent: string,
+  maxTouchPoints = 0
+): InstallBrowserKind {
+  const ua = userAgent || '';
+  const lower = ua.toLowerCase();
+
+  if (
+    /fban|fbav|fb_iab|messenger|instagram|line\/|viber|tiktok|bytedancewebview|micromessenger|snapchat|twitter|linkedinapp/.test(
+      lower
+    ) ||
+    (/android/.test(lower) && /;\s*wv\)/.test(lower))
+  ) {
+    return 'in-app';
+  }
+
+  const platform = detectInstallPlatform(ua, maxTouchPoints);
+  if (platform === 'ios') {
+    if (/crios/i.test(ua)) return 'ios-chrome';
+    if (/edgios/i.test(ua)) return 'ios-edge';
+    if (/fxios/i.test(ua)) return 'ios-firefox';
+    if (/safari/i.test(ua)) return 'safari';
+    return 'other';
+  }
+
+  if (/samsungbrowser/i.test(ua)) return 'samsung';
+  if (/firefox\//i.test(ua)) return 'firefox';
+  if (/edg\/|opr\/|chrome\/|chromium\//i.test(ua)) return 'chromium';
+  if (/safari\//i.test(ua) && /macintosh/i.test(ua)) return 'safari';
+  return 'other';
+}
+
+export function isMacOSSafari(userAgent: string, maxTouchPoints = 0): boolean {
+  const platform = detectInstallPlatform(userAgent, maxTouchPoints);
+  return platform === 'desktop' && detectBrowserKind(userAgent, maxTouchPoints) === 'safari';
 }
 
 export function isEmbeddedIframe(
@@ -50,12 +115,42 @@ export function buildTopLevelInstallUrl(origin: string, pathname = '/'): string 
   return `${cleanOrigin}${cleanPath}?pwa-install=1`;
 }
 
+/**
+ * Builds an OS deep-link to escape social/messaging in-app browsers into real Safari or Chrome
+ * where PWA installation actually works.
+ */
+export function buildOpenInSystemBrowserUrl(
+  rawUrl: string,
+  platform: InstallPlatform
+): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (platform === 'ios') {
+      return `x-safari-${parsed.toString()}`;
+    }
+    if (platform === 'android') {
+      const hostAndPath = `${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+      const scheme = parsed.protocol.replace(':', '');
+      return `intent://${hostAndPath}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(
+        parsed.toString()
+      )};end`;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function resolveInstallActionMode(params: {
   isInstalled: boolean;
   hasDeferredPrompt: boolean;
   hasWebInstallApi: boolean;
   isInIframe: boolean;
   platform: InstallPlatform;
+  browserKind?: InstallBrowserKind;
+  hasWebShare?: boolean;
+  isMacSafari?: boolean;
 }): InstallActionMode {
   if (params.isInstalled) {
     return 'installed';
@@ -69,8 +164,14 @@ export function resolveInstallActionMode(params: {
   if (params.isInIframe) {
     return 'open-standalone-tab';
   }
+  if (params.browserKind === 'in-app') {
+    return 'in-app-escape';
+  }
   if (params.platform === 'ios') {
-    return 'ios-add-to-home';
+    return params.hasWebShare ? 'ios-share-sheet' : 'ios-add-to-home';
+  }
+  if (params.isMacSafari) {
+    return 'macos-safari-dock';
   }
   return 'browser-bar-ready';
 }
@@ -100,6 +201,9 @@ export function getInstallReadinessInfo(params: {
   isInstallable: boolean;
   platform: InstallPlatform;
   isInIframe?: boolean;
+  browserKind?: InstallBrowserKind;
+  hasWebShare?: boolean;
+  isMacSafari?: boolean;
 }): {
   badgeText: string;
   headline: string;
@@ -129,12 +233,34 @@ export function getInstallReadinessInfo(params: {
     };
   }
 
+  if (params.browserKind === 'in-app') {
+    return {
+      badgeText: 'Open in Browser',
+      headline: 'Open in Safari or Chrome to Install',
+      description:
+        'In-app browsers block home-screen installation. Tap below to open BurMeal directly in your phone browser.',
+      ctaLabel: params.platform === 'ios' ? 'Open in Safari' : 'Open in Chrome',
+      isNativeReady: false,
+    };
+  }
+
   if (params.platform === 'ios') {
     return {
-      badgeText: 'iOS Home Screen',
+      badgeText: params.hasWebShare ? 'One-Tap Share Menu' : 'iOS Home Screen',
       headline: 'Add BurMeal to Home Screen',
-      description: 'Add BurMeal to your iPhone or iPad Home Screen for full-screen app access.',
+      description:
+        'Tap Install App to open the native Share menu, then choose Add to Home Screen.',
       ctaLabel: 'Install App',
+      isNativeReady: false,
+    };
+  }
+
+  if (params.isMacSafari) {
+    return {
+      badgeText: 'macOS Safari Dock',
+      headline: 'Add BurMeal to Dock',
+      description: 'Open File → Add to Dock in Safari to launch BurMeal as a desktop app.',
+      ctaLabel: 'Add to Dock',
       isNativeReady: false,
     };
   }
@@ -158,17 +284,37 @@ export function getInstallReadinessInfo(params: {
   };
 }
 
-export function getInstallInstructions(platform: InstallPlatform): {
+export function getInstallInstructions(
+  platform: InstallPlatform,
+  browserKind?: InstallBrowserKind
+): {
   title: string;
   subtitle: string;
   steps: string[];
 } {
+  if (browserKind === 'in-app') {
+    return {
+      title: 'Open in Your Phone Browser',
+      subtitle: 'Social/messaging apps block direct PWA installation.',
+      steps: [
+        platform === 'ios'
+          ? 'Tap "Open in Safari" below (or the ⋯ menu → Open in Browser).'
+          : 'Tap "Open in Chrome" below (or the ⋮ menu → Open in Browser).',
+        'Then tap Install App to add BurMeal to your Home Screen.',
+      ],
+    };
+  }
+
   if (platform === 'ios') {
+    const shareLocation =
+      browserKind === 'ios-chrome' || browserKind === 'ios-edge' || browserKind === 'ios-firefox'
+        ? 'in the top address bar'
+        : 'in Safari toolbar';
     return {
       title: 'Add BurMeal to Home Screen',
-      subtitle: 'Apple Safari requires tapping Share → Add to Home Screen.',
+      subtitle: 'Apple requires confirming Add to Home Screen from the native Share menu.',
       steps: [
-        'Tap the Share button in Safari.',
+        `Tap the Share button ${shareLocation}.`,
         'Select "Add to Home Screen" and tap "Add".',
       ],
     };
@@ -177,8 +323,16 @@ export function getInstallInstructions(platform: InstallPlatform): {
   if (platform === 'android') {
     return {
       title: 'Install BurMeal App',
-      subtitle: 'One-tap installation via Chrome.',
-      steps: ['Confirm the native Install prompt when it appears.'],
+      subtitle: 'One-tap installation via Chrome or Samsung Internet.',
+      steps: ['Confirm the native Install prompt when it appears, or open browser menu (⋮) → Install app.'],
+    };
+  }
+
+  if (browserKind === 'safari') {
+    return {
+      title: 'Add BurMeal to Dock',
+      subtitle: 'Quick install in macOS Safari 17+.',
+      steps: ['Click File in the Safari menu bar → Add to Dock.'],
     };
   }
 
