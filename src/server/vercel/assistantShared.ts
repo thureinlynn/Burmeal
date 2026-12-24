@@ -5,7 +5,7 @@ import {
   AssistantShopSnapshot,
   InlineVisionImage,
 } from '../shopAssistant';
-import { verifyFirebaseIdToken } from '../firebaseAuthVerify';
+import { verifyFirebaseIdTokenDetailed } from '../firebaseAuthVerify';
 import {
   getShopByIdFromFirestore,
   getShopItemsFromFirestore,
@@ -127,25 +127,52 @@ export async function verifyOwnedShopInFirestore(req: any, shopId: string) {
   const authHeader = String(req.headers?.authorization || req.headers?.Authorization || '');
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!bearer) {
-    return { status: 401 as const, error: 'Authentication required. Please sign in as the shop owner.' };
-  }
-
-  const verified = await verifyFirebaseIdToken(bearer);
-  if (!verified?.uid) {
     return {
       status: 401 as const,
-      error: 'Invalid or expired Firebase sign-in session. Please sign in again.',
+      code: 'AUTH_REQUIRED' as const,
+      error: 'Authentication required. Please sign in as the shop owner.',
     };
   }
 
+  const verifyResult = await verifyFirebaseIdTokenDetailed(bearer);
+  if (!verifyResult.user?.uid) {
+    if (verifyResult.reason === 'cert_fetch_failed') {
+      return {
+        status: 503 as const,
+        code: 'AUTH_VERIFICATION_UNAVAILABLE' as const,
+        error: 'Could not verify your sign-in right now. Please try again in a moment.',
+      };
+    }
+    if (verifyResult.reason === 'not_jwt') {
+      return {
+        status: 401 as const,
+        code: 'LEGACY_TOKEN_NOT_SUPPORTED' as const,
+        error: 'Your sign-in session needs a quick refresh. Please sign out and sign in again to use the AI Shop Assistant.',
+      };
+    }
+    if (verifyResult.reason === 'expired') {
+      return {
+        status: 401 as const,
+        code: 'EXPIRED_FIREBASE_TOKEN' as const,
+        error: 'Your sign-in session expired. Please tap Retry or sign in again.',
+      };
+    }
+    return {
+      status: 401 as const,
+      code: 'INVALID_FIREBASE_TOKEN' as const,
+      error: 'Invalid or expired Firebase sign-in session. Please sign in again.',
+    };
+  }
+  const verified = verifyResult.user;
+
   const cleanShopId = (shopId || '').trim();
   if (!cleanShopId) {
-    return { status: 400 as const, error: 'Shop ID is required.' };
+    return { status: 400 as const, code: 'SHOP_ID_REQUIRED' as const, error: 'Shop ID is required.' };
   }
 
   const shop = await getShopByIdFromFirestore(cleanShopId);
   if (!shop) {
-    return { status: 404 as const, error: 'Shop not found.' };
+    return { status: 404 as const, code: 'SHOP_NOT_FOUND' as const, error: 'Shop not found.' };
   }
 
   const ownerId = String(shop.ownerId || shop.owner_id || '');
@@ -157,7 +184,11 @@ export async function verifyOwnedShopInFirestore(req: any, shopId: string) {
     (ownerEmail && userEmail && ownerEmail === userEmail);
 
   if (!matchesOwner) {
-    return { status: 403 as const, error: 'You are not authorized to manage this shop.' };
+    return {
+      status: 403 as const,
+      code: 'SHOP_ACCESS_DENIED' as const,
+      error: 'You are not authorized to manage this shop.',
+    };
   }
 
   return {

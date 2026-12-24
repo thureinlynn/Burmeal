@@ -19,7 +19,7 @@ export default async function handler(req: any, res: any) {
 
     const authResult = await verifyOwnedShopInFirestore(req, typeof shopId === 'string' ? shopId : '');
     if (authResult.status !== 200) {
-      return res.status(authResult.status).json({ error: authResult.error });
+      return res.status(authResult.status).json({ error: authResult.error, code: authResult.code });
     }
 
     const parsed = parseAssistantBase64Image({

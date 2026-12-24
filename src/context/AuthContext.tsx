@@ -190,9 +190,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               };
             }
 
-            const cachedTok = localStorage.getItem('burmeal_token');
-            let effectiveToken =
-              cachedTok && cachedTok.startsWith('tok_') ? cachedTok : await fbUser.getIdToken();
+            let effectiveToken = await fbUser.getIdToken();
             let syncRes = await apiClient.syncFirebaseAccount(hydratedUser, ownedShop);
             if (!syncRes.token) {
               syncRes = await apiClient.syncFirebaseAccount(hydratedUser, ownedShop);

@@ -180,6 +180,61 @@ export function validateShopAssistantImageUrl(rawUrl: unknown): string | undefin
   return normalized.slice(0, 1000);
 }
 
+/**
+ * Returns true when the string matches the 3-segment dot-separated shape of a
+ * Firebase Auth RS256 ID token (never legacy `tok_` session tokens).
+ */
+export function isFirebaseJwtFormat(rawToken: unknown): boolean {
+  if (typeof rawToken !== 'string') return false;
+  const trimmed = rawToken.trim();
+  if (!trimmed || trimmed.startsWith('tok_')) return false;
+  const parts = trimmed.split('.');
+  return (
+    parts.length === 3 &&
+    parts.every((part) => /^[A-Za-z0-9_-]+$/.test(part)) &&
+    parts[0].startsWith('ey') &&
+    parts[1].startsWith('ey')
+  );
+}
+
+export interface AssistantBearerResolution {
+  token: string | null;
+  source: 'firebase' | 'cached_jwt' | 'legacy_session' | 'none';
+}
+
+/**
+ * Selects the safest bearer token for Shop Assistant API calls.
+ * Always prefers a live Firebase ID token over any cached/legacy token so
+ * serverless endpoints never receive a `tok_` token when a Firebase user exists.
+ */
+export function selectAssistantBearerToken(params: {
+  firebaseIdToken?: string | null;
+  contextToken?: string | null;
+  storedToken?: string | null;
+}): AssistantBearerResolution {
+  const fb = typeof params.firebaseIdToken === 'string' ? params.firebaseIdToken.trim() : '';
+  if (isFirebaseJwtFormat(fb)) {
+    return { token: fb, source: 'firebase' };
+  }
+
+  const ctx = typeof params.contextToken === 'string' ? params.contextToken.trim() : '';
+  const stored = typeof params.storedToken === 'string' ? params.storedToken.trim() : '';
+
+  if (isFirebaseJwtFormat(ctx)) {
+    return { token: ctx, source: 'cached_jwt' };
+  }
+  if (isFirebaseJwtFormat(stored)) {
+    return { token: stored, source: 'cached_jwt' };
+  }
+
+  const legacy = ctx || stored;
+  if (legacy && legacy.startsWith('tok_')) {
+    return { token: legacy, source: 'legacy_session' };
+  }
+
+  return { token: null, source: 'none' };
+}
+
 export function normalizeCategoryInput(rawCategory: unknown, menuType: Exclude<MenuType, 'ALL'>): string {
   const fallback = menuType === 'GROCERY' ? DEFAULT_GROCERY_CATEGORY : DEFAULT_FOOD_CATEGORY;
   const text = cleanTrimmedString(rawCategory, 100);

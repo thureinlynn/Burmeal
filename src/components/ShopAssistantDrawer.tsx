@@ -30,7 +30,28 @@ import {
   MAX_ASSISTANT_UPLOAD_BYTES,
   SHOP_ASSISTANT_QUICK_PROMPTS,
   formatShopChangeFieldLabel,
+  selectAssistantBearerToken,
 } from '../utils/shopAssistantHelpers';
+
+const REAUTH_ERROR_CODES = new Set([
+  'AUTH_REQUIRED',
+  'LEGACY_TOKEN_NOT_SUPPORTED',
+  'EXPIRED_FIREBASE_TOKEN',
+  'INVALID_FIREBASE_TOKEN',
+]);
+
+async function waitForFirebaseAuthReady(timeoutMs = 2500): Promise<void> {
+  if (auth.currentUser) return;
+  if (typeof auth.authStateReady !== 'function') return;
+  try {
+    await Promise.race([
+      auth.authStateReady(),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    // Ignore readiness errors and let callers fall back cleanly
+  }
+}
 
 interface ChatMessage {
   id: string;
@@ -39,6 +60,7 @@ interface ChatMessage {
   imageUrl?: string;
   actions?: AssistantActionCard[];
   isError?: boolean;
+  needsReauth?: boolean;
   retryPayload?: {
     text: string;
     image?: { publicUrl: string; storagePath: string; fileName: string } | null;
@@ -138,7 +160,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
   onDataChanged,
 }) => {
   const { lang } = useLanguage();
-  const { token: authToken, user, syncBackendSession } = useAuth();
+  const { token: authToken, logout } = useAuth();
   const isBurmese = lang === 'my';
 
   const [isOpen, setIsOpen] = useState(false);
@@ -199,23 +221,77 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     setInputText('');
   }, [shop.id]);
 
-  const resolveBearerToken = async (): Promise<string | null> => {
-    // 1. Prefer authenticated Firebase Auth ID token for server-side verification
+  const resolveBearerToken = async (forceRefresh = false): Promise<string | null> => {
+    await waitForFirebaseAuthReady();
+
+    // 1. Always prefer a live Firebase Auth ID token for server-side RS256 verification.
     if (auth.currentUser) {
       try {
-        const idToken = await auth.currentUser.getIdToken();
+        const idToken = await auth.currentUser.getIdToken(forceRefresh);
         if (idToken) return idToken;
       } catch {
-        // Fallback to session token below
+        // Retry once with force-refresh if the initial read failed transiently
+        if (!forceRefresh) {
+          try {
+            const refreshed = await auth.currentUser.getIdToken(true);
+            if (refreshed) return refreshed;
+          } catch {
+            // Fall through to cached token check below
+          }
+        }
       }
     }
-    const existing = authToken || getStoredBearerToken();
-    if (existing) return existing;
-    if (user) {
-      const synced = await syncBackendSession(user, shop).catch(() => null);
-      if (synced?.token) return synced.token;
+
+    const picked = selectAssistantBearerToken({
+      firebaseIdToken: null,
+      contextToken: authToken,
+      storedToken: getStoredBearerToken(),
+    });
+    return picked.token;
+  };
+
+  const fetchAssistantWithAuthRetry = async (
+    url: string,
+    payload: Record<string, unknown>
+  ): Promise<Response> => {
+    const firstToken = await resolveBearerToken(false);
+    if (!firstToken) {
+      const missingAuthErr = new Error(
+        isBurmese
+          ? 'သင့်အကောင့်ဝင်ချိန် သက်တမ်းကုန်သွားပါသည်။ AI ဆိုင်အကူအညီ သုံးရန် ပြန်လည်ဝင်ရောက်ပေးပါ။'
+          : 'Your sign-in session needs a refresh. Please sign out and sign in again to use the AI Shop Assistant.'
+      ) as Error & { needsReauth?: boolean };
+      missingAuthErr.needsReauth = true;
+      throw missingAuthErr;
     }
-    return getStoredBearerToken();
+
+    const postWithToken = (bearer: string) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+    const firstRes = await postWithToken(firstToken);
+    if (firstRes.status !== 401) return firstRes;
+
+    // On 401, force-refresh a real Firebase ID token once and retry.
+    await waitForFirebaseAuthReady();
+    if (auth.currentUser) {
+      try {
+        const freshToken = await auth.currentUser.getIdToken(true);
+        if (freshToken && freshToken !== firstToken) {
+          return await postWithToken(freshToken);
+        }
+      } catch {
+        // Fall through to returning the original 401 response
+      }
+    }
+
+    return firstRes;
   };
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -244,28 +320,12 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     setUploadError('');
     setIsUploadingImage(true);
     try {
-      const bearer = await resolveBearerToken();
-      if (!bearer) {
-        throw new Error(
-          isBurmese
-            ? 'ဆိုင်ပိုင်ရှင် အကောင့်ဝင်ထားရန် လိုအပ်ပါသည်။'
-            : 'Please sign in again as the shop owner to upload images.'
-        );
-      }
-
       const dataBase64 = await readFileAsDataUrl(file);
-      const res = await fetch('/api/assistant/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${bearer}`,
-        },
-        body: JSON.stringify({
-          shopId: shop.id,
-          filename: file.name,
-          mimeType: mime,
-          dataBase64,
-        }),
+      const res = await fetchAssistantWithAuthRetry('/api/assistant/upload', {
+        shopId: shop.id,
+        filename: file.name,
+        mimeType: mime,
+        dataBase64,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.publicUrl) {
@@ -335,40 +395,14 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     setIsSending(true);
 
     try {
-      let bearer = await resolveBearerToken();
-      if (!bearer) {
-        throw new Error(
-          isBurmese
-            ? 'ဆိုင်ပိုင်ရှင် အကောင့်ဝင်ထားရန် လိုအပ်ပါသည်။'
-            : 'Please sign in again as the shop owner to use the assistant.'
-        );
-      }
-
-      const executeRequest = (tokenValue: string) =>
-        fetch('/api/assistant/chat', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${tokenValue}`,
-          },
-          body: JSON.stringify({
-            shopId: shop.id,
-            message: userMsg.text,
-            history: historyPayload,
-            imageUrl: imageToSend?.publicUrl,
-            imageStoragePath: imageToSend?.storagePath,
-            lang: isBurmese ? 'my' : 'en',
-          }),
-        });
-
-      let res = await executeRequest(bearer);
-      if (res.status === 401 && user) {
-        const synced = await syncBackendSession(user, shop).catch(() => null);
-        if (synced?.token) {
-          bearer = synced.token;
-          res = await executeRequest(bearer);
-        }
-      }
+      const res = await fetchAssistantWithAuthRetry('/api/assistant/chat', {
+        shopId: shop.id,
+        message: userMsg.text,
+        history: historyPayload,
+        imageUrl: imageToSend?.publicUrl,
+        imageStoragePath: imageToSend?.storagePath,
+        lang: isBurmese ? 'my' : 'en',
+      });
 
       const contentType = res.headers.get('content-type') || '';
       const data = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
@@ -383,13 +417,17 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
               ? `AI အကူအညီစနစ် ယာယီမအားလပ်ပါ (HTTP ${res.status})။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။`
               : `Shop AI Assistant is temporarily unavailable (HTTP ${res.status}). Please try again shortly.`
             : '';
-        throw new Error(
+        const err = new Error(
           data?.error ||
             statusHint ||
             (isBurmese
               ? 'AI အကူအညီစနစ်မှ ပြန်ဖြေ၍မရပါ။'
               : 'The AI Shop Assistant could not complete that request.')
-        );
+        ) as Error & { needsReauth?: boolean };
+        if (res.status === 401 || (typeof data?.code === 'string' && REAUTH_ERROR_CODES.has(data.code))) {
+          err.needsReauth = true;
+        }
+        throw err;
       }
 
       const assistantMsg: ChatMessage = {
@@ -420,6 +458,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
               ? 'တစ်ခုခုမှားယွင်းသွားပါသည်။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။'
               : 'Something went wrong. Please try again in a moment.'),
           isError: true,
+          needsReauth: Boolean(err?.needsReauth),
           retryPayload: { text: userMsg.text, image: imageToSend || null },
           createdAt: new Date().toISOString(),
         },
@@ -455,32 +494,21 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     setConfirmingActionId(action.id);
 
     try {
-      const bearer = await resolveBearerToken();
-      if (!bearer) {
-        throw new Error(
-          isBurmese
-            ? 'ဆိုင်ပိုင်ရှင် အကောင့်ဝင်ထားရန် လိုအပ်ပါသည်။'
-            : 'Please sign in again to confirm deletion.'
-        );
-      }
-      const res = await fetch('/api/assistant/confirm-delete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${bearer}`,
-        },
-        body: JSON.stringify({
-          shopId: shop.id,
-          itemId: action.item.id,
-          confirmed: true,
-        }),
+      const res = await fetchAssistantWithAuthRetry('/api/assistant/confirm-delete', {
+        shopId: shop.id,
+        itemId: action.item.id,
+        confirmed: true,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(
+        const err = new Error(
           data?.error ||
             (isBurmese ? 'မီနူးဖျက်၍မရပါ။' : 'Failed to delete menu item.')
-        );
+        ) as Error & { needsReauth?: boolean };
+        if (res.status === 401 || (typeof data?.code === 'string' && REAUTH_ERROR_CODES.has(data.code))) {
+          err.needsReauth = true;
+        }
+        throw err;
       }
 
       updateActionResolution(messageId, action.id, 'confirmed', data.action);
@@ -504,6 +532,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
           role: 'assistant',
           text: err?.message || (isBurmese ? 'မီနူးဖျက်၍မရပါ။' : 'Could not delete menu item.'),
           isError: true,
+          needsReauth: Boolean(err?.needsReauth),
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -1113,16 +1142,31 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
                         />
                       )}
                       {renderFormattedMessageText(msg.text)}
-                      {msg.isError && msg.retryPayload && (
-                        <div className="mt-2">
-                          <button
-                            type="button"
-                            onClick={() => void sendMessage(msg.retryPayload!.text, msg.retryPayload!.image)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>{isBurmese ? 'ပြန်ကြိုးစားမည်' : 'Retry'}</span>
-                          </button>
+                      {msg.isError && (msg.retryPayload || msg.needsReauth) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {msg.retryPayload && (
+                            <button
+                              type="button"
+                              onClick={() => void sendMessage(msg.retryPayload!.text, msg.retryPayload!.image)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>{isBurmese ? 'ပြန်ကြိုးစားမည်' : 'Retry'}</span>
+                            </button>
+                          )}
+                          {msg.needsReauth && (
+                            <button
+                              type="button"
+                              data-testid="assistant-reauth-btn"
+                              onClick={() => {
+                                setIsOpen(false);
+                                void logout();
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-stone-800 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-stone-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <span>{isBurmese ? 'ပြန်လည်ဝင်ရောက်မည်' : 'Sign in again'}</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

@@ -6,6 +6,7 @@ import {
   computeShopInsights,
   convertBurmeseDigitsToAscii,
   formatShopChangeFieldLabel,
+  isFirebaseJwtFormat,
   isTrustedSupabaseAssetUrl,
   matchShopMenuItemByNameOrId,
   normalizeAssistantChatHistory,
@@ -18,11 +19,16 @@ import {
   sanitizeMenuItemAddArgs,
   sanitizeMenuItemUpdateArgs,
   sanitizeShopUpdateArgs,
+  selectAssistantBearerToken,
   shouldExecuteDelete,
   validateShopAssistantImageUrl,
 } from './shopAssistantHelpers';
 import { parseAssistantBase64Image } from '../server/assistantUploadHelpers';
-import { looksLikeJwt, verifyFirebaseIdToken } from '../server/firebaseAuthVerify';
+import {
+  looksLikeJwt,
+  verifyFirebaseIdToken,
+  verifyFirebaseIdTokenDetailed,
+} from '../server/firebaseAuthVerify';
 
 test('validateShopAssistantImageUrl accepts public https/Supabase URLs and blocks unsafe schemes', () => {
   assert.equal(
@@ -279,4 +285,79 @@ test('sanitizeBulkUpdateArgs and computeBulkPriceValue enforce safe bounds and a
   assert.equal(computeBulkPriceValue(50, -50, -100), 0);
 });
 
+test('isFirebaseJwtFormat and selectAssistantBearerToken prefer live Firebase JWTs over tok_ tokens', () => {
+  const sampleJwt = 'eyJhbGciOiJSUzI1NiIsImtpZCI6ImFiYyJ9.eyJzdWIiOiJ1MSJ9.c2ln';
+  assert.equal(isFirebaseJwtFormat(sampleJwt), true);
+  assert.equal(isFirebaseJwtFormat('tok_legacy_123'), false);
+  assert.equal(isFirebaseJwtFormat('tok.with.dots'), false);
+  assert.equal(isFirebaseJwtFormat('not-a-jwt'), false);
 
+  assert.deepEqual(
+    selectAssistantBearerToken({
+      firebaseIdToken: sampleJwt,
+      contextToken: 'tok_old',
+      storedToken: 'tok_older',
+    }),
+    { token: sampleJwt, source: 'firebase' }
+  );
+
+  assert.deepEqual(
+    selectAssistantBearerToken({
+      firebaseIdToken: null,
+      contextToken: 'tok_old',
+      storedToken: sampleJwt,
+    }),
+    { token: sampleJwt, source: 'cached_jwt' }
+  );
+
+  assert.deepEqual(
+    selectAssistantBearerToken({
+      firebaseIdToken: null,
+      contextToken: 'tok_old',
+      storedToken: null,
+    }),
+    { token: 'tok_old', source: 'legacy_session' }
+  );
+
+  assert.deepEqual(
+    selectAssistantBearerToken({
+      firebaseIdToken: null,
+      contextToken: null,
+      storedToken: null,
+    }),
+    { token: null, source: 'none' }
+  );
+});
+
+test('verifyFirebaseIdTokenDetailed reports accurate non-sensitive reason codes', async () => {
+  assert.equal((await verifyFirebaseIdTokenDetailed('')).reason, 'missing');
+  assert.equal((await verifyFirebaseIdTokenDetailed('tok_abc123')).reason, 'not_jwt');
+
+  const toB64Url = (obj: unknown) =>
+    Buffer.from(JSON.stringify(obj), 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+  const badAlgToken = `${toB64Url({ alg: 'HS256', kid: 'k1' })}.${toB64Url({ sub: 'u1' })}.sig`;
+  assert.equal((await verifyFirebaseIdTokenDetailed(badAlgToken, 'burmeal-48966')).reason, 'bad_alg');
+
+  const wrongProjToken = `${toB64Url({ alg: 'RS256', kid: 'k1' })}.${toB64Url({
+    aud: 'other-proj',
+    iss: 'https://securetoken.google.com/other-proj',
+    sub: 'u1',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    iat: Math.floor(Date.now() / 1000),
+  })}.sig`;
+  assert.equal((await verifyFirebaseIdTokenDetailed(wrongProjToken, 'burmeal-48966')).reason, 'invalid_project');
+
+  const expiredToken = `${toB64Url({ alg: 'RS256', kid: 'k1' })}.${toB64Url({
+    aud: 'burmeal-48966',
+    iss: 'https://securetoken.google.com/burmeal-48966',
+    sub: 'u1',
+    exp: Math.floor(Date.now() / 1000) - 120,
+    iat: Math.floor(Date.now() / 1000) - 3720,
+  })}.sig`;
+  assert.equal((await verifyFirebaseIdTokenDetailed(expiredToken, 'burmeal-48966')).reason, 'expired');
+});

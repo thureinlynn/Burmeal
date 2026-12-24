@@ -1676,41 +1676,59 @@ function decodeBase64UrlBuffer(segment) {
 }
 async function fetchFirebasePublicCerts() {
   const now = Date.now();
-  if (cachedCerts && now < cachedCertsExpiresAt) {
+  if (cachedCerts && Object.keys(cachedCerts).length > 0 && now < cachedCertsExpiresAt) {
     return cachedCerts;
   }
-  const res = await fetch(GOOGLE_CERTS_URL, { method: "GET" });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch Firebase public certificates (${res.status}).`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6e3);
+  try {
+    const res = await fetch(GOOGLE_CERTS_URL, { method: "GET", signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch Firebase public certificates (${res.status}).`);
+    }
+    const certs = await res.json();
+    if (!certs || typeof certs !== "object" || Object.keys(certs).length === 0) {
+      throw new Error("Received empty Firebase public certificate set.");
+    }
+    const cacheControl = res.headers.get("cache-control") || "";
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+    const ttlSeconds = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
+    cachedCerts = certs;
+    cachedCertsExpiresAt = now + ttlSeconds * 1e3;
+    return certs;
+  } finally {
+    clearTimeout(timeout);
   }
-  const certs = await res.json();
-  const cacheControl = res.headers.get("cache-control") || "";
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const ttlSeconds = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
-  cachedCerts = certs;
-  cachedCertsExpiresAt = now + ttlSeconds * 1e3;
-  return certs;
 }
 function looksLikeJwt(token) {
   const parts = token.split(".");
   return parts.length === 3 && parts.every((p) => p.length > 0);
 }
-async function verifyFirebaseIdToken(idToken, expectedProjectId = firebaseConfig.projectId) {
+async function verifyFirebaseIdTokenDetailed(idToken, expectedProjectId = firebaseConfig.projectId) {
   const trimmed = (idToken || "").trim();
-  if (!trimmed || !looksLikeJwt(trimmed)) return null;
+  if (!trimmed) return { user: null, reason: "missing" };
+  if (!looksLikeJwt(trimmed)) return { user: null, reason: "not_jwt" };
   const [headerB64, payloadB64, signatureB64] = trimmed.split(".");
   const header = decodeBase64UrlJson(headerB64);
   const payload = decodeBase64UrlJson(payloadB64);
   const signature = decodeBase64UrlBuffer(signatureB64);
-  if (!header || !payload || !signature) return null;
-  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) return null;
+  if (!header || !payload || !signature) return { user: null, reason: "malformed" };
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+    return { user: null, reason: "bad_alg" };
+  }
   const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
   const nowSec = Math.floor(Date.now() / 1e3);
-  if (payload.aud !== expectedProjectId) return null;
-  if (payload.iss !== expectedIssuer) return null;
-  if (typeof payload.sub !== "string" || !payload.sub.trim() || payload.sub.length > 128) return null;
-  if (typeof payload.exp !== "number" || payload.exp <= nowSec) return null;
-  if (typeof payload.iat !== "number" || payload.iat > nowSec + 300) return null;
+  if (payload.aud !== expectedProjectId) return { user: null, reason: "invalid_project" };
+  if (payload.iss !== expectedIssuer) return { user: null, reason: "invalid_issuer" };
+  if (typeof payload.sub !== "string" || !payload.sub.trim() || payload.sub.length > 128) {
+    return { user: null, reason: "invalid_subject" };
+  }
+  if (typeof payload.exp !== "number" || payload.exp <= nowSec) {
+    return { user: null, reason: "expired" };
+  }
+  if (typeof payload.iat !== "number" || payload.iat > nowSec + 300) {
+    return { user: null, reason: "issued_in_future" };
+  }
   try {
     let certs = await fetchFirebasePublicCerts();
     let certPem = certs[header.kid];
@@ -1719,20 +1737,22 @@ async function verifyFirebaseIdToken(idToken, expectedProjectId = firebaseConfig
       certs = await fetchFirebasePublicCerts();
       certPem = certs[header.kid];
     }
-    if (!certPem) return null;
+    if (!certPem) return { user: null, reason: "unknown_kid" };
     const verifier = crypto.createVerify("RSA-SHA256");
     verifier.update(`${headerB64}.${payloadB64}`);
     verifier.end();
     const isValid = verifier.verify(certPem, signature);
-    if (!isValid) return null;
+    if (!isValid) return { user: null, reason: "bad_signature" };
     return {
-      uid: payload.sub.trim(),
-      email: typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "",
-      emailVerified: Boolean(payload.email_verified),
-      name: typeof payload.name === "string" ? payload.name.trim() : void 0
+      user: {
+        uid: payload.sub.trim(),
+        email: typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "",
+        emailVerified: Boolean(payload.email_verified),
+        name: typeof payload.name === "string" ? payload.name.trim() : void 0
+      }
     };
   } catch {
-    return null;
+    return { user: null, reason: "cert_fetch_failed" };
   }
 }
 
@@ -1834,29 +1854,60 @@ async function verifyOwnedShopInFirestore(req, shopId) {
   const authHeader = String(req.headers?.authorization || req.headers?.Authorization || "");
   const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   if (!bearer) {
-    return { status: 401, error: "Authentication required. Please sign in as the shop owner." };
-  }
-  const verified = await verifyFirebaseIdToken(bearer);
-  if (!verified?.uid) {
     return {
       status: 401,
+      code: "AUTH_REQUIRED",
+      error: "Authentication required. Please sign in as the shop owner."
+    };
+  }
+  const verifyResult = await verifyFirebaseIdTokenDetailed(bearer);
+  if (!verifyResult.user?.uid) {
+    if (verifyResult.reason === "cert_fetch_failed") {
+      return {
+        status: 503,
+        code: "AUTH_VERIFICATION_UNAVAILABLE",
+        error: "Could not verify your sign-in right now. Please try again in a moment."
+      };
+    }
+    if (verifyResult.reason === "not_jwt") {
+      return {
+        status: 401,
+        code: "LEGACY_TOKEN_NOT_SUPPORTED",
+        error: "Your sign-in session needs a quick refresh. Please sign out and sign in again to use the AI Shop Assistant."
+      };
+    }
+    if (verifyResult.reason === "expired") {
+      return {
+        status: 401,
+        code: "EXPIRED_FIREBASE_TOKEN",
+        error: "Your sign-in session expired. Please tap Retry or sign in again."
+      };
+    }
+    return {
+      status: 401,
+      code: "INVALID_FIREBASE_TOKEN",
       error: "Invalid or expired Firebase sign-in session. Please sign in again."
     };
   }
+  const verified = verifyResult.user;
   const cleanShopId = (shopId || "").trim();
   if (!cleanShopId) {
-    return { status: 400, error: "Shop ID is required." };
+    return { status: 400, code: "SHOP_ID_REQUIRED", error: "Shop ID is required." };
   }
   const shop = await getShopByIdFromFirestore(cleanShopId);
   if (!shop) {
-    return { status: 404, error: "Shop not found." };
+    return { status: 404, code: "SHOP_NOT_FOUND", error: "Shop not found." };
   }
   const ownerId = String(shop.ownerId || shop.owner_id || "");
   const ownerEmail = String(shop.ownerEmail || shop.owner_email || "").trim().toLowerCase();
   const userEmail = String(verified.email || "").trim().toLowerCase();
   const matchesOwner = ownerId && ownerId === verified.uid || ownerEmail && userEmail && ownerEmail === userEmail;
   if (!matchesOwner) {
-    return { status: 403, error: "You are not authorized to manage this shop." };
+    return {
+      status: 403,
+      code: "SHOP_ACCESS_DENIED",
+      error: "You are not authorized to manage this shop."
+    };
   }
   return {
     status: 200,
@@ -1922,7 +1973,7 @@ async function handler(req, res) {
     const { shopId, message, history, imageUrl, imageStoragePath, lang } = body || {};
     const authResult = await verifyOwnedShopInFirestore(req, typeof shopId === "string" ? shopId : "");
     if (authResult.status !== 200) {
-      return res.status(authResult.status).json({ error: authResult.error });
+      return res.status(authResult.status).json({ error: authResult.error, code: authResult.code });
     }
     const cleanMessage = typeof message === "string" ? message.trim() : "";
     const safeImageUrl = validateShopAssistantImageUrl(imageUrl);
