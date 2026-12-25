@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  SHOP_ASSISTANT_GUIDE_CATEGORIES,
+  SHOP_ASSISTANT_POWER_TIPS,
+  SHOP_ASSISTANT_QUICK_STEPS,
   buildAssistantMenuUploadPath,
   computeBulkPriceValue,
   computeShopInsights,
@@ -386,4 +389,38 @@ test('sanitizeAssistantUploadFilename falls back to dish stem for Burmese-only f
   assert.equal(sanitizeAssistantUploadFilename('မုန့်ဟင်းခါး.PNG', 'image/png'), 'dish.png');
   assert.equal(sanitizeAssistantUploadFilename('Shan Noodle (2).jpeg', 'image/jpeg'), 'shan-noodle-2.jpg');
   assert.equal(sanitizeAssistantUploadFilename('.jpg', 'image/jpeg'), 'dish.jpg');
+});
+
+test('shop assistant guide steps, categories, and power tips have unique IDs and complete EN/MY copy', () => {
+  assert.equal(SHOP_ASSISTANT_QUICK_STEPS.length, 3);
+  const stepNums = new Set<string>();
+  for (const step of SHOP_ASSISTANT_QUICK_STEPS) {
+    assert.ok(!stepNums.has(step.num), `Duplicate step num: ${step.num}`);
+    stepNums.add(step.num);
+    assert.ok(step.titleEn.trim() && step.titleMy.trim());
+    assert.ok(step.descEn.trim() && step.descMy.trim());
+  }
+
+  assert.equal(SHOP_ASSISTANT_GUIDE_CATEGORIES.length, 3);
+  const itemIds = new Set<string>();
+  for (const cat of SHOP_ASSISTANT_GUIDE_CATEGORIES) {
+    assert.ok(cat.labelEn.trim() && cat.labelMy.trim());
+    assert.ok(cat.items.length >= 3);
+    for (const item of cat.items) {
+      assert.ok(!itemIds.has(item.id), `Duplicate guide item ID: ${item.id}`);
+      itemIds.add(item.id);
+      assert.ok(item.labelEn.trim() && item.labelMy.trim());
+      assert.ok(item.hintEn.trim() && item.hintMy.trim());
+      assert.ok(item.promptEn.trim() && item.promptMy.trim());
+    }
+  }
+
+  assert.ok(SHOP_ASSISTANT_POWER_TIPS.length >= 4);
+  const tipIds = new Set<string>();
+  for (const tip of SHOP_ASSISTANT_POWER_TIPS) {
+    assert.ok(!tipIds.has(tip.id), `Duplicate tip ID: ${tip.id}`);
+    tipIds.add(tip.id);
+    assert.ok(tip.titleEn.trim() && tip.titleMy.trim());
+    assert.ok(tip.bodyEn.trim() && tip.bodyMy.trim());
+  }
 });

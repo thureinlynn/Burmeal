@@ -40,6 +40,138 @@ export const PUBLIC_HELP_STARTER_CHIPS = [
   },
 ] as const;
 
+export type PublicHelpGuideTabId = 'discover' | 'owners' | 'tips';
+
+export interface PublicHelpGuideItem {
+  id: string;
+  labelEn: string;
+  labelMy: string;
+  hintEn: string;
+  hintMy: string;
+  promptEn: string;
+  promptMy: string;
+}
+
+export interface PublicHelpGuideCategory {
+  id: Exclude<PublicHelpGuideTabId, 'tips'>;
+  labelEn: string;
+  labelMy: string;
+  items: PublicHelpGuideItem[];
+}
+
+export const PUBLIC_HELP_GUIDE_CATEGORIES: readonly PublicHelpGuideCategory[] = [
+  {
+    id: 'discover',
+    labelEn: 'Discover',
+    labelMy: 'ရှာဖွေရန်',
+    items: [
+      {
+        id: 'find_mohinga_my',
+        labelEn: 'Cravings & classic dishes',
+        labelMy: 'စားချင်သည့် ဟင်းလျာရှာမယ်',
+        hintEn: 'Mohinga, Shan noodles, Tea Leaf Salad & more',
+        hintMy: 'မုန့်ဟင်းခါး၊ ရှမ်းခေါက်ဆွဲ၊ လက်ဖက်သုပ် စသည်',
+        promptEn: 'Find authentic Mohinga or Shan noodles available near me.',
+        promptMy: 'ဟာလာလ် မုန့်ဟင်းခါး ဒါမှမဟုတ် ရှမ်းခေါက်ဆွဲ ရနိုင်တဲ့ဆိုင် ရှာပေးပါ။',
+      },
+      {
+        id: 'budget_en',
+        labelEn: 'Budget-friendly picks',
+        labelMy: 'ဈေးနှုန်းသက်သာသော အစားအစာ',
+        hintEn: 'Filter real menu prices under your budget',
+        hintMy: 'သတ်မှတ်ထားသော ဈေးနှုန်းအောက် ဟင်းလျာများ',
+        promptEn: 'Affordable dishes under $15',
+        promptMy: 'ဈေးနှုန်းသက်သာပြီး တန်တဲ့ ဟင်းလျာတွေ အကြံပြုပေးပါ။',
+      },
+      {
+        id: 'find_veg_en',
+        labelEn: 'Halal & Vegetarian options',
+        labelMy: 'ဟာလာလ်နဲ့ သက်သတ်လွတ်',
+        hintEn: 'Find dishes marked Halal or Veg',
+        hintMy: 'ဟာလာလ် / သက်သတ်လွတ် အမှတ်အသားပါ ဟင်းလျာ',
+        promptEn: 'Show me vegetarian or halal dishes available now',
+        promptMy: 'လက်ရှိရနိုင်တဲ့ သက်သတ်လွတ် ဒါမှမဟုတ် ဟာလာလ် ဟင်းလျာတွေ ပြပေးပါ။',
+      },
+      {
+        id: 'delivery_en',
+        labelEn: 'Delivery & pickup shops',
+        labelMy: 'ပို့ဆောင်ပေး / ပါဆယ်ဆိုင်များ',
+        hintEn: 'See shops offering delivery, pickup, or dine-in',
+        hintMy: 'အိမ်အရောက်ပို့၊ ပါဆယ်နဲ့ ဆိုင်စား ရသောဆိုင်',
+        promptEn: 'Shops with delivery or pickup',
+        promptMy: 'အိမ်အရောက်ပို့ ဒါမှမဟုတ် ပါဆယ်ရတဲ့ ဆိုင်တွေ ရှာပေးပါ။',
+      },
+    ],
+  },
+  {
+    id: 'owners',
+    labelEn: 'Shop Owners',
+    labelMy: 'ဆိုင်ပိုင်ရှင်',
+    items: [
+      {
+        id: 'open_shop_my',
+        labelEn: 'How to open a shop',
+        labelMy: 'ဆိုင်ဘယ်လိုဖွင့်ရမလဲ',
+        hintEn: 'Set up your storefront, hours & map pin',
+        hintMy: 'ဆိုင်အကောင့်ဖွင့်ပြီး လိပ်စာနဲ့ ဖွင့်ချိန်ထည့်နည်း',
+        promptEn: 'How do I open a shop account on BurMeal?',
+        promptMy: 'ဆိုင်ဘယ်လိုဖွင့်ရမလဲ?',
+      },
+      {
+        id: 'menu_types_my',
+        labelEn: 'Menu types explained',
+        labelMy: 'Menu အမျိုးအစားများ အကြောင်း',
+        hintEn: 'Regular, Weekly (48h), Special & Grocery',
+        hintMy: 'ပုံမှန်၊ အပတ်စဉ် (၄၈ နာရီ)၊ အထူးနဲ့ ကုန်ခြောက်',
+        promptEn: 'Explain the difference between Regular, Weekly, One-Day Special, and Grocery menus.',
+        promptMy: 'ဘယ်လို Menu တွေ တင်လို့ရလဲ?',
+      },
+      {
+        id: 'one_day_special_en',
+        labelEn: 'Post a One-Day Special',
+        labelMy: 'တစ်ရက်စာ အထူးပို့စ်တင်နည်း',
+        hintEn: 'Highlight limited weekend dishes to followers',
+        hintMy: 'အထူးဟင်းလျာကို နောက်လိုက်များဆီ မျှဝေနည်း',
+        promptEn: 'How do I post a One-Day Special?',
+        promptMy: 'တစ်ရက်စာ အထူးဟင်း (One-Day Special) ဘယ်လိုတင်ရမလဲ?',
+      },
+      {
+        id: 'order_contact_my',
+        labelEn: 'How ordering & contact work',
+        labelMy: 'ဘယ်လို ဆက်သွယ်ဝယ်ယူရမလဲ',
+        hintEn: 'Direct WhatsApp, Viber, LINE, Facebook & Call',
+        hintMy: 'WhatsApp, Viber, LINE, Facebook ဖြင့် တိုက်ရိုက်မှာယူ',
+        promptEn: 'How do customers order and contact shops on BurMeal?',
+        promptMy: 'ဆိုင်နဲ့ ဘယ်လို ဆက်သွယ်ဝယ်ရမလဲ?',
+      },
+    ],
+  },
+] as const;
+
+export const PUBLIC_HELP_TIPS = [
+  {
+    id: 'help_tip_craving',
+    titleEn: 'Ask by craving, city, or budget',
+    titleMy: 'စားချင်တာ၊ မြို့၊ ဈေးနှုန်းနဲ့ တိုက်ရိုက်မေးပါ',
+    bodyEn: 'Try natural phrases like "spicy noodles under $12" or "open shops for weekend brunch". Answers stay grounded in real listed menus.',
+    bodyMy: '"$12 အောက် ခေါက်ဆွဲအစပ်" သို့မဟုတ် "အခုဖွင့်နေတဲ့ မုန့်ဆိုင်" လို့ မေးနိုင်ပါသည်။ BurMeal ထဲက တကယ့်မီနူးများကိုသာ ရှာပေးပါသည်။',
+  },
+  {
+    id: 'help_tip_save',
+    titleEn: 'Save dishes & order direct',
+    titleMy: 'နှစ်သက်ရာ သိမ်းပြီး တိုက်ရိုက်မှာပါ',
+    bodyEn: 'Tap the heart on any dish card to bookmark it, or jump straight to WhatsApp, Viber, LINE, Facebook, or Call to confirm orders with the shop.',
+    bodyMy: 'ဟင်းကတ်ပြားက အသည်းပုံလေး နှိပ်ပြီး သိမ်းနိုင်သလို WhatsApp, Viber, LINE, Facebook သို့မဟုတ် ဖုန်းနဲ့ တိုက်ရိုက်ဆက်သွယ်နိုင်ပါသည်။',
+  },
+  {
+    id: 'help_tip_dietary',
+    titleEn: 'Double-check allergens & hours',
+    titleMy: 'ဓာတ်မတည့်မှုနဲ့ ဖွင့်ချိန် အတည်ပြုပါ',
+    bodyEn: 'Tags come from each shop listing. Always confirm ingredients, spice level, allergens, or exact availability directly with the shop before ordering.',
+    bodyMy: 'ဟာလာလ်/သက်သတ်လွတ် အမှတ်အသားများကို ဆိုင်ပိုင်ရှင်ထံ မှာယူမီ ပါဝင်ပစ္စည်းနဲ့ လက်ကျန်အခြေအနေ တိုက်ရိုက်ပြန်လည် အတည်ပြုပေးပါ။',
+  },
+] as const;
+
 export interface PublicContactLinks {
   whatsappPhone?: string;
   viberPhone?: string;
@@ -507,13 +639,13 @@ export function buildLocalHelpFallback(params: {
           '**One-Day Special** တင်ရန် —',
           '• Shop Dashboard မှ Menu Item အသစ်ထည့်ပြီး Menu Type ကို **Special / One-Day Special** ရွေးပါ။',
           '• နေ့ရက် (`specialDate`)၊ စျေးနှုန်း၊ ဓာတ်ပုံနှင့် Halal/Vegetarian အမှတ်အသား ထည့်ပြီး သိမ်းပါ။',
-          '• သို့မဟုတ် Dashboard ထဲက **AI Shop Assistant** ကို စကားပြောပြီးလည်း တိုက်ရိုက်တင်နိုင်ပါတယ်။',
+          '• သို့မဟုတ် Dashboard ထဲက **BurMeal Help** ကို စကားပြောပြီးလည်း တိုက်ရိုက်တင်နိုင်ပါတယ်။',
         ].join('\n')
       : [
           'How to post a **One-Day Special**:',
           '• Open your Shop Dashboard and add a menu item with type **Special / One-Day Special**.',
           '• Set the date, price, photo, description, and any Halal/Vegetarian tags, then publish.',
-          '• You can also chat with the **AI Shop Assistant** inside the Shop Dashboard to post a 48h Daily Special.',
+          '• You can also chat with **BurMeal Help** inside the Shop Dashboard to post a 48h Daily Special.',
         ].join('\n');
     return { reply, suggestions: { dishes: [], shops: [] }, usedFallback: true };
   }

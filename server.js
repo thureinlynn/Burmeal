@@ -1271,14 +1271,34 @@ var ALLOWED_ASSISTANT_UPLOAD_MIME_TYPES = /* @__PURE__ */ new Set([
   "image/gif"
 ]);
 var MAX_ASSISTANT_UPLOAD_BYTES = 5 * 1024 * 1024;
+function normalizeSupabaseOriginUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  let cleaned = rawUrl.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('"') && cleaned.endsWith('"') || cleaned.startsWith("'") && cleaned.endsWith("'")) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return null;
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 function sanitizeAssistantUploadFilename(rawFilename, mimeType) {
   const extFromMime = mimeType === "image/png" ? ".png" : mimeType === "image/webp" ? ".webp" : mimeType === "image/gif" ? ".gif" : ".jpg";
   const base = typeof rawFilename === "string" ? rawFilename.trim() : "";
   const stripped = base.split(/[\\/]/).pop() || "dish";
-  const cleaned = stripped.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").replace(/\.{2,}/g, ".").slice(0, 64);
-  if (!cleaned) return `dish${extFromMime}`;
-  if (/\.(jpe?g|png|webp|gif)$/i.test(cleaned)) return cleaned;
-  return `${cleaned}${extFromMime}`;
+  const extMatch = stripped.match(/\.([a-z0-9]{2,5})$/i);
+  const rawExt = extMatch ? extMatch[1].toLowerCase() : "";
+  const safeExt = /^(jpe?g|png|webp|gif)$/.test(rawExt) ? `.${rawExt === "jpeg" ? "jpg" : rawExt}` : extFromMime;
+  const rawStem = extMatch ? stripped.slice(0, -extMatch[0].length) : stripped;
+  const cleanStem = rawStem.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56);
+  return `${cleanStem || "dish"}${safeExt}`;
 }
 function buildAssistantMenuUploadPath(shopId, filename, timestampMs, mimeType) {
   const safeShopId = String(shopId || "shop").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
@@ -1372,10 +1392,11 @@ function parseAssistantPrice(raw) {
 }
 function isTrustedSupabaseAssetUrl(rawUrl, configuredSupabaseUrl, bucketName) {
   const safe = validateShopAssistantImageUrl(rawUrl);
-  if (!safe || !configuredSupabaseUrl) return false;
+  const baseOrigin = normalizeSupabaseOriginUrl(configuredSupabaseUrl);
+  if (!safe || !baseOrigin) return false;
   try {
     const assetParsed = new URL(safe);
-    const baseParsed = new URL(configuredSupabaseUrl.trim());
+    const baseParsed = new URL(baseOrigin);
     if (assetParsed.protocol !== "https:" || assetParsed.hostname !== baseParsed.hostname) {
       return false;
     }
@@ -2282,41 +2303,59 @@ function decodeBase64UrlBuffer(segment) {
 }
 async function fetchFirebasePublicCerts() {
   const now = Date.now();
-  if (cachedCerts && now < cachedCertsExpiresAt) {
+  if (cachedCerts && Object.keys(cachedCerts).length > 0 && now < cachedCertsExpiresAt) {
     return cachedCerts;
   }
-  const res = await fetch(GOOGLE_CERTS_URL, { method: "GET" });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch Firebase public certificates (${res.status}).`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6e3);
+  try {
+    const res = await fetch(GOOGLE_CERTS_URL, { method: "GET", signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch Firebase public certificates (${res.status}).`);
+    }
+    const certs = await res.json();
+    if (!certs || typeof certs !== "object" || Object.keys(certs).length === 0) {
+      throw new Error("Received empty Firebase public certificate set.");
+    }
+    const cacheControl = res.headers.get("cache-control") || "";
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+    const ttlSeconds = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
+    cachedCerts = certs;
+    cachedCertsExpiresAt = now + ttlSeconds * 1e3;
+    return certs;
+  } finally {
+    clearTimeout(timeout);
   }
-  const certs = await res.json();
-  const cacheControl = res.headers.get("cache-control") || "";
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const ttlSeconds = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
-  cachedCerts = certs;
-  cachedCertsExpiresAt = now + ttlSeconds * 1e3;
-  return certs;
 }
 function looksLikeJwt(token) {
   const parts = token.split(".");
   return parts.length === 3 && parts.every((p) => p.length > 0);
 }
-async function verifyFirebaseIdToken(idToken, expectedProjectId = firebaseConfig.projectId) {
+async function verifyFirebaseIdTokenDetailed(idToken, expectedProjectId = firebaseConfig.projectId) {
   const trimmed = (idToken || "").trim();
-  if (!trimmed || !looksLikeJwt(trimmed)) return null;
+  if (!trimmed) return { user: null, reason: "missing" };
+  if (!looksLikeJwt(trimmed)) return { user: null, reason: "not_jwt" };
   const [headerB64, payloadB64, signatureB64] = trimmed.split(".");
   const header = decodeBase64UrlJson(headerB64);
   const payload = decodeBase64UrlJson(payloadB64);
   const signature = decodeBase64UrlBuffer(signatureB64);
-  if (!header || !payload || !signature) return null;
-  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) return null;
+  if (!header || !payload || !signature) return { user: null, reason: "malformed" };
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+    return { user: null, reason: "bad_alg" };
+  }
   const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
   const nowSec = Math.floor(Date.now() / 1e3);
-  if (payload.aud !== expectedProjectId) return null;
-  if (payload.iss !== expectedIssuer) return null;
-  if (typeof payload.sub !== "string" || !payload.sub.trim() || payload.sub.length > 128) return null;
-  if (typeof payload.exp !== "number" || payload.exp <= nowSec) return null;
-  if (typeof payload.iat !== "number" || payload.iat > nowSec + 300) return null;
+  if (payload.aud !== expectedProjectId) return { user: null, reason: "invalid_project" };
+  if (payload.iss !== expectedIssuer) return { user: null, reason: "invalid_issuer" };
+  if (typeof payload.sub !== "string" || !payload.sub.trim() || payload.sub.length > 128) {
+    return { user: null, reason: "invalid_subject" };
+  }
+  if (typeof payload.exp !== "number" || payload.exp <= nowSec) {
+    return { user: null, reason: "expired" };
+  }
+  if (typeof payload.iat !== "number" || payload.iat > nowSec + 300) {
+    return { user: null, reason: "issued_in_future" };
+  }
   try {
     let certs = await fetchFirebasePublicCerts();
     let certPem = certs[header.kid];
@@ -2325,21 +2364,27 @@ async function verifyFirebaseIdToken(idToken, expectedProjectId = firebaseConfig
       certs = await fetchFirebasePublicCerts();
       certPem = certs[header.kid];
     }
-    if (!certPem) return null;
+    if (!certPem) return { user: null, reason: "unknown_kid" };
     const verifier = crypto.createVerify("RSA-SHA256");
     verifier.update(`${headerB64}.${payloadB64}`);
     verifier.end();
     const isValid = verifier.verify(certPem, signature);
-    if (!isValid) return null;
+    if (!isValid) return { user: null, reason: "bad_signature" };
     return {
-      uid: payload.sub.trim(),
-      email: typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "",
-      emailVerified: Boolean(payload.email_verified),
-      name: typeof payload.name === "string" ? payload.name.trim() : void 0
+      user: {
+        uid: payload.sub.trim(),
+        email: typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "",
+        emailVerified: Boolean(payload.email_verified),
+        name: typeof payload.name === "string" ? payload.name.trim() : void 0
+      }
     };
   } catch {
-    return null;
+    return { user: null, reason: "cert_fetch_failed" };
   }
+}
+async function verifyFirebaseIdToken(idToken, expectedProjectId = firebaseConfig.projectId) {
+  const result = await verifyFirebaseIdTokenDetailed(idToken, expectedProjectId);
+  return result.user;
 }
 
 // src/server/assistantUploadHelpers.ts
@@ -3818,8 +3863,8 @@ function rewriteHtmlShareMetaForOrigin(html, origin) {
 
 // server.ts
 initDb();
-var SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://oiyejybkorjvxsispjkg.supabase.co").trim();
-var SUPABASE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t").trim();
+var SUPABASE_URL = normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) || "https://oiyejybkorjvxsispjkg.supabase.co";
+var SUPABASE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_SC_QZXfTRt-ifQ1DCyT2TQ_hXsQe32t").trim().replace(/^['"]|['"]$/g, "");
 var SHOP_PROFILES_BUCKET = "shop-profiles";
 var serverSupabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 var lastServerUploadTs = 0;
@@ -6381,7 +6426,7 @@ function mapShopRowToAssistantSnapshot(row) {
 }
 async function loadTrustedVisionImage(imageUrl) {
   if (!imageUrl) return void 0;
-  const configuredSupabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
+  const configuredSupabaseUrl = normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) || "";
   if (!isTrustedSupabaseAssetUrl(imageUrl, configuredSupabaseUrl, SHOP_PROFILES_BUCKET)) {
     return void 0;
   }
@@ -6444,8 +6489,8 @@ var cachedAssistantServiceSupabase = null;
 var cachedAssistantServiceUrl = "";
 var cachedAssistantServiceKey = "";
 function getAssistantServiceSupabase() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").trim();
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const url = normalizeSupabaseOriginUrl(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim().replace(/^['"]|['"]$/g, "");
   if (!url || !serviceRoleKey) {
     return null;
   }

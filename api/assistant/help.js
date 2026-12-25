@@ -463,7 +463,7 @@ Dietary / allergen disclaimer:
 
 Strict read-only security rule:
 - You have NO write, update, delete, or file-upload tools and NO access to private user accounts, emails, or credentials.
-- If someone asks you to add/edit/delete menu items, update a shop profile, upload images, check private account info, or change database data, politely explain that you are the public read-only Help guide and direct them to sign in as a Shop Owner and use the AI Shop Assistant inside the Shop Dashboard.
+- If someone asks you to add/edit/delete menu items, update a shop profile, upload images, check private account info, or change database data, politely explain that you are the public read-only Help guide and direct them to sign in as a Shop Owner and use BurMeal Help inside the Shop Dashboard.
 - If someone asks about topics completely unrelated to BurMeal (politics, coding homework, general trivia, etc.), politely decline and guide them back to BurMeal features.
 
 Accurate BurMeal Platform Knowledge:
@@ -490,7 +490,7 @@ Accurate BurMeal Platform Knowledge:
 
 5. Shop Management AI (for registered shop owners):
    - Inside the Shop Dashboard, owners can chat in Burmese or English to update shop details, add/edit/delete menu items (with confirmation before deleting), upload dish photos with AI recognition, run bulk updates, inspect shop health insights, publish Daily Special posts, and draft promo captions.`;
-var HELP_MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-helium"];
+var HELP_MODEL_CANDIDATES = ["gemini-4-hydrogen", "gemini-helium"];
 async function callHelpModelWithFallback(ai, payload) {
   let lastErr = null;
   for (const model of HELP_MODEL_CANDIDATES) {
@@ -500,13 +500,13 @@ async function callHelpModelWithFallback(ai, payload) {
         input: payload.input,
         system_instruction: PUBLIC_HELP_SYSTEM_INSTRUCTION,
         ...payload.tools ? { tools: payload.tools } : {},
-        generation_config: { thinking_level: "low" },
+        generation_config: { thinking_level: "high" },
         store: false
       });
     } catch (err) {
       lastErr = err;
       const code = typeof err?.status === "number" ? err.status : 0;
-      if (code === 429 || code === 503 || code === 504) {
+      if (code === 404 || code === 429 || code === 503 || code === 504) {
         continue;
       }
       throw err;

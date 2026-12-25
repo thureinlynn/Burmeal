@@ -60,6 +60,195 @@ export const SHOP_ASSISTANT_QUICK_PROMPTS = [
   },
 ] as const;
 
+export type ShopGuideTabId = 'menu' | 'shop' | 'promo' | 'tips';
+
+export interface ShopGuidePromptItem {
+  id: string;
+  labelEn: string;
+  labelMy: string;
+  hintEn: string;
+  hintMy: string;
+  promptEn: string;
+  promptMy: string;
+  requiresPhoto?: boolean;
+}
+
+export interface ShopGuideCategory {
+  id: Exclude<ShopGuideTabId, 'tips'>;
+  labelEn: string;
+  labelMy: string;
+  items: ShopGuidePromptItem[];
+}
+
+export const SHOP_ASSISTANT_QUICK_STEPS = [
+  {
+    num: '01',
+    titleEn: 'Attach a photo (< 5 MB)',
+    titleMy: 'ဟင်းဓာတ်ပုံ (< 5 MB) ပူးတွဲတင်ပါ',
+    descEn: 'Tap the photo button below (JPEG, PNG, WebP, GIF under 5 MB; phone photos auto-compress).',
+    descMy: 'အောက်က ပုံခလုတ်ကို နှိပ်ပါ (5 MB အောက် JPEG/PNG/WebP/GIF — ဖုန်းဓာတ်ပုံများ အလိုအလျောက် ချုံ့ပေးပါသည်)။',
+  },
+  {
+    num: '02',
+    titleEn: 'Chat naturally — BurMeal Help checks details',
+    titleMy: 'ပုံမှန်စကားလို ရိုက်ထည့်ပါ — လိုအပ်တာ ပြန်မေးပေးမည်',
+    descEn: 'Share dish or shop changes in EN or MY; if price, menu type, photo, or hours are missing, the bot asks clearly.',
+    descMy: 'ဟင်း သို့မဟုတ် ဆိုင်အချက်အလက် ပြောပါ — ဈေးနှုန်း၊ မီနူးအမျိုးအစား၊ ပုံ သို့မဟုတ် ဖွင့်ချိန် လိုအပ်နေပါက ပြန်မေးပေးပါသည်။',
+  },
+  {
+    num: '03',
+    titleEn: 'Review & publish safely',
+    titleMy: 'စစ်ဆေးပြီး စိတ်ချစွာတင်ပါ',
+    descEn: 'Complete items and shop updates save directly; deletes always require button confirmation.',
+    descMy: 'အချက်အလက်ပြည့်စုံမှ တိုက်ရိုက်သိမ်းပေးပြီး ဖျက်မည့်အရာတိုင်း အတည်ပြုချက် အရင်တောင်းပါသည်။',
+  },
+] as const;
+
+export const SHOP_ASSISTANT_GUIDE_CATEGORIES: readonly ShopGuideCategory[] = [
+  {
+    id: 'menu',
+    labelEn: 'Menu',
+    labelMy: 'မီနူး',
+    items: [
+      {
+        id: 'add_en',
+        labelEn: 'Add a new dish',
+        labelMy: 'မီနူးအသစ် ထည့်မယ်',
+        hintEn: 'Set price, menu type, Halal/Veg & schedule',
+        hintMy: 'ဈေးနှုန်း၊ အမျိုးအစား၊ ဟာလာလ်/သက်သတ်လွတ်နဲ့ ရက်သတ်မှတ်',
+        promptEn: 'Add Mohinga for 150 as a weekly menu item, halal, available Sat and Sun.',
+        promptMy: 'မုန့်ဟင်းခါးကို ၁၅၀ နဲ့ အပတ်စဉ်မီနူးထဲ ထည့်ပေးပါ။ ဟာလာလ်ဖြစ်ပြီး စနေ၊ တနင်္ဂနွေ ရမယ်။',
+      },
+      {
+        id: 'edit_item',
+        labelEn: 'Update price or description',
+        labelMy: 'ဈေးနှုန်းနဲ့ အသေးစိတ် ပြင်မယ်',
+        hintEn: 'Change any single dish in seconds',
+        hintMy: 'ရှိပြီးသား ဟင်းတစ်မျိုးကို ချက်ချင်းပြင်ဆင်',
+        promptEn: 'List my current menu items so I can pick one to update price or description.',
+        promptMy: 'လက်ရှိ မီနူးစာရင်းကို ပြပေးပါ၊ ဈေးနှုန်း သို့မဟုတ် အသေးစိတ် ပြင်ချင်လို့ပါ။',
+      },
+      {
+        id: 'bulk_update',
+        labelEn: 'Bulk price or stock update',
+        labelMy: 'အများအပြား တစ်ပြိုင်တည်း ပြင်မယ်',
+        hintEn: 'Adjust up to 25 items by % or fixed amount',
+        hintMy: 'တစ်ခါတည်း မီနူး ၂၅ ခုအထိ % သို့မဟုတ် ဈေးပြင်',
+        promptEn: 'Show my weekly and grocery items and suggest any low-stock or pricing updates.',
+        promptMy: 'ငါ့ဆိုင်ရဲ့ အပတ်စဉ်မီနူးနဲ့ ကုန်ခြောက်ပစ္စည်းတွေကို စစ်ပြီး ပြင်သင့်တာ အကြံပြုပေးပါ။',
+      },
+      {
+        id: 'safe_delete',
+        labelEn: 'Remove a menu item',
+        labelMy: 'မီနူးတစ်မျိုး ဖျက်မယ်',
+        hintEn: 'Always asks your confirmation before deleting',
+        hintMy: 'မဖျက်ခင် အတည်ပြုခလုတ် အမြဲပြပေးပါသည်',
+        promptEn: 'I want to remove an item from my menu — show my items and ask me before deleting.',
+        promptMy: 'မီနူးထဲက ပစ္စည်းတစ်ခု ဖျက်ချင်ပါတယ် — အရင်စာရင်းပြပြီး အတည်ပြုချက်တောင်းပေးပါ။',
+      },
+    ],
+  },
+  {
+    id: 'shop',
+    labelEn: 'Shop',
+    labelMy: 'ဆိုင်',
+    items: [
+      {
+        id: 'insights_en',
+        labelEn: 'Shop health audit',
+        labelMy: 'ဆိုင်အခြေအနေ စစ်ဆေးမယ်',
+        hintEn: 'Completeness score, missing fields & menu mix',
+        hintMy: 'ပရိုဖိုင် ပြည့်စုံမှု၊ လိုအပ်ချက်နဲ့ မီနူးအခြေအနေ',
+        promptEn: 'Check my shop health, menu breakdown, and anything missing from my profile.',
+        promptMy: 'ငါ့ဆိုင်ရဲ့ ပရိုဖိုင် ပြည့်စုံမှုနဲ့ မီနူးအခြေအနေကို စစ်ဆေးပြီး အကြံပြုပေးပါ။',
+      },
+      {
+        id: 'hours_my',
+        labelEn: 'Update opening hours & status',
+        labelMy: 'ဆိုင်ဖွင့်ချိန်နဲ့ အဖွင့်/အပိတ် ပြောင်းမယ်',
+        hintEn: 'Switch open/closed and edit daily schedule',
+        hintMy: 'ဆိုင်ဖွင့်/ပိတ် အခြေအနေနဲ့ ဖွင့်ချိန်ချိန်း',
+        promptEn: 'Update my opening hours to 9:00 AM – 8:00 PM and mark my shop as open.',
+        promptMy: 'ဆိုင်ဖွင့်ချိန်ကို မနက် ၉ နာရီမှ ည ၈ နာရီအထိ ပြောင်းပြီး ဆိုင်ဖွင့်ထားကြောင်း သတ်မှတ်ပေးပါ။',
+      },
+      {
+        id: 'contacts_bio',
+        labelEn: 'Polish bio & contact links',
+        labelMy: 'ဆိုင်အကြောင်းနဲ့ ဆက်သွယ်ရန် ပြင်မယ်',
+        hintEn: 'Add WhatsApp, Viber, LINE, Facebook, or story',
+        hintMy: 'WhatsApp, Viber, LINE, Facebook နဲ့ မိတ်ဆက်စာ',
+        promptEn: 'Suggest a warmer shop bio based on my cuisine and list any missing contact channels.',
+        promptMy: 'ငါ့ဆိုင်ဟင်းလျာတွေနဲ့ လိုက်ဖက်မယ့် ဆိုင်မိတ်ဆက်စာအသစ် ရေးပေးပြီး လိုအပ်တဲ့ ဆက်သွယ်ရန်တွေ ပြောပြပါ။',
+      },
+    ],
+  },
+  {
+    id: 'promo',
+    labelEn: 'Promo',
+    labelMy: 'ကြော်ငြာ',
+    items: [
+      {
+        id: 'promo_en',
+        labelEn: 'Draft Facebook / Viber caption',
+        labelMy: 'Facebook / Viber ကြော်ငြာစာ ရေးမယ်',
+        hintEn: 'Copy-ready bilingual post with real prices',
+        hintMy: 'တကယ့်ဈေးနှုန်းတွေပါတဲ့ မြန်မာ/အင်္ဂလိပ် ကော်ပီစာ',
+        promptEn: 'Write a catchy Facebook and Viber promo caption in Burmese and English using my top menu items.',
+        promptMy: 'ငါ့ဆိုင်မီနူးတွေနဲ့ Facebook / Viber မှာ တင်လို့ရမယ့် ကြော်ငြာစာတိုလေး ရေးပေးပါ။',
+      },
+      {
+        id: 'daily_special',
+        labelEn: 'Publish a Daily Special (48h)',
+        labelMy: 'Daily Special ပို့စ်တင်မယ် (၄၈ နာရီ)',
+        hintEn: 'Featured announcement on the BurMeal home feed',
+        hintMy: 'BurMeal ပင်မစာမျက်နှာမှာ ၄၈ နာရီ ပြသမည်',
+        promptEn: 'Draft a 48-hour Daily Special announcement using one of my best dishes and ask before posting.',
+        promptMy: 'ငါ့ဆိုင်ရဲ့ လူကြိုက်များတဲ့ ဟင်းတစ်မျိုးနဲ့ ၄၈ နာရီ Daily Special ပို့စ်မူကြမ်း ရေးပေးပါ။',
+      },
+      {
+        id: 'weekend_push',
+        labelEn: 'Weekend highlight ideas',
+        labelMy: 'စနေ/တနင်္ဂနွေ အရောင်းမြှင့် အကြံ',
+        hintEn: 'Pick best dishes & bundle ideas for busy days',
+        hintMy: 'အရောင်းသွက်မည့် ဟင်းလျာနဲ့ စုပေါင်းမီနူး အကြံ',
+        promptEn: 'Suggest 3 weekend bundle or special ideas based on my current menu and prices.',
+        promptMy: 'လက်ရှိ မီနူးနဲ့ ဈေးနှုန်းတွေပေါ်မူတည်ပြီး စနေ/တနင်္ဂနွေ အထူးအတွဲအစပ် ၃ မျိုး အကြံပေးပါ။',
+      },
+    ],
+  },
+] as const;
+
+export const SHOP_ASSISTANT_POWER_TIPS = [
+  {
+    id: 'tip_photo',
+    titleEn: 'Photo-first menu creation (< 5 MB)',
+    titleMy: 'ဓာတ်ပုံပို့ပြီး မီနူးအမြန်ထည့်ပါ (< 5 MB)',
+    bodyEn: 'Attach a dish photo under 5 MB (JPEG, PNG, WebP, or GIF). BurMeal Help inspects it, suggests title & description, and asks for any missing price, dietary tags, or schedule before saving.',
+    bodyMy: '5 MB အောက် ဟင်းပွဲဓာတ်ပုံ (JPEG, PNG, WebP, GIF) ပို့ပါ။ BurMeal Help က ဟင်းအမည်နဲ့ အသေးစိတ်ကို အကြံပြုပြီး လိုအပ်တဲ့ ဈေးနှုန်း၊ ဟာလာလ်/သက်သတ်လွတ်နဲ့ ရက်စွဲများ မေးမြန်းပြီးမှ သိမ်းပေးပါသည်။',
+  },
+  {
+    id: 'tip_numerals',
+    titleEn: 'Type Burmese numerals freely',
+    titleMy: 'မြန်မာဂဏန်းများ တိုက်ရိုက်သုံးနိုင်',
+    bodyEn: 'Both 150 and ၁၅၀ work for prices, discounts, and bulk updates (e.g. "မုန့်ဟင်းခါး ၁,၅၀၀").',
+    bodyMy: 'ဈေးနှုန်းနဲ့ လျှော့ဈေးတွေမှာ 150 ဖြစ်စေ ၁၅၀ ဖြစ်စေ ရိုက်ထည့်နိုင်ပါသည် (ဥပမာ "မုန့်ဟင်းခါး ၁,၅၀၀")။',
+  },
+  {
+    id: 'tip_batch',
+    titleEn: 'Edit many items in one message',
+    titleMy: 'စာတစ်ကြောင်းတည်းနဲ့ အများကြီးပြင်ပါ',
+    bodyEn: 'Try "Increase all weekly menu prices by 10%" or "Mark Tea Leaf Salad as low stock".',
+    bodyMy: 'ဥပမာ "အပတ်စဉ်မီနူးအားလုံးကို ၁၀% တင်ပေးပါ" သို့မဟုတ် "လက်ဖက်သုပ်ကို လက်ကျန်နည်းအဖြစ် ပြောင်းပေးပါ"။',
+  },
+  {
+    id: 'tip_confirm',
+    titleEn: 'Zero accidental deletions',
+    titleMy: 'မတော်တဆ ပျက်သွားခြင်း မရှိပါ',
+    bodyEn: 'Deleting a dish never happens automatically — you always get a preview card with Confirm Delete and Cancel buttons.',
+    bodyMy: 'ဟင်းလျာဖျက်ဖို့ ပြောတဲ့အခါ အလိုအလျောက် မဖျက်ပါ။ အတည်ပြုရန် ကတ်ပြားမှာ "ဖျက်မည်" ကို နှိပ်မှသာ ဖျက်ပေးပါသည်။',
+  },
+] as const;
+
 export type AssistantActionType =
   | 'SHOP_UPDATED'
   | 'ITEM_ADDED'

@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  HelpCircle,
   ImagePlus,
   Layers,
   Loader2,
@@ -22,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { auth } from '../firebase';
 import { AnimatedBotButton } from './AnimatedBotButton';
+import { ShopAssistantGuidePanel } from './AssistantGuidePanels';
 import { formatPrice } from '../utils/filter';
 import { compressImageFileForUpload } from '../utils/imageUploadCompression';
 import {
@@ -29,7 +31,6 @@ import {
   AssistantActionCard,
   AssistantHistoryMessage,
   MAX_ASSISTANT_UPLOAD_BYTES,
-  SHOP_ASSISTANT_QUICK_PROMPTS,
   formatShopChangeFieldLabel,
   selectAssistantBearerToken,
 } from '../utils/shopAssistantHelpers';
@@ -165,6 +166,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
   const isBurmese = lang === 'my';
 
   const [isOpen, setIsOpen] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -217,6 +219,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
   useEffect(() => {
     // Reset conversation when switching active shop profile
     setMessages([]);
+    setShowGuide(false);
     setAttachedImage(null);
     setUploadError('');
     setInputText('');
@@ -259,8 +262,8 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     if (!firstToken) {
       const missingAuthErr = new Error(
         isBurmese
-          ? 'သင့်အကောင့်ဝင်ချိန် သက်တမ်းကုန်သွားပါသည်။ AI ဆိုင်အကူအညီ သုံးရန် ပြန်လည်ဝင်ရောက်ပေးပါ။'
-          : 'Your sign-in session needs a refresh. Please sign out and sign in again to use the AI Shop Assistant.'
+          ? 'သင့်အကောင့်ဝင်ချိန် သက်တမ်းကုန်သွားပါသည်။ BurMeal Help သုံးရန် ပြန်လည်ဝင်ရောက်ပေးပါ။'
+          : 'Your sign-in session needs a refresh. Please sign out and sign in again to use BurMeal Help.'
       ) as Error & { needsReauth?: boolean };
       missingAuthErr.needsReauth = true;
       throw missingAuthErr;
@@ -410,6 +413,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
     };
 
     const historyPayload = buildHistoryPayload(messages);
+    setShowGuide(false);
     setMessages((prev) => [...prev, userMsg]);
     if (overrideText === undefined) setInputText('');
     if (overrideImage === undefined) setAttachedImage(null);
@@ -433,18 +437,18 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
           res.status === 404 || res.status === 405
             ? isBurmese
               ? `AI Assistant API လမ်းကြောင်းကို ရှာမတွေ့ပါ (HTTP ${res.status})။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။`
-              : `Shop AI Assistant endpoint returned HTTP ${res.status}. Please redeploy or try again shortly.`
+              : `BurMeal Help endpoint returned HTTP ${res.status}. Please redeploy or try again shortly.`
             : res.status === 502 || res.status === 503 || res.status === 504
             ? isBurmese
-              ? `AI အကူအညီစနစ် ယာယီမအားလပ်ပါ (HTTP ${res.status})။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။`
-              : `Shop AI Assistant is temporarily unavailable (HTTP ${res.status}). Please try again shortly.`
+              ? `BurMeal Help ယာယီမအားလပ်ပါ (HTTP ${res.status})။ ခဏအကြာ ထပ်စမ်းကြည့်ပါ။`
+              : `BurMeal Help is temporarily unavailable (HTTP ${res.status}). Please try again shortly.`
             : '';
         const err = new Error(
           data?.error ||
             statusHint ||
             (isBurmese
-              ? 'AI အကူအညီစနစ်မှ ပြန်ဖြေ၍မရပါ။'
-              : 'The AI Shop Assistant could not complete that request.')
+              ? 'BurMeal Help မှ ပြန်ဖြေ၍မရပါ။'
+              : 'BurMeal Help could not complete that request.')
         ) as Error & { needsReauth?: boolean };
         if (res.status === 401 || (typeof data?.code === 'string' && REAUTH_ERROR_CODES.has(data.code))) {
           err.needsReauth = true;
@@ -1035,7 +1039,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
         <AnimatedBotButton
           variant="shop"
           testId="open-shop-assistant-btn"
-          ariaLabel={isBurmese ? 'AI ဆိုင်အကူအညီ ဖွင့်မည်' : 'Open AI Shop Assistant'}
+          ariaLabel={isBurmese ? 'BurMeal Help ဖွင့်မည်' : 'Open BurMeal Help'}
           onClick={() => {
             setIsOpen(true);
             setTimeout(() => textareaRef.current?.focus(), 120);
@@ -1048,7 +1052,7 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
         <div
           role="dialog"
           aria-modal="false"
-          aria-label={isBurmese ? 'AI ဆိုင်စီမံခန့်ခွဲရေး အကူအညီ' : 'AI Shop Assistant'}
+          aria-label={isBurmese ? 'BurMeal Help ဆိုင်စီမံအကူ' : 'BurMeal Help'}
           data-testid="shop-assistant-drawer"
           className="fixed bottom-0 right-0 md:bottom-6 md:right-6 z-50 w-full md:w-[410px] h-[82vh] md:h-[620px] max-h-[calc(100dvh-1rem)] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-t-3xl md:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
         >
@@ -1058,40 +1062,57 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
               <div className="w-10 h-10 rounded-2xl bg-white border border-white/80 shadow-sm flex items-center justify-center shrink-0 overflow-hidden p-0.5">
                 <img
                   src="/assets/aistudio/Gemini_Generated_Image_64bd73a263bd4941_21beaae4.png"
-                  alt="BurMeal AI Bot"
+                  alt="BurMeal Help"
                   className="w-full h-full object-contain"
                 />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-bold leading-tight truncate">
-                  {isBurmese ? 'AI ဆိုင်အကူအညီ' : 'AI Shop Assistant'}
+                  BurMeal Help
                 </div>
                 <div className="text-[11px] text-rose-100 truncate">
-                  {shop.name} · EN / မြန်မာ
+                  {shop.name} · {isBurmese ? 'ဆိုင်အကူ' : 'Shop Copilot'} · EN / မြန်မာ
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {messages.length > 0 && (
-                <button
-                  type="button"
-                  title={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
-                  onClick={() => {
-                    setMessages([]);
-                    setAttachedImage(null);
-                    setUploadError('');
-                  }}
-                  className="p-1.5 rounded-xl hover:bg-white/20 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="toggle-shop-guide-btn"
+                    aria-label={isBurmese ? 'လမ်းညွှန်နှင့် အကြံပြုချက်များ' : 'Tips & guide'}
+                    aria-pressed={showGuide}
+                    title={isBurmese ? 'လမ်းညွှန်နှင့် အကြံပြုချက်များ' : 'Tips & guide'}
+                    onClick={() => setShowGuide((prev) => !prev)}
+                    className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                      showGuide ? 'bg-white/25 text-white' : 'hover:bg-white/20 text-white'
+                    }`}
+                  >
+                    <HelpCircle className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
+                    title={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
+                    onClick={() => {
+                      setMessages([]);
+                      setShowGuide(false);
+                      setAttachedImage(null);
+                      setUploadError('');
+                    }}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl hover:bg-white/20 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                </>
               )}
               <button
                 type="button"
                 data-testid="close-shop-assistant-btn"
                 aria-label={isBurmese ? 'ပိတ်မည်' : 'Close assistant'}
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-white/20 transition-colors cursor-pointer"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl hover:bg-white/20 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1100,45 +1121,21 @@ export const ShopAssistantDrawer: React.FC<ShopAssistantDrawerProps> = ({
 
           {/* Message List */}
           <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3 bg-stone-50 dark:bg-stone-950/50">
-            {messages.length === 0 ? (
-              <div className="space-y-4 py-2">
-                <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-4 space-y-1.5">
-                  <div className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                    {isBurmese
-                      ? `မင်္ဂလာပါ ${shop.name}!`
-                      : `Hi ${shop.name}!`}
-                  </div>
-                  <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">
-                    {isBurmese
-                      ? 'မြန်မာလိုဖြစ်စေ၊ အင်္ဂလိပ်လိုဖြစ်စေ ဆိုင်ဖွင့်ချိန်၊ ဆိုင်အချက်အလက်နဲ့ မီနူးအသစ်ထည့်ခြင်း/ပြင်ခြင်း/ဖျက်ခြင်းများကို ပြောပြီး စီမံနိုင်ပါတယ်။ ဓာတ်ပုံပါ ပူးတွဲပို့နိုင်ပါတယ်။'
-                      : 'Manage your shop profile and menu items naturally in English or Burmese. You can also attach a dish photo to upload it directly to your menu.'}
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 px-1">
-                    {isBurmese ? 'ဥပမာ စာသားများ' : 'Quick examples'}
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    {SHOP_ASSISTANT_QUICK_PROMPTS.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-testid={`assistant-quick-${item.id}`}
-                        onClick={() => sendMessage(item.prompt)}
-                        className="text-left px-3.5 py-2.5 rounded-2xl bg-white dark:bg-stone-900 hover:bg-[#7A1A21]/5 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/40 dark:hover:border-rose-700 transition-colors cursor-pointer"
-                      >
-                        <div className="text-xs font-semibold text-stone-800 dark:text-stone-100">
-                          {item.label}
-                        </div>
-                        <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                          {item.prompt}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            {messages.length === 0 || showGuide ? (
+              <ShopAssistantGuidePanel
+                shopName={shop.name}
+                isOpen={Boolean(shop.isOpen)}
+                lang={isBurmese ? 'my' : 'en'}
+                onSelectPrompt={(prompt) => {
+                  setShowGuide(false);
+                  void sendMessage(prompt);
+                }}
+                onAttachPhoto={() => {
+                  setShowGuide(false);
+                  fileInputRef.current?.click();
+                }}
+                onCloseGuide={messages.length > 0 ? () => setShowGuide(false) : undefined}
+              />
             ) : (
               messages.map((msg) => {
                 const isUser = msg.role === 'user';

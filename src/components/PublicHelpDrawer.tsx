@@ -3,6 +3,7 @@ import {
   ChevronRight,
   ExternalLink,
   Heart,
+  HelpCircle,
   Loader2,
   MapPin,
   MessageCircle,
@@ -15,11 +16,11 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { AnimatedBotButton } from './AnimatedBotButton';
+import { PublicHelpGuidePanel } from './AssistantGuidePanels';
 import { buildContactLinks, formatPrice } from '../utils/filter';
 import { getShopServiceBadgeLabel, normalizeShopServiceBadges } from '../utils/shopServiceBadges';
 import {
   PUBLIC_HELP_MAX_MESSAGE_LEN,
-  PUBLIC_HELP_STARTER_CHIPS,
   PublicDishSuggestion,
   PublicHelpHistoryMessage,
   PublicHelpSuggestions,
@@ -174,6 +175,7 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
   const isBurmese = lang === 'my';
 
   const [isOpen, setIsOpen] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [messages, setMessages] = useState<HelpChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -219,6 +221,7 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
       text,
     };
 
+    setShowGuide(false);
     setMessages((prev) => [...prev, userMsg]);
     if (overrideText === undefined) setInputText('');
     setIsSending(true);
@@ -392,21 +395,42 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {messages.length > 0 && (
-                <button
-                  type="button"
-                  title={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
-                  onClick={() => setMessages([])}
-                  className="p-1.5 rounded-xl text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="toggle-public-guide-btn"
+                    aria-label={isBurmese ? 'လမ်းညွှန်နှင့် အကြံပြုချက်များ' : 'Tips & guide'}
+                    aria-pressed={showGuide}
+                    title={isBurmese ? 'လမ်းညွှန်နှင့် အကြံပြုချက်များ' : 'Tips & guide'}
+                    onClick={() => setShowGuide((prev) => !prev)}
+                    className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                      showGuide
+                        ? 'bg-[#7A1A21]/10 text-[#7A1A21] dark:bg-rose-950/60 dark:text-rose-300'
+                        : 'text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <HelpCircle className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
+                    title={isBurmese ? 'စကားပြောခန်းအသစ်' : 'Clear chat'}
+                    onClick={() => {
+                      setMessages([]);
+                      setShowGuide(false);
+                    }}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                </>
               )}
               <button
                 type="button"
                 data-testid="close-public-help-btn"
                 aria-label={isBurmese ? 'ပိတ်မည်' : 'Close BurMeal Help'}
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-xl text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -415,38 +439,17 @@ export const PublicHelpDrawer: React.FC<PublicHelpDrawerProps> = ({
 
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3 bg-stone-50 dark:bg-stone-950/50">
-            {messages.length === 0 ? (
-              <div className="space-y-4 py-1">
-                <div className="rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-4 space-y-1.5">
-                  <div className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                    {isBurmese ? 'မင်္ဂလာပါ! ဘာကူညီပေးရမလဲ?' : 'Welcome to BurMeal Help!'}
-                  </div>
-                  <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">
-                    {isBurmese
-                      ? 'ဟင်းလျာ၊ စျေးနှုန်းသက်သာသော အစားအစာ၊ ဟာလာလ်/သက်သတ်လွတ်နှင့် ပို့ဆောင်ပေးသောဆိုင်များကို ရှာဖွေနိုင်သလို ဆိုင်ဖွင့်နည်းနှင့် မီနူးတင်နည်းများကိုလည်း မေးမြန်းနိုင်ပါတယ်။'
-                      : 'Ask me to find Burmese dishes by craving, budget, Halal/Vegetarian tags, or delivery/pickup — or ask how to open a shop and post menus.'}
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 px-1">
-                    {isBurmese ? 'အမေးများသော မေးခွန်းများ' : 'Quick questions'}
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    {PUBLIC_HELP_STARTER_CHIPS.map((chip) => (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        data-testid={`help-chip-${chip.id}`}
-                        onClick={() => void sendQuestion(chip.text)}
-                        className="text-left px-3.5 py-2.5 rounded-2xl bg-white dark:bg-stone-900 hover:bg-[#7A1A21]/5 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800 hover:border-[#7A1A21]/40 dark:hover:border-rose-700 text-xs font-medium text-stone-800 dark:text-stone-100 transition-colors cursor-pointer"
-                      >
-                        {chip.text}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            {messages.length === 0 || showGuide ? (
+              <PublicHelpGuidePanel
+                lang={isBurmese ? 'my' : 'en'}
+                dishCount={catalogDishes.length}
+                shopCount={catalogShops.length}
+                onSelectPrompt={(prompt) => {
+                  setShowGuide(false);
+                  void sendQuestion(prompt);
+                }}
+                onCloseGuide={messages.length > 0 ? () => setShowGuide(false) : undefined}
+              />
             ) : (
               messages.map((msg) => {
                 const isUser = msg.role === 'user';

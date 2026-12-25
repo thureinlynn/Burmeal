@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  PUBLIC_HELP_GUIDE_CATEGORIES,
   PUBLIC_HELP_MAX_MESSAGE_LEN,
   PUBLIC_HELP_STARTER_CHIPS,
+  PUBLIC_HELP_TIPS,
   buildLocalHelpFallback,
   containsDietaryOrAllergenQuestion,
   createSlidingWindowRateLimiter,
@@ -311,6 +313,31 @@ test('buildLocalHelpFallback answers onboarding, filters real catalog by budget/
   assert.equal(emptyResult.suggestions.dishes.length, 0);
   assert.equal(emptyResult.suggestions.shops.length, 0);
   assert.match(emptyResult.reply, /No matching dishes or shops/i);
+});
+
+test('public help guide categories and tips have unique IDs and complete EN/MY copy', () => {
+  assert.equal(PUBLIC_HELP_GUIDE_CATEGORIES.length, 2);
+  const itemIds = new Set<string>();
+  for (const cat of PUBLIC_HELP_GUIDE_CATEGORIES) {
+    assert.ok(cat.labelEn.trim() && cat.labelMy.trim());
+    assert.ok(cat.items.length >= 4);
+    for (const item of cat.items) {
+      assert.ok(!itemIds.has(item.id), `Duplicate help item ID: ${item.id}`);
+      itemIds.add(item.id);
+      assert.ok(item.labelEn.trim() && item.labelMy.trim());
+      assert.ok(item.hintEn.trim() && item.hintMy.trim());
+      assert.ok(item.promptEn.trim() && item.promptMy.trim());
+    }
+  }
+
+  assert.ok(PUBLIC_HELP_TIPS.length >= 3);
+  const tipIds = new Set<string>();
+  for (const tip of PUBLIC_HELP_TIPS) {
+    assert.ok(!tipIds.has(tip.id), `Duplicate help tip ID: ${tip.id}`);
+    tipIds.add(tip.id);
+    assert.ok(tip.titleEn.trim() && tip.titleMy.trim());
+    assert.ok(tip.bodyEn.trim() && tip.bodyMy.trim());
+  }
 });
 
 

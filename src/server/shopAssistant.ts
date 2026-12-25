@@ -12,6 +12,14 @@ import {
   sanitizeShopUpdateArgs,
   validateShopAssistantImageUrl,
 } from '../utils/shopAssistantHelpers';
+import {
+  ASSISTANT_UPLOAD_FORMATS_LABEL,
+  ASSISTANT_UPLOAD_MAX_MB_LABEL,
+  BURMEAL_ASSISTANT_NAME,
+  evaluateAddMenuItemCompleteness,
+  evaluateShopUpdateCompleteness,
+  retrieveBurMealShopRagContext,
+} from '../utils/shopAssistantKnowledge';
 
 export interface AssistantShopSnapshot {
   id: string;
@@ -177,7 +185,7 @@ const SHOP_ASSISTANT_TOOLS = [
     type: 'function' as const,
     name: 'addMenuItem',
     description:
-      'Create a new dish or grocery item inside the authenticated shop. If the user attached an image in this chat turn, its uploaded Supabase public URL is already provided in the context and will be saved to the item image field automatically.',
+      'Create a new dish or grocery item inside the authenticated shop ONLY when all required info is complete: title, price, explicit menuType (PERMANENT/WEEKLY/SPECIAL/GROCERY), category, description, availableDays (if WEEKLY), specialDate (if SPECIAL), unitLabel (if GROCERY), explicit dietary confirmation (dietaryConfirmed), and a dish photo (< 5 MB) unless allowNoImage=true was explicitly confirmed by the owner. If anything is missing, ask the owner follow-up questions instead of guessing.',
     parameters: {
       type: 'object',
       properties: {
@@ -186,28 +194,40 @@ const SHOP_ASSISTANT_TOOLS = [
           type: 'string',
           description: `Best matching category from: ${FOOD_CATEGORIES.join(', ')}`,
         },
-        description: { type: 'string', description: 'Short appetizing description of the item.' },
-        price: { type: 'number', description: 'Numeric price (non-negative). Supports Burmese numerals converted to numbers.' },
+        description: { type: 'string', description: 'Short appetizing description (ingredients, flavor, or portion).' },
+        price: { type: 'number', description: 'Numeric price (> 0 unless explicitly free). Supports Burmese numerals converted to numbers.' },
         menuType: {
           type: 'string',
-          description: 'One of REGULAR (permanent/regular menu), WEEKLY (48h weekly menu), DAILY (daily special), SPECIAL (one-day special), or GROCERY.',
+          description: 'Explicit menu type chosen by owner: REGULAR (or PERMANENT), WEEKLY (48h weekly menu), SPECIAL (one-day special), or GROCERY.',
         },
         availableDays: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Days available such as ["Mon","Wed","Sat","Sun"].',
+          description: 'Days available such as ["Mon","Wed","Sat","Sun"]. Required for WEEKLY items.',
         },
         isHalal: { type: 'boolean', description: 'Whether the item is Halal.' },
         isVegetarian: { type: 'boolean', description: 'Whether the item is Vegetarian.' },
-        image: { type: 'string', description: 'Public image URL (use attached Supabase URL when present).' },
-        unitLabel: { type: 'string', description: 'Optional unit/portion label, e.g. "500g pack" or "1 bowl".' },
+        dietaryConfirmed: {
+          type: 'boolean',
+          description: 'Set true ONLY after the owner has confirmed whether this item is Halal and/or Vegetarian.',
+        },
+        image: { type: 'string', description: 'Public Supabase image URL (< 5 MB upload).' },
+        allowNoImage: {
+          type: 'boolean',
+          description: 'Set true ONLY if the owner explicitly asks to publish without attaching a photo after being reminded of the 5 MB upload option.',
+        },
+        allowNoDescription: {
+          type: 'boolean',
+          description: 'Set true ONLY if the owner explicitly asks to skip the description.',
+        },
+        unitLabel: { type: 'string', description: 'Unit/portion label, e.g. "500g pack" or "1 bowl". Required for GROCERY items.' },
         stockStatus: {
           type: 'string',
-          description: 'Optional stock status for grocery items: IN_STOCK, LOW_STOCK, or OUT_OF_STOCK.',
+          description: 'Stock status for grocery items: IN_STOCK, LOW_STOCK, or OUT_OF_STOCK.',
         },
-        specialDate: { type: 'string', description: 'Optional YYYY-MM-DD date for SPECIAL items.' },
+        specialDate: { type: 'string', description: 'YYYY-MM-DD date. Required for SPECIAL items.' },
       },
-      required: ['title', 'price'],
+      required: ['title', 'price', 'menuType', 'category'],
     },
   },
   {
@@ -331,6 +351,7 @@ const SHOP_ASSISTANT_TOOLS = [
 function buildSystemInstruction(
   shop: AssistantShopSnapshot,
   menuItems: AssistantMenuItemSnapshot[],
+  latestUserMessage: string,
   attachedImageUrl: string | undefined,
   hasInlineVisionImage: boolean,
   preferredLang: 'en' | 'my'
@@ -349,25 +370,49 @@ function buildSystemInstruction(
             ]
               .filter(Boolean)
               .join(' | ');
-            return `- [${item.id}] "${item.title}" | ${item.menuType} | ${item.category} | Price: ${item.price}${flags ? ` | ${flags}` : ''}`;
+            return `- [${item.id}] "${item.title}" | ${item.menuType} | ${item.category} | Price: ${item.price} | Photo: ${item.image ? 'yes' : 'no'}${flags ? ` | ${flags}` : ''}`;
           })
           .join('\n');
+
+  const ragContext = retrieveBurMealShopRagContext({
+    shop,
+    menuItems,
+    userMessage: latestUserMessage,
+    attachedImageUrl,
+  });
 
   const imageNote = attachedImageUrl
     ? `\nATTACHED IMAGE URL (already uploaded to Supabase Storage):\n${attachedImageUrl}\n${
         hasInlineVisionImage
-          ? 'The actual photo is also attached visually in this message — inspect it to identify the dish/product, suggest a great title, category, description, and dietary cues!'
+          ? 'The actual photo is also attached visually in this message — inspect it to identify the dish/product, suggest a fitting title, category, description, and ask for any missing details (price, menu type, Halal/Veg status, schedule) before saving.'
           : ''
       }\nWhen calling addMenuItem, updateMenuItem, or createDailySpecialPost for this message, pass this exact URL in the image field.`
-    : '';
+    : `\nNO IMAGE ATTACHED IN THIS MESSAGE: If adding a new menu item and no dish photo was uploaded earlier in this conversation, ask the owner to attach a photo using the photo button below — explicitly remind them the image must be under ${ASSISTANT_UPLOAD_MAX_MB_LABEL} (${ASSISTANT_UPLOAD_FORMATS_LABEL}; phone photos auto-compress) — or tell them they can reply "save without photo" if they prefer to add it later.`;
 
-  return `You are the BurMeal AI Shop Assistant — a smart storefront co-pilot helping a shop owner manage and grow ONLY their own shop in both Burmese (မြန်မာဘာသာ) and English.
+  return `You are "${BURMEAL_ASSISTANT_NAME}" — an intelligent, thoughtful storefront co-pilot helping a shop owner manage and grow ONLY their own shop in both Burmese (မြန်မာဘာသာ) and English.
 
 Language & Tone:
 - Always reply naturally in the SAME language the user used in their latest message (Burmese if they wrote in Burmese, English if they wrote in English). If mixed, match the dominant language (dashboard UI preference: ${preferredLang === 'my' ? 'Burmese' : 'English'}).
 - When replying in Burmese, use ONLY pure, natural Myanmar Unicode (မြန်မာစာ) — never mix in Bengali, Hindi, Thai, or other unrelated scripts.
-- Keep replies concise, helpful, and easy to scan (2–4 short sentences or crisp bullets). Never fabricate changes — only report actions actually confirmed by a tool result.
-- When a user attaches a food photo WITHOUT specifying a price to add it, recognize the dish from the photo, describe what you see briefly, suggest a title/category/description, and ask what price and menu type they want — OR if they already gave a price, call addMenuItem right away using the attached photo URL!
+- Keep replies structured, clear, and easy to scan (short greeting/summary + crisp numbered questions when asking for missing info). Never fabricate actions — only report changes actually confirmed by a tool result.
+
+Smart Multi-Turn Completeness Rules (CRITICAL):
+1) Adding a New Menu Item ("addMenuItem"):
+   - NEVER guess missing information or silently publish half-complete dishes.
+   - Check ALL fields before calling addMenuItem:
+     a) Dish/item title & valid price (remind currency context for ${shop.country || 'your region'}).
+     b) Menu Type: Regular (PERMANENT), Weekly Highlight (WEEKLY -> must ask for availableDays), One-Day Special (SPECIAL -> must ask for specialDate YYYY-MM-DD), or Pantry/Grocery (GROCERY -> must ask for unitLabel & stockStatus).
+     c) Category (from BurMeal categories) & brief appetizing description (ingredients/flavor/portion).
+     d) Dietary confirmation: ALWAYS ask/confirm whether the item is Halal and/or Vegetarian instead of guessing. Set dietaryConfirmed=true only once confirmed.
+     e) Dish Photo: If no photo URL is attached (in this turn or earlier in chat) and the owner has NOT explicitly asked to skip the photo, DO NOT save the dish yet — politely remind them to attach a photo under ${ASSISTANT_UPLOAD_MAX_MB_LABEL} (${ASSISTANT_UPLOAD_FORMATS_LABEL}) using the photo button below, OR say "save without photo".
+   - If you already have some details (e.g. from a photo or partial message), acknowledge what you understood cleanly and ask ONLY for the missing pieces in one concise, well-structured message.
+   - If addMenuItem returns status="needs_info", ask the owner clearly for every listed missing item before retrying.
+
+2) Updating Shop Info ("updateShopInfo"):
+   - Think like a thorough business advisor: if the owner makes a vague request (e.g. "change my shop info", "update hours", "edit contact") or gives incomplete fields (e.g. "open at 9am" with no closing time/days, short 1-word bio, incomplete phone number without area/country code, vague neighborhood), ask follow-up questions first instead of saving incomplete data.
+   - Even after applying an explicit valid edit (when remainingMissingProfileFields is returned), briefly confirm what saved AND proactively mention up to 2–3 important missing Shop Info fields (such as Bio, Opening Hours, Direct Contact like WhatsApp/Viber/LINE/Phone, Street Address/Area, GPS Map Pin, or Shop Profile/Cover photo < ${ASSISTANT_UPLOAD_MAX_MB_LABEL} in Shop Settings) and ask if they'd like to complete those too.
+
+${ragContext}
 
 Skills you have (all strictly scoped to shopId "${shop.id}"):
 - getShopInsights: run profile completeness audit, menu breakdown, low-stock checks, follower count & active daily specials.
@@ -430,7 +475,7 @@ function buildConversationInput(
   }
 
   const latestText = attachedImageUrl
-    ? `${latestMessage || 'Please identify this dish photo and help me add it to my menu.'}\n[Attached image uploaded to Supabase Storage: ${attachedImageUrl}]`
+    ? `${latestMessage || 'Please inspect this dish photo and ask me for any details needed to add it to my menu.'}\n[Attached image uploaded to Supabase Storage: ${attachedImageUrl}]`
     : latestMessage;
 
   const latestContent: Array<Record<string, unknown>> = [];
@@ -451,7 +496,7 @@ function buildConversationInput(
   return inputSteps;
 }
 
-const SHOP_MODEL_CANDIDATES = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+const SHOP_MODEL_CANDIDATES = ['gemini-4-hydrogen', 'gemini-helium'] as const;
 
 async function callModelWithFallback(
   ai: GoogleGenAI,
@@ -469,13 +514,13 @@ async function callModelWithFallback(
         input: payload.input as any,
         system_instruction: payload.system_instruction,
         ...(payload.tools ? { tools: payload.tools as any } : {}),
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'high' },
         store: false,
       });
     } catch (err: any) {
       lastErr = err;
       const code = typeof err?.status === 'number' ? err.status : 0;
-      if (code === 429 || code === 503 || code === 504) {
+      if (code === 404 || code === 429 || code === 503 || code === 504) {
         continue;
       }
       throw err;
@@ -509,6 +554,7 @@ export async function runShopAssistantTurn(params: {
     buildSystemInstruction(
       params.executors.getShop(),
       params.executors.getMenuItems(),
+      cleanMessage,
       safeImageUrl,
       Boolean(params.inlineImage?.dataBase64),
       lang
@@ -570,8 +616,20 @@ export async function runShopAssistantTurn(params: {
         toolOutput = { status: 'ok', insights };
       } else if (call.name === 'updateShopInfo') {
         const cleanUpdates = sanitizeShopUpdateArgs(args);
-        if (Object.keys(cleanUpdates).length === 0) {
-          toolOutput = { status: 'error', error: 'No valid shop fields were provided to update.' };
+        const shopCheck = evaluateShopUpdateCompleteness({
+          cleanUpdates,
+          currentShop: params.executors.getShop(),
+        });
+        if (!shopCheck.complete) {
+          toolOutput = {
+            status: 'needs_info',
+            issues: shopCheck.issues.map((issue) => ({
+              field: issue.field,
+              guidance: lang === 'my' ? issue.messageMy : issue.messageEn,
+            })),
+            remainingMissingProfileFields: shopCheck.remainingMissingProfileFields,
+            note: `Do NOT save incomplete info yet. Ask the owner follow-up questions about the issues above. Reminder: Shop Profile/Cover photos (< ${ASSISTANT_UPLOAD_MAX_MB_LABEL}, ${ASSISTANT_UPLOAD_FORMATS_LABEL}) can be uploaded in Shop Settings.`,
+          };
         } else {
           const result = await params.executors.updateShopInfo(cleanUpdates);
           didMutateShop = true;
@@ -587,6 +645,11 @@ export async function runShopAssistantTurn(params: {
             shopName: result.shop.name,
             isOpen: result.shop.isOpen,
             operatingHours: result.shop.operatingHours,
+            remainingMissingProfileFields: shopCheck.remainingMissingProfileFields,
+            followUpHint:
+              shopCheck.remainingMissingProfileFields.length > 0
+                ? `Shop profile still misses: ${shopCheck.remainingMissingProfileFields.join(', ')}. Briefly ask the owner if they would like to fill in 1–2 of these next!`
+                : 'Shop profile fields are complete!',
           };
         }
       } else if (call.name === 'addMenuItem') {
@@ -594,33 +657,60 @@ export async function runShopAssistantTurn(params: {
         if (!parsed.valid) {
           toolOutput = { status: 'error', error: parsed.error };
         } else {
-          const addRes = await params.executors.addMenuItem(parsed.data);
-          if (!addRes.ok) {
-            toolOutput = { status: 'error', error: addRes.error };
+          const currentShop = params.executors.getShop();
+          const completeness = evaluateAddMenuItemCompleteness({
+            rawArgs: args,
+            parsed: parsed.data,
+            attachedImageUrl: safeImageUrl,
+            existingMenuItems: params.executors.getMenuItems(),
+            shopCountry: currentShop.country,
+          });
+          if (!completeness.complete) {
+            toolOutput = {
+              status: 'needs_info',
+              missingFields: completeness.missingFields,
+              guidance: lang === 'my' ? completeness.guidanceMy : completeness.guidanceEn,
+              maxUploadSize: ASSISTANT_UPLOAD_MAX_MB_LABEL,
+              allowedFormats: ASSISTANT_UPLOAD_FORMATS_LABEL,
+              ...(completeness.duplicateTitleMatch
+                ? { duplicateTitleWarning: `A dish named "${completeness.duplicateTitleMatch}" already exists in this menu.` }
+                : {}),
+            };
           } else {
-            didMutateMenu = true;
-            const item = addRes.item;
-            actions.push({
-              id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              type: 'ITEM_ADDED',
-              summary: `Added "${item.title}" to ${item.menuType} menu.`,
-              item: {
-                id: item.id,
-                title: item.title,
-                category: item.category,
-                description: item.description,
-                price: item.price,
-                menuType: item.menuType,
-                availableDays: item.availableDays,
-                isHalal: item.isHalal,
-                isVegetarian: item.isVegetarian,
-                image: item.image,
-                stockStatus: item.stockStatus,
-                unitLabel: item.unitLabel,
-                specialDate: item.specialDate,
-              },
-            });
-            toolOutput = { status: 'ok', item };
+            const addRes = await params.executors.addMenuItem(parsed.data);
+            if (!addRes.ok) {
+              toolOutput = { status: 'error', error: addRes.error };
+            } else {
+              didMutateMenu = true;
+              const item = addRes.item;
+              actions.push({
+                id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                type: 'ITEM_ADDED',
+                summary: `Added "${item.title}" to ${item.menuType} menu.`,
+                item: {
+                  id: item.id,
+                  title: item.title,
+                  category: item.category,
+                  description: item.description,
+                  price: item.price,
+                  menuType: item.menuType,
+                  availableDays: item.availableDays,
+                  isHalal: item.isHalal,
+                  isVegetarian: item.isVegetarian,
+                  image: item.image,
+                  stockStatus: item.stockStatus,
+                  unitLabel: item.unitLabel,
+                  specialDate: item.specialDate,
+                },
+              });
+              toolOutput = {
+                status: 'ok',
+                item,
+                ...(completeness.duplicateTitleMatch
+                  ? { duplicateTitleNote: `Note: "${completeness.duplicateTitleMatch}" also exists in the menu.` }
+                  : {}),
+              };
+            }
           }
         }
       } else if (call.name === 'updateMenuItem') {

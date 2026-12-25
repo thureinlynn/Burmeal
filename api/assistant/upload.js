@@ -540,7 +540,7 @@ async function verifyOwnedShopInFirestore(req, shopId) {
       return {
         status: 401,
         code: "LEGACY_TOKEN_NOT_SUPPORTED",
-        error: "Your sign-in session needs a quick refresh. Please sign out and sign in again to use the AI Shop Assistant."
+        error: "Your sign-in session needs a quick refresh. Please sign out and sign in again to use BurMeal Help."
       };
     }
     if (verifyResult.reason === "expired") {

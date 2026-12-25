@@ -3466,7 +3466,7 @@ async function resolveAssistantCaller(req: Request): Promise<AssistantAuthCaller
 async function verifyOwnedShopForAssistant(req: Request, requestedShopId: string) {
   const user = await resolveAssistantCaller(req);
   if (!user) {
-    return { status: 401 as const, error: 'Authentication required to use AI Shop Assistant.' };
+    return { status: 401 as const, error: 'Authentication required to use BurMeal Help.' };
   }
   const cleanShopId = (requestedShopId || '').trim();
   if (!cleanShopId) {
@@ -3785,7 +3785,7 @@ const handleAssistantChat = async (req: Request, res: Response) => {
           }
 
           const rawImage = input.image || safeImageUrl || '';
-          const finalImage = rawImage || '/src/assets/images/burmeal_mohinga_dish_1793906770254.jpg';
+          const finalImage = rawImage;
           const finalStoragePath =
             safeStoragePath && finalImage === safeImageUrl
               ? safeStoragePath
@@ -4160,7 +4160,7 @@ const handleAssistantChat = async (req: Request, res: Response) => {
       ...result,
     });
   } catch (err: any) {
-    console.error('AI Shop Assistant chat error:', err);
+    console.error('BurMeal Help (Shop) chat error:', err);
     const status =
       typeof err?.statusCode === 'number'
         ? err.statusCode
@@ -4169,10 +4169,10 @@ const handleAssistantChat = async (req: Request, res: Response) => {
         : 500;
     const message =
       status === 429
-        ? 'AI assistant rate limit reached. Please wait a moment and try again.'
+        ? 'BurMeal Help rate limit reached. Please wait a moment and try again.'
         : status === 401 || status === 403
-        ? 'AI assistant could not authenticate with Gemini API.'
-        : err?.message || 'AI Shop Assistant encountered an error. Please try again.';
+        ? 'BurMeal Help could not authenticate with Gemini API.'
+        : err?.message || 'BurMeal Help encountered an error. Please try again.';
     return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
   }
 };
@@ -4233,7 +4233,7 @@ const handleAssistantConfirmDelete = async (req: Request, res: Response) => {
       action,
     });
   } catch (err) {
-    console.error('AI Shop Assistant confirm-delete error:', err);
+    console.error('BurMeal Help (Shop) confirm-delete error:', err);
     return res.status(500).json({ error: 'Failed to delete menu item.' });
   }
 };

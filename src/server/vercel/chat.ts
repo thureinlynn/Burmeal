@@ -358,7 +358,7 @@ export default async function handler(req: any, res: any) {
         ? 'AI assistant rate limit reached. Please wait a moment and try again.'
         : status === 401 || status === 403
         ? 'AI assistant could not authenticate with Gemini API.'
-        : err?.message || 'AI Shop Assistant encountered an error. Please try again.';
+        : err?.message || 'BurMeal Help encountered an error. Please try again.';
     return res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
   }
 }
