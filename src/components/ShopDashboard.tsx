@@ -81,6 +81,14 @@ import {
   getShopDeletionConfirmationPhrase,
   matchesShopDeletionConfirmation,
 } from '../utils/shopAccountDeletionHelpers';
+import { ShopOwnerTutorialModal } from './ShopOwnerTutorialModal';
+import {
+  ShopDashboardTabId,
+  TutorialActionTarget,
+  readShopTutorialState,
+  saveShopTutorialState,
+  shouldAutoOpenShopTutorial,
+} from '../utils/shopOwnerTutorialHelpers';
 
 const ShopLocationPicker = lazyWithRetry(() =>
   import('./ShopLocationPicker').then((m) => ({ default: m.ShopLocationPicker }))
@@ -123,6 +131,7 @@ import {
   X,
   Megaphone,
   Crown,
+  BookOpen,
 } from 'lucide-react';
 
 interface ShopDashboardProps {
@@ -205,6 +214,78 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
       setCurrentTab(activeSubTab);
     }
   }, [activeSubTab]);
+
+  // Shop Owner Tutorial & Walkthrough Guide state (auto-opens once after login, skippable anytime)
+  const [tutorialInitialStep, setTutorialInitialStep] = useState<number>(() => {
+    const stored = readShopTutorialState(shop.ownerId, shop.id);
+    return stored?.lastStep ?? 0;
+  });
+  const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(() => {
+    const stored = readShopTutorialState(shop.ownerId, shop.id);
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    return shouldAutoOpenShopTutorial(stored, search);
+  });
+
+  React.useEffect(() => {
+    const stored = readShopTutorialState(shop.ownerId, shop.id);
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    setTutorialInitialStep(stored?.lastStep ?? 0);
+    setIsTutorialOpen(shouldAutoOpenShopTutorial(stored, search));
+  }, [shop.ownerId, shop.id]);
+
+  const handleSkipTutorial = () => {
+    saveShopTutorialState(shop.ownerId, shop.id, { dismissed: true });
+    setIsTutorialOpen(false);
+  };
+
+  const handleCompleteTutorial = () => {
+    saveShopTutorialState(shop.ownerId, shop.id, {
+      completed: true,
+      dismissed: true,
+      lastStep: 4,
+    });
+    setIsTutorialOpen(false);
+  };
+
+  const handleOpenTutorial = () => {
+    const stored = readShopTutorialState(shop.ownerId, shop.id);
+    setTutorialInitialStep(stored?.completed ? 0 : stored?.lastStep ?? 0);
+    setIsTutorialOpen(true);
+  };
+
+  const handleTutorialActionJump = (target: TutorialActionTarget, currentStep: number) => {
+    saveShopTutorialState(shop.ownerId, shop.id, {
+      lastStep: currentStep,
+      dismissed: true,
+      ...(target === 'finish' ? { completed: true } : {}),
+    });
+    setIsTutorialOpen(false);
+
+    if (target === 'open_daily_special') {
+      setTab('shop_overview');
+      openDailySpecialModal();
+      return;
+    }
+    if (target === 'open_add_dish') {
+      setTab('shop_menus');
+      openCreateModal('WEEKLY');
+      return;
+    }
+    if (target === 'finish') {
+      setTab('shop_overview');
+      return;
+    }
+    setTab(target);
+  };
+
+  const handleTutorialChecklistNavigate = (targetTab: ShopDashboardTabId, currentStep: number) => {
+    saveShopTutorialState(shop.ownerId, shop.id, {
+      lastStep: currentStep,
+      dismissed: true,
+    });
+    setIsTutorialOpen(false);
+    setTab(targetTab);
+  };
 
   // Tab 1 Weekly Matrix interactive filter day
   const [selectedMatrixDay, setSelectedMatrixDay] = useState<string | null>(null);
@@ -1259,6 +1340,17 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
               />
             </button>
           </div>
+
+          <button
+            type="button"
+            data-testid="open-shop-tutorial-btn"
+            onClick={handleOpenTutorial}
+            title={lang === 'my' ? 'ဆိုင်ပိုင်ရှင် လမ်းညွှန် ဖွင့်မည်' : 'Open Shop Owner Guide'}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span>{lang === 'my' ? 'ဆိုင်လမ်းညွှန်' : 'Shop Guide'}</span>
+          </button>
 
           {/* 4 Dedicated Tabs Navigation Selector (Desktop) */}
           <div className="hidden md:flex items-center gap-1 bg-stone-100 dark:bg-stone-800 p-1 rounded-xl border border-stone-200 dark:border-stone-700">
@@ -3463,6 +3555,29 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             </div>
           </div>
 
+          {/* Section 4b: Shop Owner Guide & Walkthrough */}
+          <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
+                {lang === 'my' ? 'ဆိုင်ပိုင်ရှင် အသုံးပြုနည်း လမ်းညွှန်' : 'Shop Owner Tutorial & Setup Guide'}
+              </h3>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                {lang === 'my'
+                  ? 'မီနူးများ၊ Daily Special၊ တိုက်ရိုက်ဆက်သွယ်ရန်နှင့် BurMeal Help အသုံးပြုနည်းကို ပြန်လည်ကြည့်ရှုနိုင်ပါသည်။'
+                  : 'Revisit how BurMeal menus, 48h Daily Specials, direct contact channels, and BurMeal Help work.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="settings-open-shop-tutorial-btn"
+              onClick={handleOpenTutorial}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 text-xs font-bold rounded-xl border border-amber-200 dark:border-amber-800/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span>{lang === 'my' ? 'လမ်းညွှန် ဖွင့်မည်' : 'Open Shop Guide'}</span>
+            </button>
+          </div>
+
           {/* Section 5: Sign Out */}
           <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -4567,6 +4682,22 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
           </div>
         );
       })()}
+
+      <ShopOwnerTutorialModal
+        isOpen={isTutorialOpen}
+        shop={shop}
+        menuItems={menuItems}
+        dailySpecialPosts={dailySpecialPosts}
+        initialLang={lang}
+        initialStep={tutorialInitialStep}
+        onStepChange={(nextIdx) =>
+          saveShopTutorialState(shop.ownerId, shop.id, { lastStep: nextIdx })
+        }
+        onSkip={handleSkipTutorial}
+        onComplete={handleCompleteTutorial}
+        onActionJump={handleTutorialActionJump}
+        onChecklistNavigate={handleTutorialChecklistNavigate}
+      />
 
       <ShopAssistantDrawer shop={shop} onDataChanged={onRefresh} />
     </div>
