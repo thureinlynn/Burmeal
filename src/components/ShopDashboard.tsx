@@ -82,6 +82,8 @@ import {
   matchesShopDeletionConfirmation,
 } from '../utils/shopAccountDeletionHelpers';
 import { ShopOwnerTutorialModal } from './ShopOwnerTutorialModal';
+import { AppMaintenanceCard } from './AppMaintenanceCard';
+import { IntroGuideModal } from './IntroGuideModal';
 import {
   ShopDashboardTabId,
   TutorialActionTarget,
@@ -197,6 +199,7 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
   const [deleteAccountConfirmInput, setDeleteAccountConfirmInput] = useState('');
   const [isDeletingShopAccount, setIsDeletingShopAccount] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState('');
+  const [isIntroGuideOpen, setIsIntroGuideOpen] = useState(false);
 
   // 4 Tabs: 'shop_overview' (Overview & Insights), 'shop_menus' (Menu Management), 'shop_profile' (Shop Profile Edit), 'shop_settings' (Shop Account / Settings)
   const [currentTab, setCurrentTab] = useState<'shop_overview' | 'shop_menus' | 'shop_profile' | 'shop_settings'>(
@@ -3578,6 +3581,13 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
             </button>
           </div>
 
+          {/* Section 4c: App Intro Guide, Version Check & Clear Cache */}
+          <AppMaintenanceCard
+            lang={lang}
+            onOpenIntroGuide={() => setIsIntroGuideOpen(true)}
+            onCacheCleared={onRefresh}
+          />
+
           {/* Section 5: Sign Out */}
           <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -4697,6 +4707,12 @@ export const ShopDashboard: React.FC<ShopDashboardProps> = ({
         onComplete={handleCompleteTutorial}
         onActionJump={handleTutorialActionJump}
         onChecklistNavigate={handleTutorialChecklistNavigate}
+      />
+
+      <IntroGuideModal
+        isOpen={isIntroGuideOpen}
+        onClose={() => setIsIntroGuideOpen(false)}
+        initialLang={lang}
       />
 
       <ShopAssistantDrawer shop={shop} onDataChanged={onRefresh} />

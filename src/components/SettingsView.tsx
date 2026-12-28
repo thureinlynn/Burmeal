@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useLocation } from '../context/LocationContext';
+import { AppMaintenanceCard } from './AppMaintenanceCard';
+import { IntroGuideModal } from './IntroGuideModal';
+import { BURMEAL_APP_VERSION } from '../utils/appMaintenanceHelpers';
 import { apiClient } from '../services/apiClient';
 import { auth, updatePassword, reauthenticateWithCredential, EmailAuthProvider } from '../firebase';
 import {
@@ -24,6 +28,8 @@ export const SettingsView: React.FC = () => {
   const { lang, setLang, t } = useLanguage();
   const { theme, setTheme } = useTheme();
   const { user, logout } = useAuth();
+  const { openLocationModal } = useLocation();
+  const [isIntroGuideOpen, setIsIntroGuideOpen] = useState(false);
 
   // Platform setting states
   const [prioritizeHalal, setPrioritizeHalal] = useState(() => {
@@ -267,7 +273,13 @@ export const SettingsView: React.FC = () => {
         </label>
       </div>
 
-      {/* 5. Account & Session Status (if logged in) */}
+      {/* 5. App Guide, Version Check & Cache */}
+      <AppMaintenanceCard
+        lang={lang}
+        onOpenIntroGuide={() => setIsIntroGuideOpen(true)}
+      />
+
+      {/* 6. Account & Session Status (if logged in) */}
       {user && (
         <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-xs space-y-3">
           <h2 className="text-sm font-bold font-display text-stone-900 dark:text-stone-100 flex items-center gap-2">
@@ -290,7 +302,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <button
               onClick={() => logout()}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-stone-200 dark:bg-stone-700 hover:bg-rose-100 dark:hover:bg-rose-950 hover:text-rose-700 dark:hover:text-rose-300 text-stone-700 dark:text-stone-200 rounded-xl text-xs font-semibold transition-colors"
+              className="flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 bg-stone-200 dark:bg-stone-700 hover:bg-rose-100 dark:hover:bg-rose-950 hover:text-rose-700 dark:hover:text-rose-300 text-stone-700 dark:text-stone-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>{t.signOut}</span>
@@ -301,7 +313,7 @@ export const SettingsView: React.FC = () => {
 
 
 
-      {/* 6. Password Change Section (if logged in) */}
+      {/* 7. Password Change Section (if logged in) */}
       {user && (
         <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-xs space-y-4">
           <h2 className="text-sm font-bold font-display text-stone-900 dark:text-stone-100 flex items-center gap-2">
@@ -364,7 +376,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="submit"
                 disabled={isChangingPassword}
-                className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50"
+                className="w-full min-h-[44px] py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {isChangingPassword ? t.updatingPassword : t.updatePassword}
               </button>
@@ -375,8 +387,15 @@ export const SettingsView: React.FC = () => {
       {/* App Info Footer */}
       <div className="text-center text-xs text-stone-400 dark:text-stone-500 pt-2 flex items-center justify-center gap-1.5">
         <Info className="w-3.5 h-3.5" />
-        <span>{t.appVersion} · Food Discovery & Direct Ordering</span>
+        <span>BurMeal Platform v{BURMEAL_APP_VERSION} · Food Discovery & Direct Ordering</span>
       </div>
+
+      <IntroGuideModal
+        isOpen={isIntroGuideOpen}
+        onClose={() => setIsIntroGuideOpen(false)}
+        initialLang={lang}
+        onOpenLocationPicker={openLocationModal}
+      />
     </div>
   );
 };

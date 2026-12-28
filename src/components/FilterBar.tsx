@@ -5,6 +5,12 @@ import { FILTER_CATEGORIES } from '../utils/foodCategories';
 import { getCategoryLabel } from '../utils/i18n';
 import { getSmartSearchSuggestions, SmartSuggestion } from '../utils/smartSearch';
 import {
+  SearchPlaceholderTickState,
+  computeNextSearchPlaceholderState,
+  getAnimatedSearchTextSlice,
+  getSearchPlaceholderPrompts,
+} from '../utils/searchPlaceholderAnimation';
+import {
   Search,
   Leaf,
   ShieldCheck,
@@ -109,7 +115,56 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const { lang, t } = useLanguage();
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const [placeholderState, setPlaceholderState] = useState<SearchPlaceholderTickState>({
+    phraseIndex: 0,
+    visibleChars: 0,
+    phase: 'appearing',
+    opacity: 1,
+  });
   const searchContainerRef = useRef<HTMLDivElement>(null);
+
+  const animatedPrompts = useMemo(() => getSearchPlaceholderPrompts(lang), [lang]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    setPrefersReducedMotion(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    setPlaceholderState({
+      phraseIndex: 0,
+      visibleChars: 0,
+      phase: 'appearing',
+      opacity: 1,
+    });
+  }, [lang]);
+
+  useEffect(() => {
+    if (prefersReducedMotion || searchQuery.length > 0) return;
+    const { next, delayMs } = computeNextSearchPlaceholderState(placeholderState, animatedPrompts);
+    const timer = window.setTimeout(() => {
+      setPlaceholderState(next);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [prefersReducedMotion, searchQuery.length, placeholderState, animatedPrompts]);
+
+  const animatedPlaceholderText = useMemo(
+    () =>
+      getAnimatedSearchTextSlice(
+        animatedPrompts,
+        placeholderState.phraseIndex,
+        placeholderState.visibleChars
+      ),
+    [animatedPrompts, placeholderState.phraseIndex, placeholderState.visibleChars]
+  );
 
   const suggestions = useMemo(
     () => (isSearchFocused ? getSmartSearchSuggestions(searchQuery, items, shops, 6) : []),
@@ -158,7 +213,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   return (
     <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/80 dark:border-stone-800/90 p-3 sm:p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-colors relative z-40">
       <div className="space-y-3">
-        {/* Smart Search Input with Instant Suggestions */}
+        {/* Smart Search Input with Animated Placeholder & Instant Suggestions */}
         <div className="relative" ref={searchContainerRef}>
           <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
           <input
@@ -170,23 +225,50 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               if (!isSearchFocused) setIsSearchFocused(true);
             }}
             onKeyDown={handleSearchKeyDown}
-            placeholder={t.searchPlaceholder}
+            placeholder={prefersReducedMotion ? t.searchPlaceholder : ''}
             aria-label={t.searchPlaceholder}
             aria-expanded={showSuggestionsDropdown}
             aria-autocomplete="list"
             data-testid="smart-search-input"
-            className={`w-full pl-10 pr-9 bg-stone-50/70 dark:bg-stone-800/80 border rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-3 focus:ring-amber-500/20 focus:border-amber-500 focus:bg-white dark:focus:bg-stone-900 transition-all duration-150 ${
+            className={`w-full min-h-[42px] sm:min-h-[44px] pl-10 pr-9 bg-stone-50/75 dark:bg-stone-800/80 border rounded-xl text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-3 focus:ring-amber-500/20 focus:border-amber-500 focus:bg-white dark:focus:bg-stone-900 transition-[border-color,box-shadow,background-color,padding] duration-200 ${
               searchQuery.length > 0
                 ? 'py-3 sm:py-3.5 text-sm sm:text-base shadow-md border-amber-500 bg-white dark:bg-stone-900'
-                : 'py-2 text-xs sm:text-sm shadow-2xs border-stone-200/80 dark:border-stone-700/80'
+                : 'py-2.5 text-xs sm:text-sm shadow-2xs border-stone-200/80 dark:border-stone-700/80'
             }`}
           />
+          {!prefersReducedMotion && searchQuery.length === 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute left-10 right-9 top-1/2 -translate-y-1/2 overflow-hidden"
+            >
+              <div
+                data-testid="animated-search-placeholder"
+                data-phase={placeholderState.phase}
+                className={`flex items-center transition-[opacity,transform] duration-300 ease-out ${
+                  placeholderState.phase === 'disappearing'
+                    ? 'opacity-0 -translate-y-1.5'
+                    : placeholderState.phase === 'switching'
+                    ? 'opacity-0 translate-y-1.5'
+                    : isSearchFocused
+                    ? 'opacity-65 translate-y-0'
+                    : 'opacity-100 translate-y-0'
+                }`}
+              >
+                <span className="truncate text-xs sm:text-sm text-stone-400 dark:text-stone-400/90 tracking-[-0.005em]">
+                  {animatedPlaceholderText}
+                </span>
+                {(placeholderState.phase === 'appearing' || placeholderState.phase === 'holding') && (
+                  <span className="ml-0.5 inline-block w-[1.5px] h-3.5 sm:h-4 rounded-full bg-amber-500/80 dark:bg-amber-400/80 shrink-0 search-caret-blink" />
+                )}
+              </div>
+            </div>
+          )}
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="Clear search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 p-0.5 cursor-pointer"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 p-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
