@@ -30,6 +30,19 @@ const RESERVED_PATH_SLUGS = new Set([
   'manifest.json',
   'index.html',
   'favicon.ico',
+  // Country SEO landing routes (single-segment paths reserved for regional feeds)
+  'myanmar',
+  'thailand',
+  'singapore',
+  'malaysia',
+  'united-states',
+  'united-kingdom',
+  'japan',
+  'australia',
+  'south-korea',
+  'european-union',
+  'uae',
+  'vietnam',
 ]);
 
 const STATIC_EXT_RE =

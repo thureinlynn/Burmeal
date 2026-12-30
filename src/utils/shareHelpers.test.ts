@@ -96,6 +96,9 @@ test('parseShareTargetFromSearch, parseShopSlugFromPathname, and parseShareTarge
   assert.equal(parseShopSlugFromPathname('/robots.txt'), undefined);
   assert.equal(parseShopSlugFromPathname('/shops'), undefined);
   assert.equal(parseShopSlugFromPathname('/pwa-192x192.png'), undefined);
+  assert.equal(parseShopSlugFromPathname('/singapore'), undefined);
+  assert.equal(parseShopSlugFromPathname('/myanmar'), undefined);
+  assert.equal(parseShopSlugFromPathname('/thailand/bangkok'), undefined);
 
   assert.deepEqual(parseShareTargetFromLocation('', '/siam-burmese-kitchen'), {
     shopSlug: 'siam-burmese-kitchen',

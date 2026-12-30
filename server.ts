@@ -4464,7 +4464,9 @@ app.post('/api/admin/seed', (req: Request, res: Response) => {
 // SEO & Search Engine Endpoints
 app.get('/robots.txt', (_req: Request, res: Response) => {
   res.type('text/plain');
-  res.send(`User-agent: *\nAllow: /\n\nSitemap: https://burmeal.astronerd.me/sitemap.xml\n`);
+  res.send(
+    `User-agent: *\nAllow: /\nDisallow: /settings\nDisallow: /saved\nDisallow: /following\nDisallow: /profile\n\nSitemap: https://burmeal.astronerd.me/sitemap.xml\n`
+  );
 });
 
 app.get('/sitemap.xml', (_req: Request, res: Response) => {

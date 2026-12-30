@@ -1,4 +1,8 @@
 import { parseShareTargetFromLocation } from './shareHelpers';
+import {
+  isSearchCrawlerUserAgent,
+  parseRegionalLandingPath,
+} from './seoRoutingHelpers';
 
 export type LocationOnboardingStep = 'intro' | 'select';
 
@@ -7,8 +11,15 @@ export function shouldForceRegionOnboarding(
   storedRegionId: string | null | undefined,
   search: string,
   pathname = '',
-  hash = ''
+  hash = '',
+  userAgent = ''
 ): boolean {
+  if (isSearchCrawlerUserAgent(userAgent)) {
+    return false;
+  }
+  if (parseRegionalLandingPath(pathname)) {
+    return false;
+  }
   const target = parseShareTargetFromLocation(search, pathname, hash);
   if (target.itemId || target.shopId || target.shopSlug) {
     return false;

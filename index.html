@@ -31,9 +31,9 @@
         }
       });
     </script>
-    <title>BurMeal – Authentic Burmese Home Cooking & Motherland Food</title>
-    <meta name="description" content="Connect with Burmese home cooks abroad. Discover authentic Myanmar home cooking, daily specials, Mohinga, and regional delicacies with direct contact and kitchen pick-up." />
-    <meta name="keywords" content="Burmese food abroad, Myanmar home cooking, Burmese home chefs, Mohinga, Ohn No Khao Swe, Burmese diaspora food, authentic Myanmar cuisine, buy motherland food, sell home cooking, Burmese food USA, Burmese food UK, Myanmar food Japan, Myanmar food Australia, Burmese food EU, kitchen pick up food" />
+    <title>BurMeal – Authentic Burmese Home Cooking, Weekly Menus &amp; Grocery</title>
+    <meta name="description" content="Connect with verified Burmese home cooks and Myanmar food shops near you. Browse Mohinga, Shan noodles, curries, Halal &amp; Vegetarian menus, and groceries." />
+    <meta name="keywords" content="Burmese food abroad, Myanmar home cooking, Burmese home chefs, Mohinga, Ohn No Khao Swe, Shan noodles, Tea Leaf Salad, Let-Thoke, Burmese grocery, Halal Burmese food, Vegetarian Burmese food, buy motherland food, sell home cooking, BurMeal" />
     <meta name="author" content="BurMeal" />
     <meta name="application-name" content="BurMeal" />
     <meta name="apple-mobile-web-app-title" content="BurMeal" />
@@ -41,13 +41,13 @@
     <link rel="canonical" href="https://burmeal.astronerd.me/" />
 
     <!-- Google Search Console Verification -->
-    <meta name="google-site-verification" content="google-site-verification-burmeal-astronerd-me" />
+    <meta name="google-site-verification" content="L36M8nZjpiyox5-dbHHI8H7pynQEIwKY2I21xJwCG7Q" />
 
     <!-- OpenGraph Social Cards -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://burmeal.astronerd.me/" />
-    <meta property="og:title" content="BurMeal – Authentic Burmese Home Cooking & Motherland Food" />
-    <meta property="og:description" content="Connect with passionate Burmese home cooks worldwide. Browse daily regional specials, direct-message local chefs, and pick up authentic motherland food." />
+    <meta property="og:title" content="BurMeal – Authentic Burmese Home Cooking &amp; Motherland Food" />
+    <meta property="og:description" content="Discover verified Burmese home kitchens, rotating weekly specials, Mohinga, Shan noodles, and Myanmar pantry staples near you." />
     <meta property="og:site_name" content="BurMeal" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:image" content="https://burmeal.astronerd.me/assets/aistudio/BurMeal_logo_d7564f40.png" />
@@ -60,8 +60,8 @@
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="https://burmeal.astronerd.me/" />
-    <meta name="twitter:title" content="BurMeal – Authentic Burmese Home Cooking & Motherland Food" />
-    <meta name="twitter:description" content="Discover authentic Myanmar home cooking and regional Burmese dishes abroad with direct kitchen pick-up." />
+    <meta name="twitter:title" content="BurMeal – Authentic Burmese Home Cooking &amp; Motherland Food" />
+    <meta name="twitter:description" content="Find authentic Myanmar home-cooked meals, daily specials, and Burmese groceries directly from local kitchens." />
     <meta name="twitter:image" content="https://burmeal.astronerd.me/assets/aistudio/BurMeal_logo_d7564f40.png" />
     <meta name="twitter:image:alt" content="BurMeal - Burmese Home Cooking Discovery Platform" />
 
@@ -71,6 +71,41 @@
       "@context": "https://schema.org",
       "@graph": [
         {
+          "@type": "Organization",
+          "@id": "https://burmeal.astronerd.me/#organization",
+          "name": "BurMeal",
+          "url": "https://burmeal.astronerd.me/",
+          "logo": "https://burmeal.astronerd.me/assets/aistudio/BurMeal_logo_d7564f40.png",
+          "parentOrganization": {
+            "@type": "Organization",
+            "name": "AstroNerd",
+            "url": "https://www.astronerd.me/"
+          },
+          "contactPoint": {
+            "@type": "ContactPoint",
+            "contactType": "Customer Support",
+            "email": "contact@burmeal.com"
+          }
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://burmeal.astronerd.me/#website",
+          "name": "BurMeal",
+          "url": "https://burmeal.astronerd.me/",
+          "publisher": {
+            "@id": "https://burmeal.astronerd.me/#organization"
+          },
+          "inLanguage": ["en", "my"],
+          "potentialAction": {
+            "@type": "SearchAction",
+            "target": {
+              "@type": "EntryPoint",
+              "urlTemplate": "https://burmeal.astronerd.me/?q={search_term_string}"
+            },
+            "query-input": "required name=search_term_string"
+          }
+        },
+        {
           "@type": "WebApplication",
           "@id": "https://burmeal.astronerd.me/#webapp",
           "name": "BurMeal",
@@ -78,7 +113,7 @@
           "image": "https://burmeal.astronerd.me/assets/aistudio/BurMeal_logo_d7564f40.png",
           "applicationCategory": "FoodAndDrinkApplication",
           "operatingSystem": "All",
-          "description": "Public food discovery and direct-contact platform connecting Myanmar (Burmese) diaspora communities abroad with authentic regional home cooking and artisan kitchens.",
+          "description": "Public food discovery and direct-contact platform connecting Burmese communities and food enthusiasts with authentic regional home cooking, rotating weekly menus, and Myanmar groceries.",
           "offers": {
             "@type": "Offer",
             "price": "0",
@@ -90,22 +125,10 @@
           }
         },
         {
-          "@type": "Organization",
-          "@id": "https://burmeal.astronerd.me/#organization",
-          "name": "BurMeal",
-          "url": "https://burmeal.astronerd.me/",
-          "logo": "https://burmeal.astronerd.me/assets/aistudio/BurMeal_logo_d7564f40.png",
-          "contactPoint": {
-            "@type": "ContactPoint",
-            "contactType": "Customer Support",
-            "email": "contact@burmeal.com"
-          }
-        },
-        {
           "@type": "FoodEstablishment",
           "@id": "https://burmeal.astronerd.me/#kitchens",
           "name": "BurMeal Home Kitchen Network",
-          "servesCuisine": "Burmese",
+          "servesCuisine": ["Burmese", "Myanmar"],
           "description": "Authentic regional Myanmar cuisine prepared fresh by local home cooks: Mohinga, Ohn No Khao Swe, Shan Noodles, Tea Leaf Salad, Danbauk, and traditional curries for direct contact and kitchen pick-up."
         }
       ]

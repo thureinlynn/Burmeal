@@ -68,7 +68,7 @@
       "destination": "/assets/$1"
     },
     {
-      "source": "/((?!api/|\\.well-known/).*)",
+      "source": "/((?!api/|\\.well-known/|google614a449b73ad0bef\\.html|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

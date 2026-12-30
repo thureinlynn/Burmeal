@@ -22,6 +22,32 @@ test('shouldForceRegionOnboarding enforces selection on first visit and skips wh
   assert.equal(shouldForceRegionOnboarding(null, null, '', '/siam-burmese-kitchen'), false);
   assert.equal(shouldForceRegionOnboarding(null, null, '', '/', '#/siam-burmese-kitchen'), false);
   assert.equal(shouldForceRegionOnboarding(null, null, '', '/'), true);
+
+  // Regional SEO landing URLs & search crawlers bypass the blocking region onboarding modal
+  assert.equal(shouldForceRegionOnboarding(null, null, '', '/thailand/bangkok'), false);
+  assert.equal(shouldForceRegionOnboarding(null, null, '', '/singapore'), false);
+  assert.equal(
+    shouldForceRegionOnboarding(
+      null,
+      null,
+      '',
+      '/',
+      '',
+      'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
+    ),
+    false
+  );
+  assert.equal(
+    shouldForceRegionOnboarding(
+      null,
+      null,
+      '',
+      '/',
+      '',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/120.0.0.0 Safari/537.36'
+    ),
+    true
+  );
 });
 
 test('canConfirmLocationSelection requires both country and region to be non-empty', () => {

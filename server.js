@@ -7757,11 +7757,17 @@ app2.post("/api/admin/seed", (req, res) => {
 });
 app2.get("/robots.txt", (_req, res) => {
   res.type("text/plain");
-  res.send(`User-agent: *
+  res.send(
+    `User-agent: *
 Allow: /
+Disallow: /settings
+Disallow: /saved
+Disallow: /following
+Disallow: /profile
 
 Sitemap: https://burmeal.astronerd.me/sitemap.xml
-`);
+`
+  );
 });
 app2.get("/sitemap.xml", (_req, res) => {
   res.type("application/xml");

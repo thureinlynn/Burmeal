@@ -77,6 +77,12 @@ import { ShopCard } from './components/ShopCard';
 import { PWAInstallBanner, OfflineIndicator } from './components/PWAInstallBanner';
 import { CookieConsentPopup } from './components/CookieConsentPopup';
 import { PublicHelpDrawer } from './components/PublicHelpDrawer';
+import { SeoRegionalFooter } from './components/SeoRegionalFooter';
+import {
+  buildDynamicSeoMetadata,
+  parseRegionalLandingPath,
+  SeoRegionRoute,
+} from './utils/seoRoutingHelpers';
 import { LightboxImageData } from './utils/imageLightboxHelpers';
 import type { ProfileSubView } from './components/CustomerProfile';
 import {
@@ -159,6 +165,7 @@ export default function App() {
     isLocationModalOpen,
     openLocationModal,
     closeLocationModal,
+    setLocation,
   } = useLocation();
 
   // Navigation State: 'feed' | 'following' | 'shops' | 'shop_detail' | 'saved' | 'profile' | 'shop_overview' | 'shop_menus' | 'shop_profile' | 'admin' | 'settings'
@@ -199,8 +206,14 @@ export default function App() {
   const [isOwnerLoading, setIsOwnerLoading] = useState(false);
 
   // Search & Filters ('ALL' = Weekly Highlights + Regular Menu is the default view)
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('q') || '';
+  });
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return (new URLSearchParams(window.location.search).get('q') || '').trim();
+  });
   const [shopSearchQuery, setShopSearchQuery] = useState('');
   const [debouncedShopSearchQuery, setDebouncedShopSearchQuery] = useState('');
   const [selectedMenuType, setSelectedMenuType] = useState<MenuType>('ALL');
@@ -2589,9 +2602,65 @@ export default function App() {
         );
       }
 
-      document.title = selectedItemForDetail
-        ? `${selectedItemForDetail.title} — ${viewedShop.name} | BurMeal`
-        : `${viewedShop.name} | BurMeal`;
+      const meta = buildDynamicSeoMetadata({
+        currentTab,
+        viewedShop,
+        selectedItem: selectedItemForDetail,
+        knownShops: allKnownShops,
+        pathname: window.location.pathname,
+        selectedCountry,
+        selectedRegionId,
+        origin: window.location.origin,
+      });
+
+      const applyHeadMeta = (seo: ReturnType<typeof buildDynamicSeoMetadata>) => {
+        document.title = seo.title;
+        const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+          let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+          if (!el) {
+            el = document.createElement('meta');
+            el.setAttribute(attr, key);
+            document.head.appendChild(el);
+          }
+          el.setAttribute('content', content);
+        };
+        const upsertCanonical = (href: string) => {
+          let link = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+          if (!link) {
+            link = document.createElement('link');
+            link.setAttribute('rel', 'canonical');
+            document.head.appendChild(link);
+          }
+          link.setAttribute('href', href);
+        };
+
+        upsertMeta('name', 'description', seo.description);
+        upsertMeta('name', 'robots', seo.robots);
+        upsertCanonical(seo.canonicalUrl);
+        upsertMeta('property', 'og:url', seo.ogUrl);
+        upsertMeta('property', 'og:title', seo.ogTitle);
+        upsertMeta('property', 'og:description', seo.ogDescription);
+        upsertMeta('property', 'og:image', seo.ogImage);
+        upsertMeta('name', 'twitter:url', seo.ogUrl);
+        upsertMeta('name', 'twitter:title', seo.ogTitle);
+        upsertMeta('name', 'twitter:description', seo.ogDescription);
+        upsertMeta('name', 'twitter:image', seo.ogImage);
+
+        const existingLd = document.getElementById('burmeal-dynamic-jsonld');
+        if (seo.structuredDataJson) {
+          const scriptEl = existingLd || document.createElement('script');
+          scriptEl.id = 'burmeal-dynamic-jsonld';
+          scriptEl.setAttribute('type', 'application/ld+json');
+          scriptEl.textContent = seo.structuredDataJson;
+          if (!existingLd) {
+            document.head.appendChild(scriptEl);
+          }
+        } else if (existingLd) {
+          existingLd.remove();
+        }
+      };
+
+      applyHeadMeta(meta);
       return;
     }
 
@@ -2617,9 +2686,55 @@ export default function App() {
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     }
 
-    document.title = selectedItemForDetail
-      ? `${selectedItemForDetail.title} | BurMeal`
-      : 'BurMeal – Authentic Burmese Home Cooking & Motherland Food';
+    const meta = buildDynamicSeoMetadata({
+      currentTab,
+      selectedItem: selectedItemForDetail,
+      knownShops: allKnownShops,
+      pathname: window.location.pathname,
+      selectedCountry,
+      selectedRegionId,
+      origin: window.location.origin,
+    });
+    document.title = meta.title;
+    const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+    let canonicalLink = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute('href', meta.canonicalUrl);
+    upsertMeta('name', 'description', meta.description);
+    upsertMeta('name', 'robots', meta.robots);
+    upsertMeta('property', 'og:url', meta.ogUrl);
+    upsertMeta('property', 'og:title', meta.ogTitle);
+    upsertMeta('property', 'og:description', meta.ogDescription);
+    upsertMeta('property', 'og:image', meta.ogImage);
+    upsertMeta('name', 'twitter:url', meta.ogUrl);
+    upsertMeta('name', 'twitter:title', meta.ogTitle);
+    upsertMeta('name', 'twitter:description', meta.ogDescription);
+    upsertMeta('name', 'twitter:image', meta.ogImage);
+
+    const existingLd = document.getElementById('burmeal-dynamic-jsonld');
+    if (meta.structuredDataJson) {
+      const scriptEl = existingLd || document.createElement('script');
+      scriptEl.id = 'burmeal-dynamic-jsonld';
+      scriptEl.setAttribute('type', 'application/ld+json');
+      scriptEl.textContent = meta.structuredDataJson;
+      if (!existingLd) {
+        document.head.appendChild(scriptEl);
+      }
+    } else if (existingLd) {
+      existingLd.remove();
+    }
   }, [
     activeDetailShop,
     ownerShop,
@@ -2629,6 +2744,8 @@ export default function App() {
     allKnownShops,
     user?.role,
     shareResolutionTick,
+    selectedCountry,
+    selectedRegionId,
   ]);
 
   // Handle browser Back/Forward buttons between / and /{shopSlug} (and optional ?item=id)
@@ -2981,24 +3098,41 @@ export default function App() {
               shops={unfilteredDisplayedShops}
             />
 
-            {/* Results Header with Current Region Indicator */}
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 flex items-center gap-1.5">
-                <span>
-                  {displayedMenuItems.length}{' '}
-                  {selectedMenuType === 'GROCERY'
-                    ? displayedMenuItems.length === 1
-                      ? 'grocery item'
-                      : 'grocery items'
-                    : selectedMenuType === 'ALL'
-                    ? displayedMenuItems.length === 1
-                      ? 'item'
-                      : 'items'
-                    : t.dishes}{' '}
-                  in {selectedRegionName} {selectedFlag}
+            {/* Results Header & Semantic H1 for Regional / Homepage Discovery */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <h1 className="text-base sm:text-lg font-extrabold font-display text-stone-900 dark:text-stone-100 leading-snug">
+                  {(() => {
+                    const regionalRoute =
+                      typeof window !== 'undefined'
+                        ? parseRegionalLandingPath(window.location.pathname)
+                        : null;
+                    if (regionalRoute) {
+                      return `Authentic Burmese Home Kitchens & Weekly Menus in ${regionalRoute.label}`;
+                    }
+                    if (hasChosenLocation && selectedRegionName && selectedRegionName !== 'Select Region') {
+                      return `Authentic Burmese Home Cooking in ${selectedRegionName}`;
+                    }
+                    return 'Authentic Burmese Home Cooking & Weekly Menus';
+                  })()}
+                </h1>
+                <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 flex items-center gap-1.5">
+                  <span>
+                    {displayedMenuItems.length}{' '}
+                    {selectedMenuType === 'GROCERY'
+                      ? displayedMenuItems.length === 1
+                        ? 'grocery item'
+                        : 'grocery items'
+                      : selectedMenuType === 'ALL'
+                      ? displayedMenuItems.length === 1
+                        ? 'item'
+                        : 'items'
+                      : t.dishes}{' '}
+                    in {selectedRegionName} {selectedFlag}
+                  </span>
+                  {searchQuery && <span>for "{searchQuery}"</span>}
                 </span>
-                {searchQuery && <span>for "{searchQuery}"</span>}
-              </span>
+              </div>
               {(selectedMenuType !== 'ALL' || isVegetarian || isHalal || searchQuery || selectedCategory !== 'ALL') && (
                 <button
                   onClick={() => {
@@ -3568,6 +3702,33 @@ export default function App() {
           </>
         )}
       </main>
+
+      {user?.role !== 'SHOP_OWNER' &&
+        (currentTab === 'feed' || currentTab === 'shops' || currentTab === 'shop_detail') && (
+          <SeoRegionalFooter
+            selectedCountry={selectedCountry}
+            selectedRegionId={selectedRegionId}
+            onNavigateRegion={(route: SeoRegionRoute) => {
+              pendingShareRef.current = {};
+              setSelectedShopId(null);
+              setSelectedItemForDetail(null);
+              setLocation(route.countryName, route.regionId);
+              if (currentTab !== 'feed') {
+                setCurrentTab('feed');
+              }
+              if (typeof window !== 'undefined') {
+                if (window.location.pathname !== route.path) {
+                  window.history.pushState(
+                    { countryName: route.countryName, regionId: route.regionId },
+                    '',
+                    route.path
+                  );
+                }
+                window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+              }
+            }}
+          />
+        )}
 
       {/* Item Detail Modal (prominent Visit Shop Profile action, NO item contact buttons) */}
       {selectedItemForDetail && (
